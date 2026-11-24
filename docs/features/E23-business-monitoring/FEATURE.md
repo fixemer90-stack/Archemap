@@ -2,7 +2,7 @@
 
 **Цель (SMART):** завершить S01–S10 проверяемыми срезами: owner-only business dashboard, typed atomic events, quality/cost visibility и default-off external analytics с отдельной live приёмкой.
 
-Status: 🟡 Release `819f654` is running in production with internal recording and outbound integrations disabled. The owner confirmed that the admin dashboard opens; authenticated API evidence and activation acceptance remain open. See [S10](./S10-verification-rollout.md#evidence).
+Status: 🟡 Release `a70372a` was verified in production with internal recording and outbound integrations disabled. The owner confirmed that the admin dashboard opens; authenticated API evidence and activation acceptance remain open. See [S10](./S10-verification-rollout.md#evidence).
 
 ## Canonical contracts
 

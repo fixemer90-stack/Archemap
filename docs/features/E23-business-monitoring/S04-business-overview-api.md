@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S04 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 Deployed with recording off; 90-day seeded SQL budget not met
+Status: 🟡 Deployed with recording off; seeded 90-day SQL budget passed, live acceptance open
 
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 

@@ -56,6 +56,8 @@ The pre-commit review blocked rollout on report-queue compatibility: queue age a
 
 ## Internal recording go/no-go
 
+Owner decision: use internal analytics only to operate Astrotype, with administrator-only dashboard access. The Astrotype owner is the monitoring operator and decides when to stop collection. The approved requirements are 90 days for account-linked events, outbox and LLM usage evidence, and 30 days for backups containing those analytics data. On expiry or account deletion, delete or irreversibly de-identify the affected analytics records; after backup restore, reapply deletions before restarting collection. This decision does not change report or billing retention, nor authorize attribution, Yandex export or Telegram. The retention/deletion and restore procedures are not yet implemented and verified; keep recording off until the applicable gates below pass.
+
 Treat this as a separate change from deploying code. Internal records link business activity to account IDs; they are not anonymous. Some producers write analytics in the same transaction as the product action, so storage failure can reject the product action. Do not activate recording until the operator records all of the following:
 
 - [ ] Owner-approved purpose and access for immutable events, mutable outbox/projections, usage evidence, consent/attribution data, and backups. For each class, record retention, deletion or irreversible de-identification procedure, owner-request handling, and backup restore treatment. Current append-only protections and attribution expiry do not by themselves implement removal; do not invent a duration or bypass deletion guards.

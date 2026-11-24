@@ -1,0 +1,5 @@
+#!/bin/sh
+exec /usr/bin/ssh -F /dev/null -T -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes \
+    -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+    -o UserKnownHostsFile=/run/control/known_hosts -o UpdateHostKeys=no -o ConnectTimeout=2 \
+    -i /run/control/relay notice_reader@127.0.0.1

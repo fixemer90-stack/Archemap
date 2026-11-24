@@ -2,10 +2,11 @@
 
 import asyncio
 import os
+import shlex
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
+from scripts.hermes_notice_receiver import LocalFeedReader, UnavailableError, _read_window
 from sqlalchemy import delete, event, func, insert, select, text, update
 from sqlalchemy.engine import Connection, ExecutionContext
 from sqlalchemy.exc import DBAPIError
@@ -192,6 +194,110 @@ async def test_hermes_notice_feed_reads_only_bounded_typed_notices(
         assert getattr(err.value.orig, "sqlstate", None) == "25006"
     finally:
         attempt_write = False
+
+
+async def test_hermes_reader_command_serves_receiver_with_only_column_grants(
+    hermes_feed_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    # The disposable cluster maps this runner's OS identity to the unprivileged role by peer auth.
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    keys = [start + timedelta(microseconds=i) for i in range(1, 53)]
+    async with hermes_feed_engine.begin() as conn:
+        await conn.execute(text("CREATE ROLE archemap_hermes_notice LOGIN NOINHERIT CONNECTION LIMIT 2"))
+        await conn.execute(text("GRANT CONNECT ON DATABASE e23_s07_tests TO archemap_hermes_notice"))
+        await conn.execute(text("GRANT USAGE ON SCHEMA public TO archemap_hermes_notice"))
+        await conn.execute(text("REVOKE TEMPORARY ON DATABASE e23_s07_tests FROM PUBLIC"))
+        await conn.execute(
+            text("GRANT SELECT (created_at, code, kind) ON public.business_operator_messages TO archemap_hermes_notice")
+        )
+        seed_rows = [(key, "projection_backlog", "opened") for key in keys]
+        seed_rows.extend(
+            [
+                (start, "projection_backlog", "opened"),
+                (start - timedelta(seconds=1), "projection_backlog", "opened"),
+                (keys[0], "projection_backlog", "opened"),
+                (keys[0], "projection_backlog", "reminder"),
+                (keys[0], "unknown", "opened"),
+            ]
+        )
+        await conn.execute(
+            insert(BusinessOperatorMessage),
+            [
+                {
+                    "message_key": f"s07-feed-test:private-reader-row-{i}",
+                    "created_at": key,
+                    "code": code,
+                    "kind": kind,
+                    "payload": {"secret_marker": "private-reader-payload"},
+                }
+                for i, (key, code, kind) in enumerate(seed_rows)
+            ],
+        )
+
+    socket = os.environ["E23_S07_DISPOSABLE"]
+    role = create_async_engine(
+        f"postgresql+asyncpg://archemap_hermes_notice@/e23_s07_tests?host={socket}", poolclass=NullPool
+    )
+    try:
+        for denied_sql in (
+            "SELECT payload FROM public.business_operator_messages",
+            "SELECT message_key FROM public.business_operator_messages",
+            "SELECT * FROM public.business_events",
+            "UPDATE public.business_operator_messages SET kind = 'resolved'",
+            "CREATE TEMP TABLE forbidden_temp (id integer)",
+        ):
+            async with role.connect() as conn:
+                assert await conn.scalar(text("SELECT current_user")) == "archemap_hermes_notice"
+                with pytest.raises(DBAPIError) as err:
+                    await conn.execute(text(denied_sql))
+                assert getattr(err.value.orig, "sqlstate", None) == "42501"
+    finally:
+        await role.dispose()
+
+    adapter = tmp_path / "reader"
+    configured_activation = start.astimezone(timezone(timedelta(hours=3))).isoformat()
+    command = [
+        "/usr/bin/env",
+        "-i",
+        "APP_DEBUG=invalid-application-config",
+        "DATABASE_URL=invalid-application-dsn",
+        "BUSINESS_HERMES_NOTICE_FEED_ENABLED=true",
+        # The wire uses UTC; config may represent the same exact instant with another offset.
+        f"BUSINESS_HERMES_NOTICE_FEED_ACTIVE_SINCE={configured_activation}",
+        f"BUSINESS_HERMES_NOTICE_FEED_DB_SOCKET={socket}",
+        "BUSINESS_HERMES_NOTICE_FEED_DB_NAME=e23_s07_tests",
+        sys.executable,
+        "-I",
+        "-m",
+        "app.modules.analytics.hermes_notice_feed_reader",
+    ]
+    adapter.write_text(f"#!/bin/sh\nexec {shlex.join(command)}\n", encoding="ascii")
+    adapter.chmod(0o700)
+    reader = LocalFeedReader(adapter)
+    first_page = await asyncio.to_thread(reader.read, start, None)
+    assert len(first_page) < 32 * 1024 and b"private-reader" not in first_page
+    assert b'"next_cursor":{' in first_page
+
+    notices = await asyncio.to_thread(_read_window, reader, start)
+    assert notices is not None and [notice.key for notice in notices] == [
+        (key, "projection_backlog", "opened") for key in keys
+    ]
+    with pytest.raises(UnavailableError):
+        await asyncio.to_thread(reader.read, start - timedelta(microseconds=1), None)
+
+    async with hermes_feed_engine.begin() as conn:
+        await conn.execute(text("LOCK TABLE public.business_operator_messages IN ACCESS EXCLUSIVE MODE"))
+        process = await asyncio.create_subprocess_exec(
+            str(adapter), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        try:
+            wire = f'{{"active_since":"{start.isoformat()}","limit":50,"cursor":null}}'.encode("ascii")
+            stdout, stderr = await asyncio.wait_for(process.communicate(wire), timeout=4.8)
+            assert (process.returncode, stdout, stderr) == (2, b"", b"")
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
 
 
 async def _seed(session: AsyncSession, event: BusinessEventInput, *, recorded_at: datetime) -> None:

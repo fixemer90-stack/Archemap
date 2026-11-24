@@ -5,15 +5,22 @@ from hashlib import sha256
 from typing import Annotated, Literal, get_args
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import select, text, tuple_
+from sqlalchemy import DateTime, String, column, select, table, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-from app.config import settings
-from app.modules.analytics.operations_models import BusinessOperatorMessage
 
 _MAX_AGE = timedelta(hours=24)
 _CURSOR_TTL = timedelta(minutes=5)
 _MAX_PAGE_SIZE = 100
+
+# Keep the projection independent of the application engine, settings/dotenv,
+# and broader ORM registry so the restricted command can use its own DB role.
+_SOURCE = table(
+    "business_operator_messages",
+    column("created_at", DateTime(timezone=True)),
+    column("code", String),
+    column("kind", String),
+    schema="public",
+)
 
 NoticeCode = Literal["career_provider_degraded", "projection_backlog", "projector_stale"]
 NoticeKind = Literal["opened", "resolved"]
@@ -57,9 +64,14 @@ async def read_operator_notice_page(
     active_since: datetime,
     limit: int = 50,
     cursor: OperatorNoticeCursor | None = None,
+    enabled: bool | None = None,
 ) -> OperatorNoticePage:
-    """Read committed notices in keyset order; serialize via model_dump(mode='json')."""
-    if not settings.BUSINESS_HERMES_NOTICE_FEED_ENABLED:
+    """Read committed notices; an isolated operator process can pass its own flag."""
+    if enabled is None:
+        from app.config import settings
+
+        enabled = settings.BUSINESS_HERMES_NOTICE_FEED_ENABLED
+    if not enabled:
         return OperatorNoticePage(status="disabled")
     if type(limit) is not int or not 1 <= limit <= _MAX_PAGE_SIZE:
         raise ValueError("invalid notice page limit")
@@ -80,7 +92,7 @@ async def read_operator_notice_page(
         if now >= expires_at or cursor.expires_at != expires_at:
             raise ValueError("notice cursor expired or has invalid expiry")
 
-    source = BusinessOperatorMessage
+    source = _SOURCE.c
     # The producer's semantic key is (created_at, code, kind). Project only those
     # columns, collapsing duplicates even if separately inserted with noncanonical keys.
     code = source.code.collate("C")

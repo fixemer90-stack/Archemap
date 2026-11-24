@@ -8,7 +8,7 @@ Status: 🟡 Production code deployed with monitoring and outbound integrations 
 
 ## Scope
 
-Implementation task T10. Do not infer live readiness from code/tests. External operations and authorizations are separate gates.
+Implementation task T10. Do not infer live readiness from code/tests. External operations and authorizations are separate gates. The default-off [S07 internal notice feed](./S07-aggregation-alerts.md#internal-hermes-notice-feed-local-only) is locally verified only; the authenticated Hermes handoff, durable delivery tracking and destination-side incident/recovery evidence are still open.
 
 ## Acceptance
 

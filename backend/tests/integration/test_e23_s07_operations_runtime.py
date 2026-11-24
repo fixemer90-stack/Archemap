@@ -7,13 +7,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import func, insert, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import delete, event, func, insert, select, text, update
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
@@ -66,6 +69,129 @@ async def s07_sessions() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 
 
 NOW = datetime(2026, 6, 1, 7, tzinfo=UTC)
+
+
+@pytest.fixture
+async def hermes_feed_engine(s07_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncEngine]:
+    engine = s07_sessions.kw["bind"]
+    assert isinstance(engine, AsyncEngine)
+    try:
+        yield engine
+    finally:
+        async with s07_sessions.begin() as session:
+            await session.execute(
+                delete(BusinessOperatorMessage).where(BusinessOperatorMessage.message_key.like("s07-feed-test:%"))
+            )
+
+
+async def test_hermes_notice_feed_reads_only_bounded_typed_notices(
+    s07_sessions: async_sessionmaker[AsyncSession], hermes_feed_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.analytics import operator_notice_feed as feed
+
+    engine = hermes_feed_engine
+    now = NOW + timedelta(days=10)
+    monkeypatch.setattr(feed, "_now", lambda: now)
+    start = now - timedelta(hours=12)
+    same_time = now - timedelta(minutes=10)
+
+    async def seed(key: str, code: str, kind: str, when: datetime) -> None:
+        async with s07_sessions.begin() as session:
+            session.add(
+                BusinessOperatorMessage(
+                    message_key=f"s07-feed-test:{key}",
+                    code=code,
+                    kind=kind,
+                    created_at=when,
+                    payload={"account_id": "private-account", "billing": "private-billing", "report": "private-report"},
+                )
+            )
+
+    await seed("private-key-a", "projector_stale", "opened", same_time)
+    await seed("private-key-b", "projection_backlog", "resolved", same_time)
+    await seed("private-key-c", "projection_backlog", "opened", same_time)
+    await seed("private-key-duplicate", "projection_backlog", "opened", same_time)
+    await seed("excluded-reminder", "projector_stale", "reminder", same_time)
+    await seed("excluded-digest", "daily_digest", "digest", same_time)
+    await seed("excluded-code", "private-unknown", "opened", same_time)
+    await seed("excluded-activation", "projector_stale", "opened", start)
+    await seed("excluded-expired", "projector_stale", "opened", now - timedelta(hours=24))
+    await seed("excluded-future", "projector_stale", "resolved", now + timedelta(seconds=1))
+
+    statements: list[str] = []
+    attempt_write = False
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute", retval=True)
+    def inspect_sql(
+        _conn: Connection,
+        _cursor: Any,
+        statement: str,
+        parameters: Any,
+        _context: ExecutionContext | None,
+        _executemany: bool,
+    ) -> tuple[str, Any]:
+        statements.append(statement)
+        if attempt_write and statement.startswith("SELECT"):
+            return "UPDATE business_operator_messages SET kind = kind WHERE FALSE", ()
+        return statement, parameters
+
+    disabled = await feed.read_operator_notice_page(engine, active_since=start, limit=1)
+    assert disabled.model_dump(mode="json") == {"status": "disabled", "notices": [], "next_cursor": None}
+    assert statements == []
+    monkeypatch.setattr(settings, "BUSINESS_HERMES_NOTICE_FEED_ENABLED", True)
+
+    first = await feed.read_operator_notice_page(engine, active_since=start, limit=1)
+    assert first.status == "ok"
+    assert [(row.code, row.kind) for row in first.notices] == [("projection_backlog", "opened")]
+    assert first.next_cursor is not None
+    assert first.next_cursor.expires_at == now + timedelta(minutes=5)
+    assert first.notices[0].expires_at == same_time + timedelta(hours=24)
+    assert len(statements) == 3
+    assert "message_key" not in statements[-1] and "payload" not in statements[-1]
+    resume = feed.OperatorNoticeCursor.model_validate_json(first.next_cursor.model_dump_json())
+
+    # A row committed behind the cursor after page one is visible on a fresh poll, not this traversal.
+    await seed("private-late-key", "career_provider_degraded", "opened", same_time - timedelta(seconds=1))
+    monkeypatch.setattr(feed, "_now", lambda: now + timedelta(seconds=2))
+    second = await feed.read_operator_notice_page(engine, active_since=start, limit=2, cursor=resume)
+    assert [(row.code, row.kind) for row in second.notices] == [
+        ("projection_backlog", "resolved"),
+        ("projector_stale", "opened"),
+    ]
+    assert second.next_cursor is None
+    monkeypatch.setattr(feed, "_now", lambda: now)
+    restarted = await feed.read_operator_notice_page(engine, active_since=start)
+    assert restarted.notices[0].code == "career_provider_degraded"
+    assert restarted.notices[1:] == first.notices + second.notices
+    assert len({row.notice_id for row in restarted.notices}) == 4
+    assert all(len(row.notice_id) == 64 for row in restarted.notices)
+    assert set(first.model_dump(mode="json")["notices"][0]) == {"notice_id", "code", "kind", "created_at", "expires_at"}
+    assert "private-" not in first.model_dump_json() + restarted.model_dump_json()
+
+    ttl_boundary = await feed.read_operator_notice_page(engine, active_since=now - timedelta(days=2))
+    assert all(row.created_at > now - timedelta(hours=24) for row in ttl_boundary.notices)
+    assert first.next_cursor is not None
+    with pytest.raises(ValueError, match="scope"):
+        await feed.read_operator_notice_page(
+            engine, active_since=start + timedelta(seconds=1), cursor=first.next_cursor
+        )
+    with pytest.raises(ValueError, match="limit"):
+        await feed.read_operator_notice_page(engine, active_since=start, limit=101)
+    with pytest.raises(ValueError, match="timezone"):
+        await feed.read_operator_notice_page(engine, active_since=start.replace(tzinfo=None))
+
+    expired_at = first.next_cursor.expires_at
+    monkeypatch.setattr(feed, "_now", lambda: expired_at)
+    with pytest.raises(ValueError, match="expired"):
+        await feed.read_operator_notice_page(engine, active_since=start, cursor=first.next_cursor)
+
+    attempt_write = True
+    try:
+        with pytest.raises(DBAPIError) as err:
+            await feed.read_operator_notice_page(engine, active_since=start)
+        assert getattr(err.value.orig, "sqlstate", None) == "25006"
+    finally:
+        attempt_write = False
 
 
 async def _seed(session: AsyncSession, event: BusinessEventInput, *, recorded_at: datetime) -> None:

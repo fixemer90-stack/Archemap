@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     BUSINESS_MONITORING_ENABLED: bool = False
     BUSINESS_MONITORING_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_ALERTS_ENABLED: bool = False
+    BUSINESS_HERMES_NOTICE_FEED_ENABLED: bool = False
     YANDEX_METRICA_EXPORT_ENABLED: bool = False
 
     # ── OAuth / Yandex ID ──────────────────────────────────────────────

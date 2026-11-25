@@ -4,6 +4,8 @@
 
 🟡 Runbook готов; live YooKassa smoke не выполнен в этой среде
 
+До боевого окна: [S16 — схема чеков](./S16-production-receipts.md), [S17 — выключатель](./S17-checkout-kill-switch.md), [S18 — готовность магазина](./S18-yookassa-merchant-readiness.md) и ручная процедура из [S19](./S19-yookassa-refund-lifecycle.md). Отдельное разрешение на выкладку не является разрешением на реальное списание, возврат или повторный smoke.
+
 ## Context
 
 The code path is not production-ready until YooKassa can reach the live webhook URL and operators can verify payment-to-entitlement activation from logs/database state.
@@ -41,9 +43,10 @@ The code path is not production-ready until YooKassa can reach the live webhook 
 - [ ] YooKassa webhook URL is registered for the production/staging backend.
 - [ ] The current endpoint is subscribed only to supported payment events (`payment.succeeded`, `payment.canceled`).
 - [ ] Webhook URL is externally reachable over HTTPS.
-- [ ] Test payment produces a stored webhook event.
-- [ ] Test payment produces `payments.status='succeeded'` and non-null `paid_at`.
-- [ ] Test payment produces an active entitlement.
+- [ ] Согласованы оператор, окно, проверенная резервная копия/откат, отдельный аккаунт и точная серверная цена initial Plus; тестовый магазин проверен до боевого.
+- [ ] Разрешённый initial Plus платёж в LIVE создаёт автоматическое уведомление ЮKassa с обработанной строкой webhook; fallback или ручной replay отдельно этот критерий не закрывают.
+- [ ] Канонический GET подтверждает `succeeded`, `paid=true`, боевой магазин/режим и точное совпадение суммы, валюты и metadata; локально `payments.status='succeeded'` и `paid_at` заполнен.
+- [ ] Тот же пользователь получает оплаченный период Plus и действующий entitlement от того же платежа; проверен billing UI, платный ресурс и фискальный результат по схеме S16.
 - [ ] Failure/cancelled payment does not produce active access.
 - [x] Operator runbook exists with exact database/log checks for the criteria above.
 - [x] Test-to-production cutover runbook exists with explicit go/no-go gates and rollback.

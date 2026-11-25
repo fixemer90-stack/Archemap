@@ -442,3 +442,7 @@ notification delivery.
    legacy product ids remain compatibility-only until an explicit retirement
    decision.
 5. Нужно проверить точную recurring/autopayment capability YooKassa для текущего merchant account before live enablement; local renewal code is not provider evidence.
+
+### Условия боевого запуска initial Plus
+
+См. [задачи E6.S16–S19](../features/E6-billing-subscriptions/FEATURE.md#stories) и [приёмку E6.S04](../features/E6-billing-subscriptions/S04-production-webhook-readiness.md). До первого реального платежа требуется утверждённая схема чеков, проверенная конфигурация боевого магазина, серверная остановка новых checkout без отключения сверки ранее начатых платежей и принятая ручная процедура возврата. Боевой smoke проверяет автоматическую доставку webhook и каноническое подтверждение одного оплаченного периода и доступа тому же пользователю. Тестовый магазин, возврат браузера и локальное подтверждение через fallback не доказывают автоматическую доставку webhook. Автопродления и автоматизация возвратов принимаются отдельно.

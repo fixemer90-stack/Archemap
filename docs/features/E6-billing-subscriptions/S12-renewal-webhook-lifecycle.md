@@ -30,7 +30,7 @@ Define and implement renewal handling for monthly Plus: renewal pending, succeed
 - [x] Renewal failure does not extend period.
 - [x] Past-due/expired transitions are explicit and visible in billing access state.
 
-Merchant-cabinet enablement and a real recurring charge remain part of the external YooKassa smoke gate.
+The checked criteria above cover local reconciliation of a renewal payment and subscription state transitions, not creation of an automatic charge. `backend/workers/tasks/renewals.py` is still a placeholder: implement bounded due-subscription selection, opt-in and cancellation checks, pinned merchant/payment method, one durable operation per period and reconciliation of ambiguous outcomes before enabling auto-renewal. Merchant capability and a separately authorized real recurring charge remain open. [S04](./S04-production-webhook-readiness.md) accepts only the first paid period.
 
 ## Verification target
 

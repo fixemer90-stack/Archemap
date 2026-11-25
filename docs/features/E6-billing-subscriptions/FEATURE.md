@@ -18,6 +18,7 @@ This feature answers two billing questions:
 - Current audit: `../../architecture/current-payment-confirmation-flow.md`
 - Target SaaS contract: `../../architecture/monthly-plus-subscription-contract.md`
 - YooKassa production cutover: `../../deployment/yookassa-production-cutover.md`
+- Подготовка боевого запуска: S16 — чеки, S17 — остановка checkout, S18 — проверка магазина, S19 — возвраты. [S04](./S04-production-webhook-readiness.md) отвечает за фактическую выкладку и приёмку, а не заменяет эти доработки.
 - Account tier architecture: `../../architecture/account-tier-role-foundation.md`
 - Account tier feature: `../E7-account-tier-role-foundation/FEATURE.md`
 - SRS: `../../SRS/SRS-E6-billing-subscriptions.md`
@@ -133,7 +134,7 @@ The browser return from YooKassa is only a UX signal. It must trigger status ref
 - [x] Report/product endpoints use backend entitlement checks where paid access is required.
 - [ ] E8 integration preserves the basic report for Free while requiring active Plus for every other report.
 - [x] Regression tests cover checkout, webhook reconciliation, entitlements, access-state API and frontend status UX.
-- [ ] Production smoke proves one test payment creates both a succeeded payment and the expected access record.
+- [ ] Отдельно разрешённый боевой платёж подтверждает автоматическую доставку webhook, каноническую оплату, оплаченный период Plus и действующее право доступа. Оплата тестовой картой этого критерия не закрывает.
 - [x] Monthly Plus plan is defined as a server-owned SaaS subscription plan (`astrotype_plus_monthly`).
 - [x] Subscription records store `current_period_start`, `current_period_end`, renewal/cancellation status and provider identifiers.
 - [x] Plus access is active only inside the paid monthly period.
@@ -144,23 +145,29 @@ The browser return from YooKassa is only a UX signal. It must trigger status ref
 
 ## Stories
 
-| ID  | Story                                                                                                 | Status                  |
-| --- | ----------------------------------------------------------------------------------------------------- | ----------------------- |
-| S01 | [Server-owned checkout creation](./S01-server-owned-checkout-creation.md)                             | ✅ Реализовано          |
-| S02 | [YooKassa webhook reconciliation](./S02-yookassa-webhook-reconciliation.md)                           | ✅ Реализовано          |
-| S03 | [Payment success state and entitlement grant](./S03-payment-success-entitlement.md)                   | ✅ Реализовано          |
-| S04 | [Production webhook readiness](./S04-production-webhook-readiness.md)                                 | 🟡 Runbook готов        |
-| S05 | [Billing access-state API](./S05-billing-access-state-api.md)                                         | ✅ Реализовано          |
-| S06 | [Payment-to-account-tier status update](./S06-payment-to-account-tier-status.md)                      | ✅ Реализовано          |
-| S07 | [Report and product entitlement gates](./S07-report-product-entitlement-gates.md)                     | ✅ Реализовано          |
-| S08 | [Frontend billing return and status UX](./S08-frontend-billing-return-status-ux.md)                   | ✅ Реализовано          |
-| S09 | [Payment confirmation regression and observability](./S09-regression-observability.md)                | 🟡 Готово локально      |
-| S10 | [Monthly Plus subscription model](./S10-monthly-plus-subscription-model.md)                           | ✅ Реализовано          |
-| S11 | [Plus expiry and access control](./S11-plus-expiry-access-control.md)                                 | ✅ Реализовано          |
-| S12 | [Renewal webhook lifecycle](./S12-renewal-webhook-lifecycle.md)                                       | ✅ Готово локально      |
-| S13 | [Cancellation, grace period and plan expiry UX states](./S13-cancellation-grace-period.md)            | ✅ Реализовано          |
-| S14 | [Billing UI for monthly Plus period and management](./S14-billing-ui-expiry-management.md)            | ✅ Реализовано локально |
-| S15 | [Subscription observability, admin repair and audit trail](./S15-subscription-observability-admin.md) | ✅ Реализовано локально |
+| ID  | Story                                                                                                 | Status                                      |
+| --- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| S01 | [Server-owned checkout creation](./S01-server-owned-checkout-creation.md)                             | ✅ Реализовано                              |
+| S02 | [YooKassa webhook reconciliation](./S02-yookassa-webhook-reconciliation.md)                           | ✅ Реализовано                              |
+| S03 | [Payment success state and entitlement grant](./S03-payment-success-entitlement.md)                   | ✅ Реализовано                              |
+| S04 | [Production webhook readiness](./S04-production-webhook-readiness.md)                                 | 🟡 Runbook готов                            |
+| S05 | [Billing access-state API](./S05-billing-access-state-api.md)                                         | ✅ Реализовано                              |
+| S06 | [Payment-to-account-tier status update](./S06-payment-to-account-tier-status.md)                      | ✅ Реализовано                              |
+| S07 | [Report and product entitlement gates](./S07-report-product-entitlement-gates.md)                     | ✅ Реализовано                              |
+| S08 | [Frontend billing return and status UX](./S08-frontend-billing-return-status-ux.md)                   | ✅ Реализовано                              |
+| S09 | [Payment confirmation regression and observability](./S09-regression-observability.md)                | 🟡 Готово локально                          |
+| S10 | [Monthly Plus subscription model](./S10-monthly-plus-subscription-model.md)                           | ✅ Реализовано                              |
+| S11 | [Plus expiry and access control](./S11-plus-expiry-access-control.md)                                 | ✅ Реализовано                              |
+| S12 | [Renewal webhook lifecycle](./S12-renewal-webhook-lifecycle.md)                                       | ✅ Готово локально                          |
+| S13 | [Cancellation, grace period and plan expiry UX states](./S13-cancellation-grace-period.md)            | ✅ Реализовано                              |
+| S14 | [Billing UI for monthly Plus period and management](./S14-billing-ui-expiry-management.md)            | ✅ Реализовано локально                     |
+| S15 | [Subscription observability, admin repair and audit trail](./S15-subscription-observability-admin.md) | ✅ Реализовано локально                     |
+| S16 | [Фискализация платежей ЮKassa](./S16-production-receipts.md)                                          | ⬜ Нужен выбор схемы                        |
+| S17 | [Выключатель новых оплат](./S17-checkout-kill-switch.md)                                              | ⬜ К реализации                             |
+| S18 | [Готовность боевого магазина и защита сверки](./S18-yookassa-merchant-readiness.md)                   | ⬜ К реализации и проверке                  |
+| S19 | [Возвраты ЮKassa и политика доступа](./S19-yookassa-refund-lifecycle.md)                              | ⬜ Ручная процедура и автоматизация открыты |
+
+Для первого боевого запуска S04 требует S16, S17, S18 и принятую ручную процедуру S19. Автоматизация S19 нужна до запуска без ручного сопровождения. Приёмка initial Plus не включает автопродление; его подтверждение остаётся в S12.
 
 ## Implementation order
 

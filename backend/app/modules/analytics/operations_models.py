@@ -1,6 +1,7 @@
-"""Central E23.S07 projections and operator messages; no subject/entity data."""
+"""Central projections, internal event contribution proof, and operator messages."""
 
 from datetime import date, datetime
+from uuid import UUID
 
 from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -31,6 +32,14 @@ class BusinessDailyCount(Base):
     mode: Mapped[str] = mapped_column(String(7), primary_key=True)
     product: Mapped[str] = mapped_column(String(6), primary_key=True)  # empty = not applicable
     event_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class BusinessDailyCountContribution(Base):
+    """Per-event proof of a committed increment, not a delivery receipt."""
+
+    __tablename__ = "business_daily_count_contributions"
+
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("business_events.id", ondelete="CASCADE"), primary_key=True)
 
 
 class BusinessOperationsHeartbeat(Base):

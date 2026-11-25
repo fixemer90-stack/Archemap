@@ -261,7 +261,15 @@ _ACTIVE_PLUS = _query(
 )
 
 _WATERMARK = _query(
-    "SELECT max(created_at) FROM business_events WHERE created_at >= :since AND created_at <= :as_of",
+    """
+    SELECT retained.since, retained.d7_affected_before, (
+        SELECT max(created_at) FROM business_events WHERE created_at >= retained.since AND created_at <= :as_of
+    ) AS latest
+      FROM (
+        SELECT greatest(:since, expired_through + interval '1 microsecond') AS since, d7_affected_before
+          FROM public.e23_retention_coverage
+      ) retained
+    """,
     "since",
     "as_of",
 )
@@ -308,20 +316,25 @@ async def build_overview(
     )
     if not enabled or coverage_since is None or coverage_since.utcoffset() is None or coverage_since >= as_of:
         return result
-    since = coverage_since.astimezone(UTC)
-    latest = await db.scalar(_WATERMARK, {"since": since, "as_of": as_of})
+    # Expiry deletes through the cutoff inclusively. Read its committed boundary
+    # from the same snapshot as the facts, even for a logically earlier as_of.
+    retained = (await db.execute(_WATERMARK, {"since": coverage_since.astimezone(UTC), "as_of": as_of})).one()
+    since, latest = retained.since, retained.latest
+    if since >= as_of:
+        return result
     result.coverage = Coverage(
         status="observed" if latest and latest >= as_of - timedelta(minutes=10) else "stale",
         latest_recorded_at=latest,
         since=since,
         window_complete=since <= window_from,
     )
-    if since <= midnight(cohort_start):
+    cohort_from = midnight(cohort_start)
+    if since <= cohort_from and (retained.d7_affected_before is None or cohort_from >= retained.d7_affected_before):
         activation = (
             await db.execute(
                 _D7,
                 {
-                    "cohort_from": midnight(cohort_start),
+                    "cohort_from": cohort_from,
                     "cohort_to": midnight(cohort_end),
                     "as_of": as_of,
                 },
@@ -349,9 +362,11 @@ async def build_overview(
         proven_active=active.active,
         status="partial" if active.unproven else "observed",
     )
-    if since >= window_to:
+    # Window totals are not observed subtotals: do not turn missing history into
+    # zero or label a retained suffix as the requested full period.
+    if not result.coverage.window_complete:
         return result
-    params = {"window_from": max(since, window_from), "window_to": window_to, "as_of": as_of}
+    params = {"window_from": window_from, "window_to": window_to, "as_of": as_of}
     counts = (await db.execute(_EVENT_COUNTS, params)).all()
     methods = {row.method: row.n for row in counts if row.event_type == "registration_completed"}
     result.registrations = Registrations(
@@ -381,6 +396,6 @@ async def build_overview(
             else:
                 cash.append(Money(currency=row.currency, amount=row.amount))
     result.payments = Payments(**payment_totals)
-    if cash_complete and result.coverage.window_complete and not payment_totals["unknown"]:
+    if cash_complete and not payment_totals["unknown"]:
         result.live_cash_received = sorted(cash, key=lambda item: item.currency)
     return result

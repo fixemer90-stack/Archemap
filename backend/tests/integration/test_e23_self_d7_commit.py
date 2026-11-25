@@ -48,10 +48,15 @@ async def self_d7_tables(self_report_tables: None) -> AsyncIterator[None]:
     )
     async with test_engine.begin() as conn:
         await conn.run_sync(metadata.create_all, tables=tables, checkfirst=False)
+        await conn.execute(
+            text("""CREATE VIEW public.e23_retention_coverage AS
+                     SELECT NULL::timestamptz expired_through, NULL::timestamptz d7_affected_before""")
+        )
     try:
         yield
     finally:
         async with test_engine.begin() as conn:
+            await conn.execute(text("DROP VIEW public.e23_retention_coverage"))
             await conn.run_sync(metadata.drop_all, tables=tables)
 
 

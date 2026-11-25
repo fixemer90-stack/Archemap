@@ -13,6 +13,10 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from pydantic import SecretStr
 from scripts.hermes_notice_receiver import LocalFeedReader, UnavailableError, _read_window
 from sqlalchemy import delete, event, func, insert, select, text, update
@@ -34,6 +38,7 @@ from app.modules.analytics.operations import (
 )
 from app.modules.analytics.operations_models import (
     BusinessDailyCount,
+    BusinessDailyCountContribution,
     BusinessOperationsHeartbeat,
     BusinessOperatorMessage,
     BusinessTelegramDelivery,
@@ -64,7 +69,7 @@ async def s07_sessions() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     try:
         async with engine.connect() as connection:
             assert await connection.scalar(text("SELECT current_database()")) == "e23_s07_tests"
-            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "e23s07t001"
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "e23ret001"
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()
@@ -301,6 +306,14 @@ async def test_hermes_reader_command_serves_receiver_with_only_column_grants(
 
 
 async def _seed(session: AsyncSession, event: BusinessEventInput, *, recorded_at: datetime) -> None:
+    if event.event_type in {EventType.REGISTRATION_COMPLETED, EventType.ACCOUNT_VERIFIED}:
+        await session.execute(
+            text("""
+            INSERT INTO users (id, email, hashed_password, is_active, is_superuser)
+            VALUES (:id, :email, '!', true, false) ON CONFLICT (id) DO NOTHING
+        """),
+            {"id": event.entity_id, "email": f"{event.entity_id}@example.invalid"},
+        )
     await emit_business_event(session, event, recorded_at=recorded_at)
 
 
@@ -330,6 +343,7 @@ async def test_atomic_projection_fences_replay_and_digest_pins_moscow_window(
         await uncommitted.rollback()
     async with s07_sessions.begin() as session:
         assert await session.scalar(select(func.count()).select_from(BusinessDailyCount)) == 0
+        assert await session.scalar(select(func.count()).select_from(BusinessDailyCountContribution)) == 0
         assert await session.scalar(select(func.count()).select_from(BusinessOperationsHeartbeat)) == 0
         claim = await claim_outbox(session, now=NOW, lease_seconds=10)
         assert claim is not None
@@ -367,6 +381,7 @@ async def test_atomic_projection_fences_replay_and_digest_pins_moscow_window(
             ],
         }
         assert await session.scalar(select(func.sum(BusinessDailyCount.event_count))) == 3
+        assert await session.scalar(select(func.count()).select_from(BusinessDailyCountContribution)) == 3
 
 
 async def test_in_window_exhausted_projection_defers_digest_and_alerts_backlog(
@@ -741,3 +756,23 @@ async def test_telegram_cancelled_runner_and_invalid_message_never_replay(
         invalid = await session.get(BusinessTelegramDelivery, invalid_key)
         assert old is not None and old.status == DeliveryStatus.INDETERMINATE
         assert invalid is not None and invalid.status == DeliveryStatus.INVALID_MESSAGE
+
+        def downgrade_telegram_revision(db: Connection) -> None:
+            # Invoke the historical guard itself: an Alembic downgrade from
+            # current head now stops earlier at the used retention proof guard.
+            config = Config("alembic.ini")
+            config.set_main_option("path_separator", "os")
+            revision = ScriptDirectory.from_config(config).get_revision("e23s07t001")
+            assert revision is not None
+            with Operations.context(MigrationContext.configure(db)):
+                revision.module.downgrade()
+
+        with pytest.raises(RuntimeError, match="refusing downgrade of used S07 Telegram delivery fences"):
+            async with session.begin_nested():
+                await (await session.connection()).run_sync(downgrade_telegram_revision)
+        assert (
+            await session.scalar(
+                select(BusinessTelegramDelivery.status).where(BusinessTelegramDelivery.message_key == invalid_key)
+            )
+            == DeliveryStatus.INVALID_MESSAGE
+        )

@@ -1277,7 +1277,7 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
 
     session_factory = migration_sessions
 
-    code, output = await migration("upgrade", "head")
+    code, output = await migration("upgrade", "e23d7b001")
     assert code == 0, output
 
     def parity(connection: Connection) -> None:
@@ -1355,7 +1355,7 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
             ),
             recorded_at=NOW,
         )
-    code, output = await migration("upgrade", "head")
+    code, output = await migration("upgrade", "e23d7b001")
     assert code == 0, output
     async with session_factory.begin() as session:
         await (await session.connection()).run_sync(parity)
@@ -1385,7 +1385,13 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
         assert await session.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
         assert await session.scalar(text("SELECT id FROM t02_migration_sentinel")) == 42
 
+    # Keep the parity checks at the historical D7 revision, but run the current
+    # overview on the current schema, which includes the expiry boundary view.
+    code, output = await migration("upgrade", "e23ret001")
+    assert code == 0, output
     await _assert_migrated_d7_history(session_factory, monkeypatch)
+    code, output = await migration("downgrade", "e23d7b001")
+    assert code == 0, output
     code, output = await migration("downgrade", "e23s08b001")
     assert code != 0
     assert "keep retained Self readiness evidence" in output

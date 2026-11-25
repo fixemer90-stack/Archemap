@@ -2,6 +2,7 @@ FROM postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7
 RUN addgroup -g 47023 notice_socket \
     && adduser -H -D -u 47023 -G notice_socket notice_peer \
     && adduser -H -D -u 47024 -G notice_socket wrong_peer \
+    && adduser -H -D -u 47025 -G notice_socket notice_migrator \
     && addgroup postgres notice_socket
 COPY db-entrypoint pg_hba.conf pg_ident.conf /rehearsal/
 ENTRYPOINT ["/bin/sh", "/rehearsal/db-entrypoint"]

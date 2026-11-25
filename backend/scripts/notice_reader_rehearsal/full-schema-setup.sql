@@ -1,0 +1,7 @@
+CREATE ROLE notice_rehearsal_app LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOREPLICATION NOBYPASSRLS PASSWORD NULL;
+CREATE DATABASE notice_rehearsal OWNER notice_rehearsal_app;
+CREATE ROLE archemap_hermes_notice LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOREPLICATION NOBYPASSRLS PASSWORD NULL;
+ALTER ROLE archemap_hermes_notice SET default_transaction_read_only = on;
+ALTER ROLE archemap_hermes_notice SET log_statement = 'all';

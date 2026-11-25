@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS reader
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS base
 RUN groupadd -g 47023 notice_socket \
     && useradd -M -u 47023 -g notice_socket -d /nonexistent -s /bin/sh notice_reader \
     && usermod -p '*' notice_reader \
@@ -6,14 +6,14 @@ RUN groupadd -g 47023 notice_socket \
         asyncpg==0.32.0 SQLAlchemy==2.0.57 pydantic==2.14.4 pydantic-core==2.50.5 \
         annotated-types==0.8.0 typing-extensions==4.16.0 typing-inspection==0.4.5 greenlet==3.5.6 \
     && python -m pip check
+
+FROM base AS reader
 COPY app /usr/local/lib/python3.12/site-packages/app
-COPY reader-launch /rehearsal/reader-launch
-COPY probe.py /rehearsal/probe.py
+COPY reader-launch probe.py /rehearsal/
 RUN chmod 0555 /rehearsal/reader-launch
 USER 47023:47023
 
-FROM reader AS ssh
-USER root
+FROM base AS ssh
 # Do not allow package installation to start a daemon or embed generated host keys.
 RUN printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d \
     && chmod 0755 /usr/sbin/policy-rc.d \
@@ -21,7 +21,10 @@ RUN printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d \
     && apt-get install -y --no-install-recommends openssh-server openssh-client \
     && rm -f /etc/ssh/ssh_host_* \
     && rm -rf /var/lib/apt/lists/*
+
+COPY app /usr/local/lib/python3.12/site-packages/app
+COPY reader-launch probe.py /rehearsal/
 COPY sshd_config /rehearsal/sshd_config
 COPY ssh-adapter ssh_probe.py /rehearsal/
 COPY scripts/hermes_notice_receiver.py /rehearsal/scripts/hermes_notice_receiver.py
-RUN chmod 0555 /rehearsal/ssh-adapter
+RUN chmod 0555 /rehearsal/reader-launch /rehearsal/ssh-adapter

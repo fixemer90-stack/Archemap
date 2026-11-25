@@ -79,7 +79,7 @@ async def refuse(**kwargs: str) -> None:
     raise AssertionError(f"unexpected authentication: {kwargs}")
 
 
-async def permissions() -> None:
+async def permissions(*, full_schema: bool = False) -> None:
     conn = await connect()
     try:
         identity = await conn.fetchrow("SELECT session_user, current_user, current_database(), inet_client_addr()")
@@ -109,12 +109,21 @@ async def permissions() -> None:
         # Bypass the default read-only *setting* to prove real privilege denials, not SQLSTATE 25006.
         await conn.execute("SET default_transaction_read_only = off")
         assert await conn.fetchval("SHOW transaction_read_only") == "off"
-        for query in (
+        unrelated_queries = (
+            (
+                "SELECT email FROM public.users",
+                "SELECT * FROM public.business_event_outbox",
+                "SELECT public.reject_business_event_mutation()",
+                "SET ROLE notice_rehearsal_app",
+            )
+            if full_schema
+            else ("SELECT secret FROM public.unrelated_private_table", "SELECT public.private_fn()")
+        )
+        denied_queries = (
             "SELECT message_key FROM public.business_operator_messages",
             "SELECT payload FROM public.business_operator_messages",
             "SELECT * FROM public.business_operator_messages",
-            "SELECT secret FROM public.unrelated_private_table",
-            "SELECT public.private_fn()",
+            *unrelated_queries,
             "SELECT pg_read_file('PG_VERSION')",
             "INSERT INTO public.business_operator_messages VALUES ('x','x','opened',now(),'{}')",
             "UPDATE public.business_operator_messages SET kind='resolved'",
@@ -125,7 +134,8 @@ async def permissions() -> None:
             "CREATE TEMP TABLE probe (id int)",
             "CREATE SCHEMA probe",
             "SET ROLE postgres",
-        ):
+        )
+        for query in denied_queries:
             txn = conn.transaction()
             await txn.start()
             try:
@@ -136,11 +146,28 @@ async def permissions() -> None:
                 raise AssertionError(f"expected 42501: {query}")
             finally:
                 await txn.rollback()
+        if full_schema:
+            # Only the app-schema policy is certified. PostgreSQL's stock system functions
+            # are a separate surface. Demonstrate this without committing a large object.
+            txn = conn.transaction()
+            await txn.start()
+            try:
+                assert await conn.fetchval("SELECT pg_catalog.lo_create(0)") > 0
+            finally:
+                await txn.rollback()
+            print("LIMIT stock pg_catalog.lo_create remains usable with read-only off (rolled back)")
     finally:
         await conn.close()
     await refuse(database="postgres")
     await refuse(user="postgres")
-    print("PASS effective column ACL; 15 SQLSTATE 42501 denials; alternate database and role rejected")
+    if full_schema:
+        await refuse(database="template0")
+        await refuse(database="template1")
+        await refuse(user="notice_rehearsal_app")
+    print(
+        f"PASS effective column ACL; {len(denied_queries)} SQLSTATE 42501 denials; "
+        "alternate databases and roles rejected"
+    )
 
 
 if __name__ == "__main__":
@@ -149,6 +176,8 @@ if __name__ == "__main__":
             pages()
         case "permissions":
             asyncio.run(permissions())
+        case "full-permissions":
+            asyncio.run(permissions(full_schema=True))
         case "wrong-uid":
             assert os.getuid() == 47024 and os.getgid() == 47023 and os.access(SOCKET, os.X_OK)
             asyncio.run(refuse())

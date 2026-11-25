@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S07 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 Local implementation; external acceptance pending
+Status: 🟡 Hermes relay and rollback rehearsed locally; private route, deployment and real delivery pending
 
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 
@@ -106,7 +106,8 @@ A PostgreSQL checkpoint is committed before HTTP and transitions to `acknowledge
 - [x] Concrete tasks registered and exercised through real test broker/worker, not scheduled TODOs.
 - [x] Durable central incident/aggregation state, dedup/cooldown/resolved and independent dead-man proved.
 - [x] Daily business timezone and synthetic provider outages tested; Telegram request/response, durable suppression on failure, and independent timer tested locally.
-- [ ] Deploy and monitor the independent timer; approve the destination and accept real Telegram delivery/recovery separately.
+- [x] Owner selected the existing Hermes bot and home chat; no separate bot or token on the VPS.
+- [ ] Verify the private route, deploy and monitor the independent timers, and accept real Telegram delivery and recovery without duplicates.
 
 ## Evidence
 
@@ -127,4 +128,4 @@ Telegram and timer follow-up:
 - `systemd-analyze verify` passed on the two service/timer pairs with the local interpreter path substituted. A temporary user-mode copy of the watchdog timer (sandbox directives adapted for the test user manager) fired on a minute boundary and journaled `business_projection_watchdog=unavailable`, exit 2, with deliberately unreachable DB/Redis sockets. Combined with the disposable Beat/worker shutdown/recovery test above, this proves the timer trigger and independent observer locally. No persistent units were installed or enabled.
 - Ruff check/format and `mypy --follow-imports=silent` passed on nine changed Python files. Follow-up code/unit manifest SHA-256 at base `d70623c`: `c7da2294cb13596be173b2bea0cac26a810f75ad5a9f74d6a82ce260dbe2380f`.
 
-Open gates: independent specification/code-quality review on the integrated diff, deployed timer/independent monitoring, approved recipient, and real external Telegram delivery/recovery acceptance. The provider signal is scoped to Career and was exercised with persisted synthetic outcomes; no actual upstream outage or real external requests were induced.
+Open gates: independent specification/code-quality review on the integrated diff, private route, deployed timer/independent monitoring, and real Telegram delivery/recovery acceptance. The [deployment template and rollback](../../../deploy/notice-relay/README.md) were rehearsed on `e23d7b001`; repeat the ACL and transport checks against the exact rollout revision if that includes retention migration `e23ret001`. The provider signal is scoped to Career and was exercised with persisted synthetic outcomes; no actual upstream outage or real external requests were induced.

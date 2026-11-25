@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S09 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 In progress
+Status: 🟡 Local cost coverage and backfill checks passed; integrated review and production verification remain open
 
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 

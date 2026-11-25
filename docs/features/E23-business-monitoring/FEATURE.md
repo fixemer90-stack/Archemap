@@ -2,7 +2,7 @@
 
 **Цель (SMART):** завершить S01–S10 проверяемыми срезами: owner-only business dashboard, typed atomic events, quality/cost visibility и default-off external analytics с отдельной live приёмкой.
 
-Status: 🟡 Release `a70372a` was verified in production with internal recording and outbound integrations disabled. The owner confirmed that the admin dashboard opens; authenticated API evidence and activation acceptance remain open. See [S10](./S10-verification-rollout.md#evidence).
+Статус: 🟡 E23 не закрыта. На продакшене подтверждены `a70372a` и схема `e23d7b001`; внутренний сбор, алерты, атрибуция и экспорт в Яндекс выключены. [Удержание и восстановление данных](./retention-restore-runbook.md) и [доставка через существующего бота Hermes](./S07-aggregation-alerts.md) проверены локально и на продакшен не выложены. См. [проверку продакшена и оставшиеся разрывы](./acceptance-gaps.md).
 
 ## Canonical contracts
 
@@ -12,18 +12,18 @@ Status: 🟡 Release `a70372a` was verified in production with internal recordin
 
 ## Stories
 
-| Story                                       | Scope                                                | Status                                       |
-| ------------------------------------------- | ---------------------------------------------------- | -------------------------------------------- |
-| [S01](./S01-kpi-privacy-contract.md)        | KPI, privacy и эксплуатационные gates (T01)          | ✅ Local complete                            |
-| [S02](./S02-event-outbox.md)                | Typed business events и transactional outbox (T02)   | ✅ Local complete                            |
-| [S03](./S03-authoritative-producers.md)     | Authoritative domain producers (T03)                 | 🟡 In progress                               |
-| [S04](./S04-business-overview-api.md)       | Read-only business overview API (T04)                | 🟡 Implemented; review pending               |
-| [S05](./S05-consent-attribution-metrica.md) | Consent, attribution и public-only Метрика (T05)     | 🟡 In progress                               |
-| [S06](./S06-business-dashboard.md)          | Защищённый business dashboard (T06)                  | 🟡 Local browser checks passed               |
-| [S07](./S07-aggregation-alerts.md)          | Aggregation, digest и alerts (T07)                   | 🟡 Local runtime checks passed               |
-| [S08](./S08-yandex-conversion-export.md)    | Gated initial LIVE conversion export (T08)           | 🟡 Local runtime checks passed               |
-| [S09](./S09-cost-coverage-backfill.md)      | Cost coverage и controlled projection backfill (T09) | 🟡 In progress                               |
-| [S10](./S10-verification-rollout.md)        | Integrated verification и rollout (T10)              | 🟡 Production code deployed; acceptance open |
+| Story                                       | Scope                                                | Status                                                                                                                 |
+| ------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [S01](./S01-kpi-privacy-contract.md)        | KPI, privacy и эксплуатационные gates (T01)          | ✅ Local complete                                                                                                      |
+| [S02](./S02-event-outbox.md)                | Typed business events и transactional outbox (T02)   | ✅ Local complete                                                                                                      |
+| [S03](./S03-authoritative-producers.md)     | Authoritative domain producers (T03)                 | 🟡 Основные источники реализованы; нет подтверждённых продлений, отмен автопродления и возвратов от PSP                |
+| [S04](./S04-business-overview-api.md)       | Read-only business overview API (T04)                | 🟡 Выложен; 90-дневный синтетический тест прошёл на `e23d7b001`; live RBAC и данные не приняты                         |
+| [S05](./S05-consent-attribution-metrica.md) | Consent, attribution и public-only Метрика (T05)     | 🟡 Проверки с синтетическим счётчиком в CI; реальный изолированный origin, счётчик и сетевой тест открыты              |
+| [S06](./S06-business-dashboard.md)          | Защищённый business dashboard (T06)                  | 🟡 Выложен и открывается владельцу; live `403`/`200 no-store` и отображение реальных агрегатов не подтверждены         |
+| [S07](./S07-aggregation-alerts.md)          | Aggregation, digest и alerts (T07)                   | 🟡 Hermes-цепочка и откат проверены в изоляции; приватный маршрут, развёртывание и получение в чате открыты            |
+| [S08](./S08-yandex-conversion-export.md)    | Gated initial LIVE conversion export (T08)           | 🟡 Проверено с mock HTTP; реальная обработка конверсии Яндексом и review открыты                                       |
+| [S09](./S09-cost-coverage-backfill.md)      | Cost coverage и controlled projection backfill (T09) | 🟡 Локальные проверки стоимости и backfill прошли; актуальная production-сверка и review открыты                       |
+| [S10](./S10-verification-rollout.md)        | Integrated verification и rollout (T10)              | 🟡 Релиз выложен с выключенным сбором; `e23ret001`, роли, регламент хранения и live-приёмка ещё не выложены/не приняты |
 
 ## Feature acceptance
 
@@ -35,7 +35,8 @@ Status: 🟡 Release `a70372a` was verified in production with internal recordin
 
 1. **Verify access and data quality.** Capture the production overview API's `200` and `Cache-Control: no-store` from an admin session, and `403` from an ordinary session. Run the [overview performance and coverage checks](./S04-business-overview-api.md). Owner-confirmed rendering and anonymous `401` are already recorded; neither proves the remaining API checks.
 2. **Accept internal recording independently.** The owner approved retention and named the operator. Rehearse and read back the [retention and restore procedure](./retention-restore-runbook.md) with the actual roles, schedule and backup inventory before running the [recording go/no-go checklist](./S10-verification-rollout.md#internal-recording-gono-go). Start coverage only after capture is verified; report D7 from a complete seven-day window, not from historical guesses or an incomplete cohort.
-3. **Close source and external gaps independently.** [S03](./S03-authoritative-producers.md) still needs authoritative renewal/refund evidence. [S05](./S05-consent-attribution-metrica.md) needs browser history/cache coverage and a separately approved isolated SDK origin. [S07](./S07-aggregation-alerts.md) needs live timer and Telegram receipt/recovery evidence; [S08](./S08-yandex-conversion-export.md) needs the approved counter and real export/readback. [S09](./S09-cost-coverage-backfill.md) has local cost/backfill tests, not approval to run a production backfill. Keep these gates open even if the internal dashboard is accepted.
+3. **Вести внешние интеграции отдельно.** Для Telegram назначение уже выбрано: существующие бот и домашний чат Hermes. Нужны приватный маршрут, повторная проверка прав на целевой ревизии, отдельное окно для установки, независимый таймер и подтверждённая доставка тревоги и восстановления без дублей. Для Яндекс Метрики отдельно нужны изолированный публичный origin, утверждённые политика, счётчик и цель, сетевой тест после согласия/отзыва и readback обработки офлайн-конверсии. Не включать их вместе с внутренним сбором.
+4. **Закрыть источники и сверку.** Завершить канонические факты продлений, отмен и возвратов в S03. Для S09 подтвердить покрытие расходов на живых данных; не запускать исторический backfill по результатам локального теста.
 
 ## Delivery order
 
@@ -53,4 +54,4 @@ flowchart LR
   S09 --> S10
 ```
 
-External gates remain OPEN until actually executed: counter owner/ID/policy, retention and legal sign-off, approved admin/Telegram/budget, staging actual-SDK network proof, LIVE PSP/renewal/refund acceptance. Their absence does not authorize inventing secrets or silently enabling exports.
+Внешняя приёмка остаётся открытой. Утверждённые сроки хранения и выбранный Telegram-чат не заменяют проверку эксплуатации, сетевую проверку SDK, подтверждение PSP или проверку полученного сообщения.

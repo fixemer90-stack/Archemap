@@ -1,0 +1,33 @@
+services:
+  notice-ssh:
+    profiles: [notice-relay]
+    image: ${NOTICE_SSH_IMAGE:?set the pinned reader image}
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 256m
+    cpus: 1.0
+    tmpfs:
+      - /run/sshd:mode=0755,nosuid,nodev,noexec,size=1m
+    ports:
+      - target: 2222
+        published: "2222"
+        host_ip: ${NOTICE_SSH_BIND_IP:?set the private VPN IPv4 address}
+        protocol: tcp
+    networks: [notice-transport]
+    volumes:
+      - type: bind
+        source: ${NOTICE_SOCKET_DIR:?set the pre-provisioned private socket directory}
+        target: /run/notice-socket
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NOTICE_SSH_POLICY_DIR:?set the private SSH policy directory}
+        target: /etc/notice-relay
+        read_only: true
+        bind:
+          create_host_path: false
+networks:
+  notice-transport: {}

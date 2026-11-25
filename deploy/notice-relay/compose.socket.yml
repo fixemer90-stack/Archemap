@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: ${NOTICE_POSTGRES_IMAGE:?set the pinned derived PostgreSQL image}
+    command:
+      - postgres
+      - -c
+      - unix_socket_directories=/var/run/postgresql,/run/notice-socket
+      - -c
+      - hba_file=/etc/notice-policy/pg_hba.conf
+      - -c
+      - ident_file=/etc/notice-policy/pg_ident.conf
+    volumes:
+      - type: bind
+        source: ${NOTICE_SOCKET_DIR:?set the pre-provisioned private socket directory}
+        target: /run/notice-socket
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NOTICE_DB_POLICY_DIR:?set the reviewed DB policy directory}
+        target: /etc/notice-policy
+        read_only: true
+        bind:
+          create_host_path: false

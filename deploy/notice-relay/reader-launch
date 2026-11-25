@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 0 ] && [ -z "${SSH_ORIGINAL_COMMAND:-}" ] || exit 2
+# Never source mount content or inherit client/PAM/shell settings. No stdin touched.
+if [ -f /etc/notice-relay/enabled ]; then
+    enabled=$(/bin/cat /etc/notice-relay/enabled 2>/dev/null) || exit 2
+else
+    enabled=false
+fi
+case "$enabled" in
+    false) set -- ;;
+    true)
+        activation=$(/bin/cat /etc/notice-relay/active_since 2>/dev/null) || exit 2
+        database=$(/bin/cat /etc/notice-relay/database 2>/dev/null) || exit 2
+        set -- "BUSINESS_HERMES_NOTICE_FEED_ACTIVE_SINCE=$activation" "BUSINESS_HERMES_NOTICE_FEED_DB_NAME=$database"
+        ;;
+    *) exit 2 ;;
+esac
+exec /usr/bin/env -i "BUSINESS_HERMES_NOTICE_FEED_ENABLED=$enabled" \
+    BUSINESS_HERMES_NOTICE_FEED_DB_SOCKET=/run/notice-socket "$@" \
+    /usr/local/bin/python -I -m app.modules.analytics.hermes_notice_feed_reader

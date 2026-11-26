@@ -20,6 +20,7 @@ from app.modules.analytics.schemas import BusinessEventInput, EventType, Mode, P
 from app.modules.analytics.service import emit_business_event
 from app.modules.authorization.models import Entitlement
 from app.modules.authorization.service import AccountTierService, EntitlementsService
+from app.modules.billing.checkout import require_checkout_enabled
 from app.modules.catalog.service import CatalogService
 from app.modules.payments.models import Payment, PaymentWebhook, YooKassaMerchantBinding
 from app.modules.payments.providers.yookassa import YooKassaProvider
@@ -61,6 +62,7 @@ class PaymentsService:
         2. Call provider API to create payment
         3. Update Payment with provider_payment_id and confirmation_url
         """
+        require_checkout_enabled()
         if provider != "yookassa":
             raise ValidationError(f"Unsupported payment provider: {provider}")
         yookassa = YooKassaProvider()
@@ -170,6 +172,7 @@ class PaymentsService:
         The client supplies only ``product_id``. Price, currency, description,
         and commercial metadata are owned by backend catalog.
         """
+        require_checkout_enabled()
         product = CatalogService().get_product(product_id)
         return await self.create_payment(
             user_id=user_id,

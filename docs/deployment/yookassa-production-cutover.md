@@ -67,9 +67,9 @@ Astrotype уже обращается к единому API `https://api.yookass
 
 Без зафиксированного варианта нельзя считать платёжный контур production-ready.
 
-### 3.2 Нет программного kill switch
+### 3.2 Новые checkout закрыты по умолчанию
 
-В приложении нет env-флага, который отключает только создание новых checkout. До появления такого флага аварийная остановка выполняется ingress-правилом из раздела 10.
+`CHECKOUT_ENABLED=false` (в том числе если настройка не задана) останавливает оба POST создания checkout до записи и вызова PSP. Вебхуки, сверка начатых платежей и действующий доступ остаются включёнными. [E6.S17](../features/E6-billing-subscriptions/S17-checkout-kill-switch.md) проверен локально; выкладка и приёмка на боевом контуре не выполнены. Резервный барьер Caddy описан в §10.
 
 ### 3.3 Возвраты не автоматизированы
 
@@ -160,6 +160,8 @@ chmod 600 ".env.production.before-yookassa-$stamp"
 В `/opt/astrotype/.env.production`:
 
 ```dotenv
+CHECKOUT_ENABLED=false
+CHECKOUT_EDGE_BLOCK=false
 YOOKASSA_SHOP_ID=<production-shop-id>
 YOOKASSA_SECRET_KEY=<production-secret-key>
 ```
@@ -238,7 +240,7 @@ curl -i -X POST \
 4. Получить HTTP 200 от credential probe.
 5. Зарегистрировать URL и два payment events в боевом кабинете YooKassa.
 6. Выполнить внешний route probe и проверить backend/Caddy logs.
-7. Войти отдельным production-smoke пользователем.
+7. Проверить состояние OFF по §10.1. Только в отдельно разрешённое окно включить checkout по §10.1 и войти отдельным production-smoke пользователем. Открытие checkout и реальная оплата требуют разрешения; legacy SKU при этом не включать.
 8. Открыть `https://astrotype.ru/billing` и создать checkout обычной кнопкой.
 9. Проверить в YooKassa до оплаты: магазин боевой, сумма 999.00 RUB, описание ожидаемое.
 10. Выполнить реальную оплату.
@@ -325,24 +327,26 @@ where id = '<subscription-id-from-checkout>'
 
 ### 10.1 Сначала остановить новые checkout
 
-Пока нет application kill switch, временно добавить в site block `deploy/Caddyfile` перед `@api`:
-
-```caddyfile
-@disablePaymentCheckout {
-  method POST
-  path /api/v1/payments /api/v1/subscriptions/checkout
-}
-respond @disablePaymentCheckout 503
-```
-
-Затем применить:
+**Основной барьер:** установить `CHECKOUT_ENABLED=false` в `.env.production` и пересоздать backend (обычный restart не перечитывает `env_file`). Не трогать ключи, подписки, вебхуки и незавершённые операции. Пересоздать все реплики backend, если их больше одной. Текущая задача продления Celery — заглушка без записей/PSP; она не требует переключения для остановки checkout.
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.production exec caddy \
-  caddy reload --config /etc/caddy/Caddyfile
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --no-deps --force-recreate backend
 ```
 
-Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться доступным, чтобы завершить уже начатые платежи.
+**Резервный барьер:** если нужен немедленный стоп публичного checkout, сначала установить в `.env.production` `CHECKOUT_EDGE_BLOCK=true`, затем применить экстренный reload уже развёрнутого Caddyfile с правилом S17:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T -e CHECKOUT_EDGE_BLOCK=true caddy \
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T -e CHECKOUT_EDGE_BLOCK=true caddy \
+  caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+`exec -e` влияет на текущую загрузку правил, но не на переменные уже созданного контейнера. Выполнить основной стоп и затем согласовать постоянную конфигурацию Caddy с `.env.production` через `up -d --no-deps caddy`; иначе при нештатном рестарте Caddy может загрузить прежнее значение. Если S17 Caddyfile ещё не активен, reload сам по себе не доказывает блокировку — сверить ответы по обоим путям.
+
+**Проверка без новой оплаты:** с резервным правилом оба публичных `POST /api/v1/payments` и `POST /api/v1/subscriptions/checkout` дают `503 checkout_disabled` даже с пустым телом. Для проверки backend напрямую использовать действующую авторизацию и заведомо отсутствующие в каталоге идентификаторы (например `s17-disabled-probe` как `product_id` / `plan_code`): OFF даёт `503 checkout_disabled`, ON отклоняет неизвестный SKU/план без создания попытки. Независимо проверить публичный `POST /api/v1/payments/webhooks/yookassa` невалидным JSON (400), а с авторизацией — `GET /api/v1/billing/access` и `GET /api/v1/payments` (200), в том числе активный Plus. Локальная репетиция Caddy: `python3 scripts/smoke/checkout-edge-switch.py` (loopback и локальный образ, без выкладки).
+
+**Повторное включение:** после сверки по §10.2 и отдельного разрешения установить `CHECKOUT_ENABLED=true`, пересоздать и проверить backend, затем вернуть `CHECKOUT_EDGE_BLOCK=false` в `.env.production`, пересоздать Caddy с этим значением и повторить безопасные route/read probes. Не переотправлять автоматически заявки, принятые или неопределённые до остановки: проверить их по ранее сохранённым идентификаторам у PSP. Переключатель не отменяет запросы, уже прошедшие допуск, и не возвращает деньги.
 
 ### 10.2 Сверить незавершённые операции
 
@@ -367,7 +371,7 @@ Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться �
 - [ ] Боевой магазин активен.
 - [ ] Боевые `shopId` и secret key получены и сохранены вне Git.
 - [ ] Сценарий чеков/54-ФЗ письменно подтверждён.
-- [ ] Закрыты S16, S17 и S18; утверждена и отрепетирована ручная процедура S19. Изоляция legacy checkout и автосписаний от первого запуска проверена.
+- [ ] Закрыты S16 и S18; локально проверен S17; утверждена и отрепетирована ручная процедура S19. Изоляция legacy checkout и автосписаний от первого запуска проверена.
 - [ ] В кабинете разрешены нужные способы оплаты.
 - [ ] Оферта, возвраты и поддержка готовы.
 - [ ] Snapshot, DB dump и env backup созданы.
@@ -376,6 +380,7 @@ Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться �
 ### После deploy, до реального платежа
 
 - [ ] Backend/worker/frontend/Caddy healthy.
+- [ ] Без создания оплаты проверены оба барьера S17 и незаблокированный доступ по §10.1.
 - [ ] YooKassa credential probe вернул HTTP 200.
 - [ ] Webhook route probe вернул ожидаемый HTTP 400.
 - [ ] В боевом кабинете зарегистрированы только `payment.succeeded` и `payment.canceled`.

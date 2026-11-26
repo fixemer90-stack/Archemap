@@ -1,6 +1,6 @@
 # E6.S17: Выключатель новых оплат
 
-Статус: ⬜ К реализации. Не зависит от выбора кассы и боевых ключей.
+Статус: 🟡 Реализовано и проверено локально, без боевой выкладки и приёмки. Не зависит от выбора кассы и боевых ключей.
 
 Источник: [runbook, §3 и §10](../../deployment/yookassa-production-cutover.md). Зона работ: `app/config.py`, `PaymentsService`, `SubscriptionsService`, входные API и billing UI, Caddy как резервный механизм.
 
@@ -12,6 +12,22 @@
 
 ## Приёмка
 
-- [ ] При OFF `POST /api/v1/subscriptions/checkout` и `POST /api/v1/payments` не создают строк и не вызывают PSP; под ON контрольный тест с mock PSP работает.
-- [ ] При OFF ранее начатый платёж подтверждается через штатный webhook/сверку, не дублирует entitlement; чтение billing и доступ не деградируют.
-- [ ] Проверены backend напрямую и через внешний маршрут, повторное включение и аварийная остановка; нет слепого повтора незавершённых платежей.
+- [x] Локально при OFF оба POST возвращают `503 checkout_disabled`, без строк и вызовов PSP; при ON оба проходят с mock PSP (для legacy SKU открыт только в тесте).
+- [x] Локально при OFF ранее начатый платёж подтверждается через webhook или штатную сверку, без повторной выдачи прав; billing, история платежей и Plus-доступ работают.
+- [x] Проверены отдельно прямой backend и Caddy с loopback upstream: блокировка и снятие блокировки обоих POST, webhook и чтение billing проходят. UI показывает фиксированный русский текст без перенаправления и автоповтора.
+- [ ] После отдельного разрешения выполнить боевую выкладку и безопасные прямые/публичные probes по §10.1 runbook. Боевой checkout и реальная доставка webhook остаются в S04.
+
+## Граница переключателя
+
+- `POST /api/v1/subscriptions/checkout` → `SubscriptionsService.create_checkout`: до создания плана/подписки, затем общий путь оплаты.
+- `POST /api/v1/payments` → `PaymentsService.create_payment_for_product`: до каталога. `PaymentsService.create_payment` защищает также прямой вызов до привязки магазина, платежа, аналитического события/outbox и запроса создания у PSP, включая путь с сохранённым способом оплаты. Запрет не меняет каталог.
+- `workers/tasks/renewals.py::check_and_renew_subscriptions` — заглушка, не пишет и не списывает. Будущий инициатор продлений должен использовать серверный допуск до своих durable writes и вызова PSP; обработчики уже полученных renewal events не блокируются.
+- Runtime `CHECKOUT_ENABLED` по умолчанию `false` во всех окружениях; локальный mock/test checkout явно включает `true`. Существующие pytest-фикстуры включают его для тестов, если переменная не задана. `CHECKOUT_EDGE_BLOCK=true` независимо блокирует только публичные POST создания.
+- Остановка не отменяет уже допущенную операцию. Сверять `pending`/`processing` по существующим идентификаторам, не повторять создание вслепую.
+
+## Локальные проверки
+
+- `backend/tests/unit/test_checkout_admission.py` — default OFF, явные ON/OFF, ошибка конфигурации и runtime OpenAPI.
+- `backend/tests/integration/test_checkout_kill_switch.py` — настоящие маршруты FastAPI, изолированный PostgreSQL и synthetic PSP; fresh-session readback оплат, подписки, webhook и grant.
+- `python3 scripts/smoke/checkout-edge-switch.py` — реальный Caddy, штатный matcher из `deploy/Caddyfile`, переход `false → true → false`, без публичных подключений.
+- `frontend/tests/e2e/billing-checkout-pause.spec.ts` — браузерная проверка `/billing` с имитацией ответов backend и Caddy.

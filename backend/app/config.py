@@ -58,7 +58,8 @@ class Settings(BaseSettings):
     STRIPE_PUBLISHABLE_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
 
-    # ── YooKassa ──────────────────────────────────────────────────────
+    # ── Checkout / YooKassa ───────────────────────────────────────────
+    CHECKOUT_ENABLED: bool = False
     YOOKASSA_SHOP_ID: str = ""
     YOOKASSA_SECRET_KEY: str = ""
     YOOKASSA_WEBHOOK_SECRET: str = ""

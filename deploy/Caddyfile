@@ -5,6 +5,17 @@
 astrotype.ru, www.astrotype.ru {
   encode zstd gzip
 
+  @checkoutBlocked {
+    method POST
+    path /api/v1/payments /api/v1/payments/ /api/v1/subscriptions/checkout /api/v1/subscriptions/checkout/
+    expression `'{$CHECKOUT_EDGE_BLOCK:false}' == 'true'`
+  }
+  handle @checkoutBlocked {
+    header Content-Type application/json
+    header Cache-Control no-store
+    respond `{"detail":"New checkout is temporarily unavailable","code":"checkout_disabled"}` 503
+  }
+
   @api path /api/*
   reverse_proxy @api backend:8000
 

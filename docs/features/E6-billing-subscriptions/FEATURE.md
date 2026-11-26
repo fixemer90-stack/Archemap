@@ -163,7 +163,7 @@ The browser return from YooKassa is only a UX signal. It must trigger status ref
 | S14 | [Billing UI for monthly Plus period and management](./S14-billing-ui-expiry-management.md)            | ✅ Реализовано локально                     |
 | S15 | [Subscription observability, admin repair and audit trail](./S15-subscription-observability-admin.md) | ✅ Реализовано локально                     |
 | S16 | [Фискализация платежей ЮKassa](./S16-production-receipts.md)                                          | ⬜ Нужен выбор схемы                        |
-| S17 | [Выключатель новых оплат](./S17-checkout-kill-switch.md)                                              | ⬜ К реализации                             |
+| S17 | [Выключатель новых оплат](./S17-checkout-kill-switch.md)                                              | 🟡 Локально проверено, без боевой приёмки   |
 | S18 | [Готовность боевого магазина и защита сверки](./S18-yookassa-merchant-readiness.md)                   | ⬜ К реализации и проверке                  |
 | S19 | [Возвраты ЮKassa и политика доступа](./S19-yookassa-refund-lifecycle.md)                              | ⬜ Ручная процедура и автоматизация открыты |
 

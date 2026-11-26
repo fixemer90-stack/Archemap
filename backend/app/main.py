@@ -17,6 +17,7 @@ from app.config import settings
 from app.core.exceptions import (
     ArchemapError,
     AuthorizationError,
+    CheckoutDisabledError,
     ConflictError,
     NotFoundError,
     ValidationError,
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
             ConflictError: 409,
             AuthorizationError: 401,
             ValidationError: 422,
+            CheckoutDisabledError: 503,
         }
         status_code = status_map.get(type(exc), 400)
         return JSONResponse(status_code=status_code, content={"detail": exc.message, "code": exc.code})

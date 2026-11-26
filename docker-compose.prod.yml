@@ -172,6 +172,8 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    environment:
+      CHECKOUT_EDGE_BLOCK: ${CHECKOUT_EDGE_BLOCK:-false}
     ports:
       - "80:80"
       - "443:443"

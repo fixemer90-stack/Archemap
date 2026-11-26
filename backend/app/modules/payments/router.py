@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_user, get_db
+from app.modules.billing.schemas import CheckoutDisabledResponse
 from app.modules.payments.schemas import (
     CreatePaymentRequest,
     PaymentListResponse,
@@ -24,7 +25,11 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/payments", tags=["payments"])
 
 
-@router.post("", response_model=PaymentResponse)
+@router.post(
+    "",
+    response_model=PaymentResponse,
+    responses={503: {"model": CheckoutDisabledResponse, "description": "New checkout is disabled"}},
+)
 async def create_payment(
     body: CreatePaymentRequest,
     db: Annotated[AsyncSession, Depends(get_db)],

@@ -42,6 +42,7 @@ services:
       APP_DEBUG: "false"
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
+      LANDING_DOCUMENT_COUNTER_ENABLED: ${LANDING_DOCUMENT_COUNTER_ENABLED:-false}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-astrotype}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-astrotype}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/1
@@ -164,6 +165,7 @@ services:
     restart: unless-stopped
     environment:
       BACKEND_URL: http://backend:8000
+      LANDING_DOCUMENT_COUNTER_ENABLED: ${LANDING_DOCUMENT_COUNTER_ENABLED:-false}
       NEXT_PUBLIC_BIRTH_DATA_REFINEMENT_ENABLED: ${NEXT_PUBLIC_BIRTH_DATA_REFINEMENT_ENABLED:-false}
     depends_on:
       backend:
@@ -174,6 +176,7 @@ services:
     restart: unless-stopped
     environment:
       CHECKOUT_EDGE_BLOCK: ${CHECKOUT_EDGE_BLOCK:-false}
+      LANDING_DOCUMENT_COUNTER_ENABLED: ${LANDING_DOCUMENT_COUNTER_ENABLED:-false}
     ports:
       - "80:80"
       - "443:443"

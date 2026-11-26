@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S05 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 First-party landing page counting selected; implementation and production acceptance open. Yandex browser SDK deferred.
+Status: 🟡 First-party landing counter implemented; production activation and acceptance open. Yandex browser SDK deferred.
 
 ## Решение владельца: адреса не меняем
 
@@ -10,10 +10,19 @@ Status: 🟡 First-party landing page counting selected; implementation and prod
 
 ### Задача: считать загрузки публичной главной
 
-- [ ] Описать единицу измерения и границы: считать только подходящие загрузки документа на точном публичном маршруте `GET /`, с дневной агрегацией и явно указанной зоной времени. Не называть показатель уникальными посетителями, сессиями или точной конверсией; повторы и нераспознанные боты могут влиять на него.
-- [ ] Реализовать подсчёт на своей стороне, выключенный по умолчанию. В данные счётчика писать только агрегаты по дню: без IP, User-Agent, идентификаторов аккаунта/браузера, cookies, полных URL, query и referrer. Не использовать существующие логи запросов как источник аналитики. Ошибка счётчика не должна ломать главную.
-- [ ] Проверить на реальном локальном маршруте, что кабинет, API, статика, prefetch и ошибочные ответы не учитываются; не происходит внешних запросов и не пишутся сырые данные. Проверить одновременные загрузки и выключение сбора.
-- [ ] Показать показатель в защищённом `/admin/business` отдельно от регистраций, с подписью «Загрузки главной» и границей покрытия. До запуска, после разрывов и при неполном сборе не выдавать отсутствие данных за ноль. Утвердить правила хранения и проверить приёмку перед включением на проде.
+- [x] Определить единицу измерения и границы учёта: только наблюдаемые загрузки документа на точном публичном маршруте `GET /`, с дневной агрегацией по Москве. Это не число посетителей, сессий или точная конверсия.
+- [x] Реализовать счётчик, выключенный по умолчанию. Хранить только дневные агрегаты; не переносить IP, User-Agent, идентификаторы, cookies, URL, query или referrer. Не читать журналы запросов; сбой счётчика не блокирует главную.
+- [x] Проверить локальный ingress, точный статус ответа, исключения, одновременные загрузки, отказ хранилища и отсутствие сбора с выключенным флагом.
+- [x] Показать наблюдаемый показатель в защищённом `/admin/business` отдельно от регистраций, с подписью «Загрузки главной» и явным указанием, что покрытие не подтверждено. Отсутствие данных не означает ноль.
+- [ ] Перед запуском согласовать остаточное хранение в AOF/резервных копиях и пройти приёмку на целевом ingress; сбор на проде не включён этой задачей.
+
+#### Граница подсчёта и хранения
+
+- Caddy отмечает только запросы к `astrotype.ru` (не `www`), к точному `GET /` без query; входящий маркер перезаписывается для разрешённого маршрута и удаляется на остальных маршрутах к Next.js. Next.js требует навигацию верхнего уровня с `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document` и `Accept: text/html`. Prefetch/prerender, RSC и Next-router запросы, `Authorization` и draft-preview не учитываются. Обновление страницы считается повторно, если запрос снова удовлетворяет критериям. Боты могут имитировать навигацию.
+- Наблюдение — завершение `200 text/html` на сервере Next.js, а не факт получения, просмотра или чтения документа человеком. `304`, ошибки, открытия только из кеша браузера/CDN, bfcache и клиентские переходы без подходящего запроса не попадают в счётчик. Ограничение нагрузки, сбои и перезапуск могут пропустить даже подходящий запрос. Неполное покрытие допускается осознанно: число — только записанные наблюдения, `null` — нет данных, подтверждённый ноль не публикуется.
+- Next.js после ответа отправляет пустой сигнал без пользовательских данных, максимум четыре одновременных отправки на процесс, без повторов. Приёмник `POST /_internal/landing-document` доступен только по приватной сети сервисов production Compose; на публичном Caddy маршруте возвращается `404`. Маркер сигнала не заменяет изоляцию сети. Обработчик минует middleware журнала/лимитов, а точный внутренний путь исключён из access log Uvicorn; обычные журналы приложения не используются для подсчёта.
+- Redis хранит только `business:landing-documents:v1:YYYY-MM-DD` и целое число; день — дата получения сигнала бекендом в `Europe/Moscow`. `INCR` и абсолютный `EXPIREAT` выполняются атомарно, срок — 30 дней от начала дня, не продлевается повторными записями. API отдаёт `landing_documents` с `through_date` и `observed` за 30 московских дат, включая текущую неполную дату, независимо от выбранного периода других показателей. При выключении или отказе чтения значение недоступно.
+- `LANDING_DOCUMENT_COUNTER_ENABLED` по умолчанию `false` для Caddy, Next.js и API. До включения требуются согласование политики и срока физического хранения в AOF, снимках и их копиях, проверка ротации/восстановления и фактической изоляции приёмника, а также локальная и целевая проверка маршрута/журналов. TTL ограничивает доступность ключа, но не гарантирует немедленной очистки диска и резервных копий. Отключение флага прекращает новый сбор, не меняет главную и не требует трогать DNS, авторизацию или оплаты.
 
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 
@@ -41,6 +50,15 @@ Status: 🟡 First-party landing page counting selected; implementation and prod
 Initial admission is a read-only preflight. Final S08 admission uses `for_dispatch=True` and holds the eligible owner's row lock through the bounded HTTP attempt. S05's revoke upsert must obtain that same row lock: a revoke committed first prevents dispatch; a dispatch admitted first may complete or time out before revoke commits. A revoke does not recall bytes already sent. See [S08](./S08-yandex-conversion-export.md) for the failure and no-replay rules.
 
 ## Local evidence
+
+### First-party landing counter
+
+- Local baseline `6f24628`; fresh disposable PostgreSQL upgraded to `e23ret001` for real role checks, plus socket-only disposable Redis, Caddy and a standalone production Next.js build. No application DB migration was added for this counter. The local ingress reused the production rules with loopback upstreams and locally pinned HTTPS for native Chromium.
+- One eligible request with synthetic IP/UA/cookie/referrer/ID sentinels plus four concurrent eligible requests produced `+5` in Redis. Dashboard, real static asset, API, `HEAD`, query-bearing root, `www` with a forged marker, missing document metadata, prefetch and actual `304` added nothing. The public sink rejected a forged signal (`404`); direct sink without its marker also returned `404`. With the edge flag off, the landing returned `200` and there was no increment. Rejecting Redis `EVAL` gave the sink `503`; the landing still returned `200` with no increment. Storage readback found only date/count entries under the counter prefix with exact fixed expiry.
+- The real overview returned anonymous `401`, member `403`, and admin `200` with `Cache-Control: no-store`. Native Chromium made one further qualifying landing request, attempted no external page requests, and rendered the matching real aggregate at 320px; the anonymous UI did not expose it. Caddy and Next had no access log for the landing, and Uvicorn with normal access logging retained ordinary API entries but not the internal signal.
+- Backend: `pytest -q tests/unit/test_landing_document_counter.py tests/unit/test_e23_overview_route.py tests/unit/test_business_monitoring_config.py tests/unit/test_business_cohorts.py` → **29 passed**, including 20 concurrent committed signals, fixed expiry, default-off, log exclusion and storage-down read/write. Exact-path Ruff and mypy passed. Frontend: Node HTTP test (`node --test tests/landing-document-counter.test.mjs`, Node 22), `npm test`, exact-path ESLint/Prettier, `tsc --noEmit` and the production standalone build passed. The admin browser fixture suite exercised observed/unknown and separate registration labels (**22 passed, 2 desktop-only cases skipped in the mobile project**). Caddy config validation passed. Docker Compose rendering with synthetic credentials verified all three candidate flag states (unset → `false`, explicit `false`, explicit `true`) consistently reach Caddy, frontend and backend; the backend port is not published. Target deployment acceptance was not exercised.
+
+### Earlier collector and attribution evidence
 
 - The GitHub `Test & Build Frontend` job has a dedicated `Run E23 analytics privacy browser checks` step for both Chromium projects. Its synthetic policy and counter flags are scoped to the test step, not the release build. The exact configured command passed all 16 cases locally; this does not substitute for approval or actual SDK network evidence.
 

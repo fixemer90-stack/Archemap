@@ -69,6 +69,7 @@ class Settings(BaseSettings):
 
     # ── Business monitoring / outbound analytics ───────────────────────
     BUSINESS_MONITORING_ENABLED: bool = False
+    LANDING_DOCUMENT_COUNTER_ENABLED: bool = False
     BUSINESS_MONITORING_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_ALERTS_ENABLED: bool = False
     BUSINESS_HERMES_NOTICE_FEED_ENABLED: bool = False

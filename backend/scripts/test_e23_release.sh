@@ -40,7 +40,7 @@ DATABASE_URL="$TEST_E23_RETENTION_DATABASE_URL" "$python" -m alembic upgrade e23
 }
 "$python" -m pytest -q --tb=short \
     tests/unit/test_business_cohorts.py tests/unit/test_business_event_schema.py \
-    tests/unit/test_e23_overview_route.py tests/unit/test_e23_s05_collector.py \
+    tests/unit/test_e23_overview_route.py tests/unit/test_e23_s05_collector.py tests/unit/test_landing_document_counter.py \
     tests/unit/test_e23_privacy_operator.py tests/integration/test_e23_privacy_restore.py \
     tests/integration/test_e23_retention_postgresql.py \
     tests/integration/test_e23_overview_postgresql.py tests/integration/test_business_event_outbox.py \

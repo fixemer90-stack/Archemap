@@ -48,11 +48,18 @@ class LandingDocuments(BaseModel):
     observed: PositiveInt | None = None
 
 
-@cache
 def _redis() -> Redis:
-    # Isolate best-effort traffic from the app's auth/rate-limit connection pool.
+    url = settings.LANDING_DOCUMENT_REDIS_URL
+    if not url:
+        raise ValueError("landing document storage is not configured")
+    return _redis_for_url(url)
+
+
+@cache
+def _redis_for_url(url: str) -> Redis:
+    # Never put these buckets in the persistent application/Celery Redis.
     return Redis.from_url(
-        settings.REDIS_URL,
+        url,
         decode_responses=True,
         max_connections=8,
         retry=Retry(NoBackoff(), 0),
@@ -108,6 +115,6 @@ class LandingDocumentSignalMiddleware:
                 async with asyncio.timeout(0.25):
                     await _redis().eval(_WRITE, 1, _key(day), int(expires.timestamp()))
                 status = 204
-            except (RedisError, OSError, TimeoutError):
+            except (RedisError, OSError, TimeoutError, ValueError):
                 status = 503
         await Response(status_code=status, headers={"Cache-Control": "no-store"})(scope, receive, send)

@@ -999,7 +999,7 @@ async def test_event_outbox_and_caller_mutation_rollback_together(db_session: As
     await db_session.commit()
     await db_session.execute(text("INSERT INTO t02_caller_mutation VALUES (1)"))
     event = await emit_business_event(db_session, fact(), recorded_at=NOW)
-    assert event.id is not None
+    assert event is not None and event.id is not None
     assert await db_session.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
     await db_session.rollback()
     async with session_factory() as fresh:
@@ -1015,6 +1015,7 @@ async def test_committing_sessions_deduplicate_and_conflict_without_changing_his
     async def emit() -> tuple[UUID, datetime]:
         async with session_factory() as session:
             event = await emit_business_event(session, fact(), recorded_at=NOW)
+            assert event is not None
             result = (event.id, event.created_at)
             await session.commit()
             return result
@@ -1023,6 +1024,7 @@ async def test_committing_sessions_deduplicate_and_conflict_without_changing_his
     assert results[0] == results[1]
     async with session_factory() as session:
         replay = await emit_business_event(session, fact(), recorded_at=NOW + timedelta(days=1))
+        assert replay is not None
         assert (replay.id, replay.created_at) == results[0]
         await session.execute(text("CREATE TABLE t02_conflicting_caller_mutation (id integer PRIMARY KEY)"))
         changed = fact().model_copy(update={"mode": Mode.LIVE})
@@ -1058,6 +1060,7 @@ async def test_every_business_fact_is_immutable_on_catch_and_commit(change: dict
     )
     async with session_factory() as session:
         first = await emit_business_event(session, original, recorded_at=NOW)
+        assert first is not None
         event_id = first.id
         await session.commit()
     async with session_factory() as session:
@@ -1171,6 +1174,7 @@ async def test_payment_binding_mismatch_aborts_caller_write() -> None:
     )
     async with session_factory() as session:
         receipt = await emit_business_event(session, payment, recorded_at=NOW)
+        assert receipt is not None
         await session.commit()
         assert await emit_business_event(session, payment, recorded_at=NOW) == receipt
         await session.execute(text("CREATE TABLE t02_payment_conflict_caller (id integer PRIMARY KEY)"))
@@ -1360,6 +1364,7 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
     async with session_factory.begin() as session:
         await (await session.connection()).run_sync(parity)
         assert await session.scalar(select(func.count()).select_from(SelfReadinessEvidence)) == 0
+        assert legacy is not None
         stored_legacy = await session.get(BusinessEvent, legacy.id)
         assert stored_legacy is not None and stored_legacy.event_type == "basic_report_ready"
         assert (stored_legacy.entity_id, stored_legacy.subject_id, stored_legacy.product) == (

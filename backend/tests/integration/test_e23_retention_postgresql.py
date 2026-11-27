@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, c
 from sqlalchemy.pool import NullPool
 
 from app.modules.analytics.operations import project_business_events
-from app.modules.analytics.service import claim_outbox, complete_outbox
+from app.modules.analytics.schemas import BusinessEventInput, EventType
+from app.modules.analytics.service import claim_outbox, complete_outbox, emit_business_event
 from app.modules.analytics.usage_backfill import (
     CACHE,
     COUNTERS,
@@ -276,7 +277,8 @@ async def test_account_erasure_preserves_authority_and_other_daily_contributions
         assert await db.scalar(text("SELECT count(*) FROM business_transport_usage")) == 1
         assert await db.scalar(text("SELECT count(*) FROM payments WHERE user_id = :owner"), {"owner": owner}) == 1
         assert await db.scalar(text("SELECT count(*) FROM users WHERE id = :owner"), {"owner": owner}) == 1
-        await _refused(db, attribution, "55000", {"owner": owner})
+        await _refused(db, attribution, "P2301", {"owner": owner})
+        await _refused(db, attribution, "55000", {"owner": uuid4()})
         await _refused(db, "DELETE FROM business_events", "55000")
         await _refused(db, "TRUNCATE business_events CASCADE", "55000")
         await _refused(db, "UPDATE business_transport_usage SET provider = 'openrouter'", "23514")
@@ -496,3 +498,21 @@ async def test_existing_writes_are_ordered_before_erasure_and_replays_are_denied
                     {"owner": owner},
                 )
                 await maintenance.execute(text("UPDATE public.e23_retention_gate SET used = false WHERE singleton"))
+
+
+async def test_erased_owner_skips_recording_without_rolling_back_product_write(retention_db: AsyncEngine) -> None:
+    async with retention_db.connect() as db:
+        owner = await _owner(db)
+        await db.execute(text("SELECT public.e23_erase_analytics(:owner)"), {"owner": owner})
+        async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session, session.begin():
+            await session.execute(text("UPDATE public.users SET is_verified = true WHERE id = :id"), {"id": owner})
+            receipt = await emit_business_event(
+                session,
+                BusinessEventInput(
+                    event_type=EventType.ACCOUNT_VERIFIED, entity_id=owner, occurred_at=datetime.now(UTC)
+                ),
+            )
+            assert receipt is None
+        assert await db.scalar(text("SELECT is_verified FROM public.users WHERE id = :id"), {"id": owner}) is True
+        assert await db.scalar(text("SELECT count(*) FROM public.business_events")) == 0
+        assert await db.scalar(text("SELECT count(*) FROM public.business_event_outbox")) == 0

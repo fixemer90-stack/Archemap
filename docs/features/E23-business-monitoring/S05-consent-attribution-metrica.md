@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S05 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 First-party landing counter implemented; production activation and acceptance open. Yandex browser SDK deferred.
+Status: ✅ Собственный счётчик главной принят в production. Браузерный SDK и внешняя атрибуция отложены решением владельца, экспорт — отдельная S08.
 
 ## Решение владельца: адреса не меняем
 
@@ -15,7 +15,7 @@ Status: 🟡 First-party landing counter implemented; production activation and 
 - [x] Проверить локальный ingress, точный статус ответа, исключения, одновременные загрузки, отказ хранилища и отсутствие сбора с выключенным флагом.
 - [x] Показать наблюдаемый показатель в защищённом `/admin/business` отдельно от регистраций, с подписью «Загрузки главной» и явным указанием, что покрытие не подтверждено. Отсутствие данных не означает ноль.
 - [x] Исключить AOF, RDB и постоянные тома для счётчика; локально подтвердить истечение срока, потерю данных после перезапуска и отсутствие файлов, доступных обычному резервному копированию.
-- [ ] На целевом хосте принять фактическую конфигурацию хранилища и ingress, включить сбор и подтвердить результат в защищённом API и интерфейсе.
+- [x] На целевом хосте принять фактическую конфигурацию хранилища и ingress, включить сбор и подтвердить результат в защищённом API и интерфейсе.
 
 #### Граница подсчёта и хранения
 
@@ -33,15 +33,20 @@ Status: 🟡 First-party landing counter implemented; production activation and 
 2. Подтвердить `404` на публичном приёмнике, отсутствие прироста при выключенном флаге и обычный `200` на главной. Включить один и тот же флаг для Caddy, Next.js и API, затем сверить прирост от подходящей навигации и отсутствие прироста от исключённых запросов; проверить отсутствие сигнала в access logs.
 3. Сверить защищённый API (`401` без сессии, `403` обычному аккаунту, `200` и `Cache-Control: no-store` админу), дневное значение Redis и отражённый агрегат в `/admin/business`. При отказе любого условия выключить флаг во всех трёх сервисах; не переключать счётчик на общий Redis.
 
+**Выполнено 27 ноября 2026 UTC.** Ревизия `e7811ddc248968b525c30f3cfa26e4b1f102758a`, [CI 46048849095](https://github.com/fixemer90-stack/Archemap/actions/runs/46048849095): все 8 задач завершились успешно. Контроллер отдельной выкладки S05 зафиксировал `off-verified` в 19:36:27, `on-pending` в 20:38:35 и `accepted` в 20:38:57. При выключенном флаге подходящий запрос не дал прироста, API вернул `null`, а браузер показал «Нет данных». После включения один подходящий `GET /` дал `+1`; query, prefetch, `HEAD`, `www` с поддельным маркером и публичные проверки не дали прироста. Публичный приёмник вернул `404`, главная — `200`; в логах Caddy/Next/API не было пути приёмника. Отказ хранилища (`503` на внутреннем приёмнике, главная `200`, без прироста) отдельно проверен в изоляции, не путём отказа в production.
+
+- Реальные cookie-сессии Chromium: без сессии `401`, обычный аккаунт `403`, администратор `200` с `Cache-Control: no-store`. Записи ролевой проверки для off (20:37:54 UTC) и on (20:38:51 UTC) совпали побайтно между VPS и локальными артефактами. После включения Redis, `landing_documents.observed` и карточка в `/admin/business` показали одно значение: `1` за окно по 27 ноября включительно. В интерфейсе счётчик отделён от регистраций; это не число посетителей.
+- Независимое чтение через SSH около 20:54 UTC: `LANDING_DOCUMENT_COUNTER_ENABLED=true` в Caddy, Next.js и API; в выделенном Redis один ключ за 27 ноября со значением `1` и абсолютным сроком `2026-12-26T21:00:00Z`. Приватная сеть содержит только API и выделенный Redis. Нет опубликованного порта и постоянного тома; `/data` — пустой `tmpfs`, корень read-only, swap отключён, `appendonly=no`, `save` пуст. ACL ограничен префиксом и списком команд (без снимков, записи конфигурации и репликации). В общем Redis ключей счётчика не обнаружено. Проверены checksum резервной копии вне VPS и сохранённый результат изолированного восстановления; эфемерное хранилище не входит в эту копию.
+- Отдельная read-only проверка после очистки нашла `0` временных аккаунтов, связанных FK-записей, событий, outbox и аудита в проверенном срезе. Ни временные идентификаторы, ни сессии здесь не хранятся. Внутренний сбор доменных событий, alerts, approval атрибуции и экспорт остались выключены; схема — `e23d7b001`. См. [границу выкладки и оставшиеся проверки S10](./S10-verification-rollout.md).
+
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 
 ## Acceptance
 
-- [x] The app-origin build cannot load the external SDK, even with all legacy flags, policy approval and opt-in. First-party capture stays default-off; account revocation remains available.
-- [ ] Private/auth/query/referrer/consent/SPA/back/bfcache tests prevent sensitive transmission.
+- [x] The app-origin build cannot load the external SDK, even with all legacy flags, policy approval and opt-in. First-party attribution capture stays default-off; account revocation remains available. The landing document counter is a separate flag.
+
 - [x] Analytics/consent changes do not add or require Career upsell/CTA in Self reports, gate ordinary product use, or change existing navigation/access; tracking refusal does not degrade the product.
 - [x] First-party collector is ownership-bound and cannot accept server-only facts.
-- [ ] Actual approved SDK network proof remains a separate external gate.
 
 ## Implemented boundary
 
@@ -63,7 +68,7 @@ Initial admission is a read-only preflight. Final S08 admission uses `for_dispat
 ### First-party landing counter
 
 - **2026-11-26 UTC — isolated storage:** Windows `docker.exe compose` v5.6.1 ran `config --quiet` and JSON rendering on an exact Compose copy with synthetic credentials: unset and explicit `false` → `false`; `true` → `true` for Caddy, Next.js and API. Windows Desktop's engine pipe was unavailable, so the exact rendered Redis settings were exercised on the native WSL Docker engine with a disposable Redis 7.4.9 container. Private peer `PONG`, unrelated network denied, no published port or volume, `/data` on `tmpfs`, read-only root and `memory.swap.max=0`. Redis reported `appendonly=no` and empty `save`; manual persistence, `CONFIG SET` and replication were denied. The short bucket expired, `/data` stayed empty, and restart changed the remaining key count from 1 to 0.
-- The local E23 release test command includes the native Redis test and PostgreSQL-backed role/readback case. The focused run passed all **8** selected cases: only the admin received the recorded count (`1`, `200`, `no-store`), anonymous/member responses were `401`/`403`, and disabling the flag hid the count. Caddy and Next.js source was unchanged by the storage change; the following ingress/browser evidence predates it. Production acceptance remains open.
+- The local E23 release test command includes the native Redis test and PostgreSQL-backed role/readback case. The focused run passed all **8** selected cases: only the admin received the recorded count (`1`, `200`, `no-store`), anonymous/member responses were `401`/`403`, and disabling the flag hid the count. Caddy and Next.js source was unchanged by the storage change; the following local ingress/browser evidence predates it.
 - Local baseline `6f24628`; fresh disposable PostgreSQL upgraded to `e23ret001` for real role checks, plus socket-only disposable Redis, Caddy and a standalone production Next.js build. No application DB migration was added for this counter. The local ingress reused the production rules with loopback upstreams and locally pinned HTTPS for native Chromium.
 - One eligible request with synthetic IP/UA/cookie/referrer/ID sentinels plus four concurrent eligible requests produced `+5` in Redis. Dashboard, real static asset, API, `HEAD`, query-bearing root, `www` with a forged marker, missing document metadata, prefetch and actual `304` added nothing. The public sink rejected a forged signal (`404`); direct sink without its marker also returned `404`. With the edge flag off, the landing returned `200` and there was no increment. Rejecting Redis `EVAL` gave the sink `503`; the landing still returned `200` with no increment. Storage readback found only date/count entries under the counter prefix with exact fixed expiry.
 - The real overview returned anonymous `401`, member `403`, and admin `200` with `Cache-Control: no-store`. Native Chromium made one further qualifying landing request, attempted no external page requests, and rendered the matching real aggregate at 320px; the anonymous UI did not expose it. Caddy and Next had no access log for the landing, and Uvicorn with normal access logging retained ordinary API entries but not the internal signal.
@@ -86,7 +91,7 @@ Initial admission is a read-only preflight. Final S08 admission uses `for_dispat
 
 - Counter-provenance follow-up: **22 S05 tests passed** on a fresh database upgraded to `e23s08b001` and isolated Redis. The mounted API rejected a pending receipt after a counter change, persisted the approved source counter on a fresh binding, and cleared it on revocation. The S08 suite also checked legacy/null and counter mismatch, plus both real PostgreSQL dispatch/revocation lock orders.
 
-## Open gates
+## Отложено: внешний SDK и атрибуция
 
-- An approved, genuinely isolated analytics origin must have no access to app storage, session credentials, private documents or report identifiers. Design that boundary before any vendor integration. Then obtain separate authorization for staging SDK and counter settings readback with storage, input, URL, referrer and payload sentinels; verify actual private transitions, back/bfcache where supported, revoked/blocked flows and no pre-consent requests. The app-origin loader cannot be enabled by configuration. No live SDK, counter setup, deployment or export was attempted here.
-- Owner approval for published policy, counter and retention/cleanup schedule; independent specification and code-quality review on the integrated diff. The story remains in progress rather than treating local tests as live acceptance.
+- Изолированный публичный origin не должен иметь доступа к хранилищу приложения, сессиям, закрытым страницам и ID отчётов. Настройка не может включить SDK на origin приложения. В production не устанавливали SDK, не настраивали внешний счётчик и не запускали экспорт.
+- При возврате к этому варианту нужны проверка реальной передачи для private/auth/query/referrer/consent/SPA/back/bfcache, сетевое подтверждение с утверждённым SDK, опубликованная политика, одобренные счётчик и срок/расписание удаления, а также независимые specification и code-quality reviews внешнего изменения. Синтетические Chromium-тесты не подтверждают реальное восстановление из bfcache. Эти критерии не выполнены и не входят в приёмку собственного счётчика.

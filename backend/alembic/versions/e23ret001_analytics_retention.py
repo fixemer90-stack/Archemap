@@ -165,11 +165,15 @@ def upgrade() -> None:
         CREATE FUNCTION public.e23_check_analytics_owner(p_owner uuid) RETURNS void
         LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
         BEGIN
-            IF NOT EXISTS (SELECT FROM public.users WHERE id = p_owner) OR EXISTS (
+            IF NOT EXISTS (SELECT FROM public.users WHERE id = p_owner) THEN
+                RAISE EXCEPTION 'account analytics recording is not admissible' USING ERRCODE = '55000';
+            END IF;
+            IF EXISTS (
                 SELECT FROM public.e23_erasure_fences
                 WHERE owner_digest = sha256(uuid_send(p_owner)) AND expires_at > clock_timestamp()
             ) THEN
-                RAISE EXCEPTION 'account analytics recording is not admissible' USING ERRCODE = '55000';
+                -- Only this deliberate privacy suppression is recoverable by the emitter.
+                RAISE EXCEPTION 'account analytics recording is not admissible' USING ERRCODE = 'P2301';
             END IF;
         END;
         $$

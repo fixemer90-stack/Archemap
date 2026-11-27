@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S04 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 Deployed with recording off; seeded 90-day SQL budget passed, live acceptance open
+Status: 🟡 Live overview access verified; domain recording, KPI reconciliation and representative latency evidence remain open
 
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 
@@ -16,9 +16,11 @@ Implementation task T04. Do not infer live readiness from code/tests. External o
 - [x] Pure read queries do not call PSP/LLM/reconcile or mutate ledger.
 - [x] LIVE/test/unknown, exact money, cohorts, zero denominator, effective periods and data freshness correctly distinguished.
 - [x] Executed D7 golden fixtures cover late-Moscow-day signup/next-day activation, cohort/window/deadline/as_of boundaries, immature/empty cohorts and same-cohort numerator/denominator exactly as the canonical contract.
+- [ ] Reconcile live domain KPI values (including mature D7) with canonical sources under verified continuous capture, and verify overview latency on representative history and concurrency on the target schema.
 
 ## Evidence
 
+- Production role smoke on 27 November 2026, [S05 release](./S05-consent-attribution-metrica.md#приёмка-в-production): live anonymous `401`, authenticated ordinary `403`, administrator `200` with `Cache-Control: no-store`. Real Chromium matched `landing_documents` to the separate Redis counter; domain KPI snapshots were unchanged between landing-counter off and on. `BUSINESS_MONITORING_ENABLED=false`, Alembic `e23d7b001`: this proves authorization/cache isolation and the S05 field, not correctness, coverage or latency of live domain aggregates.
 - `GET /api/v1/admin/business/overview` returns `Cache-Control: no-store`. Business queries run in a separate PostgreSQL `REPEATABLE READ READ ONLY` transaction with a five-second statement timeout. The PostgreSQL test rejects a ledger write with SQLSTATE `25006` and verifies anonymous, ordinary and superuser access through the mounted route.
 - Date filters are optional `from_date`/`to_date` (exclusive), at most 90 calendar days in `Europe/Moscow` or `UTC`. The default D7 cohort excludes the last seven calendar days. The server uses its UTC observation instant; callers cannot ask the current subscription ledger to reconstruct past entitlements.
 - Recording and an operator-supplied `BUSINESS_MONITORING_COVERAGE_SINCE` are both required for metrics. Uncovered cohorts have a null rate. The latest recorded event is a freshness hint, not independent pipeline health; on low traffic the view can be marked stale without an outage. Refund and recurring revenue are not certified until their sources exist.
@@ -68,4 +70,4 @@ First 1,000/day run (milliseconds, median / maximum):
 
 - **7-day result:** 4,200 of 7,000 mature signups activated (60%); 350 LIVE and 350 TEST receipts, no unknown receipts, and exact cash of 3,498.25 RUB and 3,498.25 USD. Both completed windows reported a partial current Plus snapshot with 1,500 proven active users.
 - **90-day result on completed builds:** 90,000 mature signups, but the pending proof made activation unavailable. Receipts were 4,500 LIVE, 4,500 TEST, and 16,600 unknown; cash was null. The separate payment `EXPLAIN ANALYZE` exceeded the server timeout on both fresh 1,000/day clusters. Its estimated plan used a sequential payment scan with correlated proof lookups; no runtime plan was obtained for that statement.
-- **Repeatability and limits:** On a second fresh cluster with identical 1,000/day seed, the 7-day build passed again (216.322 / 958.757 ms), but the 90-day build itself stopped at D7 (`57014`, 5047.482 ms elapsed). A 200/day run also stopped at D7 on the 90-day build although the separately explained D7 statement completed. A fast `EXPLAIN` or even five fast builds on one cluster is therefore not sufficient evidence of a stable budget. These are single-client, sampled, post-seed `VACUUM (ANALYZE)` runs, not production traffic, cold-start percentiles, concurrent load, authenticated HTTP latency, or real capture coverage. Query/plan remediation and re-benchmarking remain open before claiming the 90-day performance gate passed.
+- **Repeatability and limits:** On a second fresh cluster with identical 1,000/day seed, the 7-day build passed again (216.322 / 958.757 ms), but the 90-day build itself stopped at D7 (`57014`, 5047.482 ms elapsed). A 200/day run also stopped at D7 on the 90-day build although the separately explained D7 statement completed. A fast `EXPLAIN` or even five fast builds on one cluster is therefore not sufficient evidence of a stable budget. The corrected runs above closed this synthetic baseline; single-client, sampled, post-seed `VACUUM (ANALYZE)` runs are not proof for the next schema, authenticated HTTP latency, concurrency, cold starts or live capture.

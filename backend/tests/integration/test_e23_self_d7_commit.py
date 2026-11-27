@@ -126,7 +126,7 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
 
     if scenario == "precommit-wall-clock":
 
-        async def emit_with_wall_clock(db: AsyncSession, fact: BusinessEventInput) -> RecordedBusinessEvent:
+        async def emit_with_wall_clock(db: AsyncSession, fact: BusinessEventInput) -> RecordedBusinessEvent | None:
             if fact.event_type == EventType.BASIC_REPORT_READY:
                 now = await db.scalar(select(func.clock_timestamp()))
                 assert now is not None

@@ -14,7 +14,15 @@ Implementation task T08. Do not infer live readiness from code/tests. External o
 
 - [x] Only consented, attributed canonical initial LIVE purchases eligible; others skip with reason (local PostgreSQL + mocks).
 - [x] One export mechanism/goal, durable upload state, unknown outcomes fail closed and no blind duplicate retry (local PostgreSQL + mocks).
-- [ ] Tokens private; actual counter/settings/API processing/readback remain external acceptance gates.
+- [ ] Approve the exact counter, goal, consent policy and allowed outbound data; verify isolated SDK provenance and one purchase-conversion mechanism in the intended environment.
+- [ ] Approve and provision a private, least-privileged export credential and an operator-owned invocation/readback path; prove one authorized conversion processed and linked in the target counter without a duplicate.
+
+## Live acceptance sequence (still open)
+
+1. **Approve destination and data first.** Record the environment/origin, counter owner and ID, exact offline goal, consent policy/version and retention/processing/access rules. Approve only the actual upload fields: `ClientId`, `Target`, `DateTime` (UTC Unix seconds), not email, account ID, payment ID, amount or revenue. Approve one eligible, owner-controlled canonical initial LIVE event and a timezone-aware not-before instant for the canary, separately from any ongoing export. No historical backfill, broad activation or parallel browser purchase goal.
+2. **Prove the S05 path.** The internal landing count is not SDK attribution. Verify the SDK on the isolated approved origin and counter: no pre-consent or private-route request, actual approved-counter provenance through capture and persisted owner binding, and revocation/expiry behavior. Check the target counter's settings and live capture-to-goal matchability before dispatch. The target application, worker and scheduler must run the reviewed revision; the read-only VPS snapshot on November 27, 2026 at 20:56 UTC had `e23d7b001` and the attribution/export flags false in all four consumers. Merely having the S08 migrations is not approval.
+3. **Provision a bounded operator path.** The library entry points have no production caller. For the canary, approve and review an operator-only, per-event one-shot runner and its separate known-receipt readback; keep the flags/secret out of the browser, general web/worker/scheduler envs, logs and command-line arguments. Inject a dedicated, revocable server-only Management API credential for the approved counter, not login OAuth; verify the effective provider permissions and metadata-only logs. A recurring trigger, its owner, queue/admission semantics and monitoring are a separate decision; do not add a scheduler or payment-callback hook by default.
+4. **One dispatch, then readback.** After sign-off, send at most one authorized event and record its durable fence, receipt and redacted state. Read back the known upload without another POST; independently reconcile processing and exactly one linked conversion for the intended goal/counter on the provider side. Upload receipt alone does not prove linkage. For unknown or failed linkage, stop, reconcile with the counter owner and preserve the fence; never clear it or retry blindly. Disable the runner/flag and remove its credential access after the window unless ongoing operation is separately approved. Disabling does not recall data already sent.
 
 ## Operating boundary
 
@@ -26,7 +34,7 @@ Implementation task T08. Do not infer live readiness from code/tests. External o
 
 ## Evidence
 
-- The isolated S08 runner now checks the historical S08 upgrade/downgrade separately and runs all 44 tests on the current Alembic head (`e23d7b001`) using mock transport. A blocked downgrade retained that head and the unknown-outcome export fence. No live requests were sent.
+- November 27, 2026: the command below passed **66 tests** on disposable socket-only PostgreSQL at `e23ret001` (44 S08 tests plus 22 S05/configuration checks). The harness refused both protected downgrade cases and verified that the failed rollback left `e23ret001` and an unknown-outcome export fence intact. All export transport calls used mocks; no live checkout or provider request ran.
 
 From the repository root, with `TMPDIR` pointing at a private scratch directory:
 

@@ -2,7 +2,7 @@
 
 **Цель (SMART):** закрыть перечисленные критерии S06 воспроизводимыми tests/review/evidence до смены статуса на complete.
 
-Status: 🟡 Frontend verified locally; review and S04 RBAC evidence pending
+Status: 🟡 Live API authorization and server-backed landing card verified; domain KPI presentation remains open
 
 [Feature](./FEATURE.md) · [Contract](../../architecture/business-monitoring-contract.md) · [Registry](../../architecture/analytics-event-registry.md)
 
@@ -17,11 +17,13 @@ The report card shows accepted generation requests and recorded outcomes (ready,
 ## Acceptance
 
 - [ ] Server-backed admin overview distinguishes unavailable/stale/estimated/unknown values.
+- [x] Server-backed landing card distinguishes unavailable from observed counts and agrees with the production API.
 - [x] Mobile/desktop/dark/light/keyboard verified with no fabricated financial totals.
-- [ ] Ordinary users cannot obtain dashboard data by direct API request.
+- [x] Ordinary users cannot obtain dashboard data by direct API request.
 
 ## Evidence
 
+- Live Chromium with real sessions on 27 November 2026: the ordinary account received a direct overview `403` and no protected landing card; the administrator received `200` plus `Cache-Control: no-store`. The landing card showed «Нет данных» with the flag off (API `null`), and `1` with it on, matching actual Redis and API and displayed separately from registrations. See [S05](./S05-consent-attribution-metrica.md#приёмка-в-production). This is not server-backed proof of stale, estimated or unknown **domain** values. The domain collector remained off; estimates are not exposed by S04 and S09 costs are not wired here. The open criterion needs server-backed evidence in those states and a defined, tested estimate contract, not fabricated totals.
 - Implementation: `frontend/src/app/admin/business/page.tsx`, `frontend/src/components/admin/business-overview.{tsx,module.css}`, and `frontend/src/lib/api/admin-business.ts`. Browser coverage: `frontend/tests/e2e/admin-business.spec.ts` and `frontend/tests/e2e/support/admin-business-fixtures.ts`.
 - RED: `playwright test tests/e2e/admin-business.spec.ts --project=chromium-desktop -g 'overview denial'` against the pre-implementation checkout returned the Next.js 404 instead of the expected denial view.
 - GREEN: `playwright test tests/e2e/admin-business.spec.ts` passed against both the default Next.js dev server and `next build --webpack` production output in a Linux scratch copy (14 passed, 2 duplicate viewport cases skipped in each run). No requests reached a backend. Separate fixtures exercised observed, stale, unavailable, loading, malformed DTO, 503 with retry, 401 sign-in and 403 denial. The browser matrix checked 320/820/1440 px in both themes for overflow and axe violations; keyboard checks exercised visible focus, retry and return navigation. Six full-page captures were inspected.

@@ -736,14 +736,15 @@ async def _generate_natal_report_v2_async(
                         occurred_at=report.created_at,
                     ),
                 )
-                readiness_event_id = readiness.id
-                await stage_self_readiness(
-                    db,
-                    event_id=readiness_event_id,
-                    report_id=report_id,
-                    owner_id=user_uuid,
-                    generation_id=generation_uuid,
-                )
+                if readiness is not None:
+                    readiness_event_id = readiness.id
+                    await stage_self_readiness(
+                        db,
+                        event_id=readiness_event_id,
+                        report_id=report_id,
+                        owner_id=user_uuid,
+                        generation_id=generation_uuid,
+                    )
             await db.commit()
             if readiness_event_id is not None:
                 await observe_self_readiness(async_session_factory, event_id=readiness_event_id)

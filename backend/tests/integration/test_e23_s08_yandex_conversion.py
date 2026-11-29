@@ -149,6 +149,7 @@ async def _purchase(
                     occurred_at=payment.paid_at,
                 ),
             )
+            assert event is not None
             return event.id, owner.id, payment.paid_at
         event_id = await session.scalar(
             select(BusinessEvent.id).where(

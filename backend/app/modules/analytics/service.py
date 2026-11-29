@@ -7,7 +7,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.analytics.repository import claim_internal, finish_internal, insert_event
+from app.modules.analytics.repository import (
+    BusinessEventErasureFencedError,
+    claim_internal,
+    finish_internal,
+    insert_event,
+)
 from app.modules.analytics.schemas import BusinessEventInput, OutboxClaim
 
 
@@ -28,17 +33,20 @@ async def emit_business_event(
     event: BusinessEventInput,
     *,
     recorded_at: datetime | None = None,
-) -> RecordedBusinessEvent:
+) -> RecordedBusinessEvent | None:
     """Persist a fact and internal intent without committing the caller transaction.
 
     Identity is event type + canonical local entity UUID, never a client-provided key.
     A retry must retain original occurrence time and all immutable input facts.
-    A failed emit aborts the entire unit of work, including caller writes.
+    An erasure fence suppresses recording without aborting caller writes.
+    All other failed emits abort the entire unit of work, including caller writes.
     """
     try:
         validated = BusinessEventInput.model_validate(event)
         clock = datetime.now(UTC) if recorded_at is None else utc_time(recorded_at)
         event_id, created_at = await insert_event(session, validated, clock)
+    except BusinessEventErasureFencedError:
+        return None
     except (Exception, CancelledError):
         await session.rollback()
         raise

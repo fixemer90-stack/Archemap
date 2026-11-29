@@ -59,7 +59,7 @@ async def s07_sessions() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     try:
         async with engine.connect() as connection:
             assert await connection.scalar(text("SELECT current_database()")) == "e23_s07_tests"
-            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "e23s07t001"
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "e23ret001"
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()

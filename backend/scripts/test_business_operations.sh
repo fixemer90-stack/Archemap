@@ -36,6 +36,7 @@ parent=$("$python" -c 'import runpy; print(runpy.run_path("alembic/versions/e23s
 "$python" -m alembic upgrade e23s07t001
 "$python" -m alembic downgrade e23s08a001
 "$python" -m alembic upgrade e23s07t001
+"$python" -m alembic upgrade e23ret001
 "$python" -m pytest tests/unit/test_business_operations.py tests/unit/test_business_telegram.py \
     tests/integration/test_e23_s07_operations_runtime.py "$@"
 if "$python" -m alembic downgrade e23s08a001 >"$scratch/blocked.log" 2>&1; then

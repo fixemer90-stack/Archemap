@@ -346,6 +346,27 @@ async def test_attempt_persistence_exact_costs_and_migration_guards(
                 await connection.execute(text(statement))
 
 
+async def test_priced_transport_sample_does_not_prove_complete_window(s09_engine: AsyncEngine) -> None:
+    start = datetime(2031, 1, 1, tzinfo=UTC)
+    end = start + timedelta(seconds=1)
+    model = model_ref(_MODEL)
+    rate = PinnedRate("deepseek", model, "synthetic-rate", "USD", start, Decimal("2"), Decimal("1"), "uniform")
+    async with s09_engine.connect() as connection:
+        await record_transport_evidence(
+            connection,
+            TransportEvidence(
+                start, "deepseek", model, Attempt(uuid4(), "failed", TokenUsage(1, 0, 1, "provider"), rate)
+            ),
+        )
+        summary = await read_transport_costs(connection, start=start, end=end, delivered_reports=1)
+    assert summary.total_attempts == 1
+    assert summary.cost_coverage.known == 1
+    (usd,) = summary.currencies
+    assert usd.known_estimated_subtotal == Decimal("0.000002")
+    assert usd.complete_estimated_total is None
+    assert usd.per_delivered_report is None
+
+
 @respx.mock
 async def test_retry_aggregate_overflow_does_not_block_child_publication(
     s09_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, release/s05-landing-counter]
+    branches: [main, release/s05-landing-counter, release/e23-internal-retention]
   pull_request:
     branches: [main]
 
@@ -150,6 +150,14 @@ jobs:
       - name: Run integration tests
         run: pytest tests/integration -v --tb=short --cov=app --cov-report=xml --cov-append
         working-directory: backend
+
+      - name: Verify E23 isolated release suite
+        env:
+          E23_TEST_PYTHON: python
+        run: |
+          # Use the pinned runner's PostgreSQL 16 binaries, not the shared TCP test service.
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          bash backend/scripts/test_e23_release.sh
 
       - name: Upload coverage
         uses: actions/upload-artifact@v7

@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.analytics.models import BusinessEvent, BusinessEventOutbox
@@ -13,6 +14,10 @@ from app.modules.analytics.schemas import BusinessEventInput, OutboxClaim
 
 class BusinessEventConflictError(ValueError):
     """A semantic identity already has different immutable business facts."""
+
+
+class BusinessEventErasureFencedError(Exception):
+    """A retained erasure fence suppressed only the analytics insert."""
 
 
 def immutable_values(event: BusinessEventInput) -> dict[str, object]:
@@ -36,12 +41,17 @@ async def insert_event(
     values = immutable_values(event)
     # SAVEPOINT protects the event/outbox pair even if caller catches an error and commits.
     async with session.begin_nested():
-        inserted_id = await session.scalar(
-            insert(BusinessEvent)
-            .values(id=uuid4(), created_at=recorded_at, updated_at=recorded_at, **values)
-            .on_conflict_do_nothing(constraint="uq_business_events_semantic_key")
-            .returning(BusinessEvent.id)
-        )
+        try:
+            inserted_id = await session.scalar(
+                insert(BusinessEvent)
+                .values(id=uuid4(), created_at=recorded_at, updated_at=recorded_at, **values)
+                .on_conflict_do_nothing(constraint="uq_business_events_semantic_key")
+                .returning(BusinessEvent.id)
+            )
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "P2301":
+                raise BusinessEventErasureFencedError from None
+            raise
         # Read persisted scalar columns, never a possibly dirty identity-map instance.
         table = BusinessEvent.metadata.tables[BusinessEvent.__tablename__]
         stored = (

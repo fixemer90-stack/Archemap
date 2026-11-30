@@ -133,18 +133,6 @@ export default function HomePage() {
               <a href="/login">У меня уже есть аккаунт</a>
             </Button>
           </SurfaceActionRow>
-          <SurfaceActionRow>
-            <Button variant="ghost" asChild size="lg">
-              <a
-                href="https://t.me/bezpolisa"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <Send aria-hidden="true" className="h-4 w-4" />
-                Канал автора в Telegram
-              </a>
-            </Button>
-          </SurfaceActionRow>
         </ProductSurfaceHero>
 
         <section className="grid gap-5 lg:grid-cols-3" id="report-structure">
@@ -190,6 +178,25 @@ export default function HomePage() {
           </ProductSurfaceCard>
         </section>
       </div>
+      <footer
+        aria-label="Ссылки Astrotype"
+        className="mt-8 border-t border-border-default py-4"
+      >
+        <Button
+          variant="ghost"
+          asChild
+          className="min-h-11 text-text-secondary"
+        >
+          <a
+            href="https://t.me/bezpolisa"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Send aria-hidden="true" className="h-4 w-4" />
+            Канал автора в Telegram
+          </a>
+        </Button>
+      </footer>
       <PublicAnalytics />
     </ProductSurfaceShell>
   );

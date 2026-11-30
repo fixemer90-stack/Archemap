@@ -13,6 +13,12 @@ test("landing links to the author's Telegram channel only on activation", async 
 
   await page.goto("/");
   const link = page.getByRole("link", { name: "Канал автора в Telegram" });
+  await expect(
+    page
+      .locator("footer")
+      .getByRole("link", { name: "Канал автора в Telegram" }),
+  ).toHaveCount(1);
+  await expect(link).toHaveCount(1);
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute("href", channel);
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");

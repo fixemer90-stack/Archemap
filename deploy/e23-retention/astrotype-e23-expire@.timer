@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Astrotype E23 expiry every 15 minutes (%i)
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00 UTC
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

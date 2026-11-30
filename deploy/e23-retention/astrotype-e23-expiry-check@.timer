@@ -1,0 +1,10 @@
+[Unit]
+Description=Independently check Astrotype E23 expiry freshness (%i)
+
+[Timer]
+OnCalendar=*-*-* *:05/15:00 UTC
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

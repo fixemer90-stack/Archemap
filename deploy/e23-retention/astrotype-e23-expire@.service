@@ -1,0 +1,14 @@
+[Unit]
+Description=Astrotype E23 expiry (%i)
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LoadCredential=pg_service.conf:/etc/astrotype/e23/expiry-service.conf
+LoadCredential=pgpass:/etc/astrotype/e23/expiry.pgpass
+ExecStart=/bin/sh /opt/astrotype-e23/run.sh expire %i
+TimeoutStartSec=45s

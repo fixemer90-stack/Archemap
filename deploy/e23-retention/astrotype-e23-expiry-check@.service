@@ -1,0 +1,14 @@
+[Unit]
+Description=Read back Astrotype E23 retention watermark (%i)
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LoadCredential=pg_service.conf:/etc/astrotype/e23/readback-service.conf
+LoadCredential=pgpass:/etc/astrotype/e23/readback.pgpass
+ExecStart=/bin/sh /opt/astrotype-e23/run.sh check %i
+TimeoutStartSec=20s

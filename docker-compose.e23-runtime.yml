@@ -1,0 +1,26 @@
+# Explicit production overlay; never auto-picked up. Run owner migration before starting these services.
+services:
+  backend:
+    # Also the rollback bypass command: retain schema and never run old Alembic.
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--workers",
+        "${WEB_CONCURRENCY:-1}",
+      ]
+    environment: &runtime
+      DATABASE_URL: ${E23_RUNTIME_DATABASE_URL:?E23 runtime or approved rollback DSN required}
+      POSTGRES_PASSWORD: ""
+      E23_RUNTIME_DATABASE_URL: ""
+      E23_PRIVACY_DATABASE_URL: ""
+  worker:
+    environment: *runtime
+  refinement-monitor:
+    environment: *runtime
+  scheduler:
+    environment: *runtime

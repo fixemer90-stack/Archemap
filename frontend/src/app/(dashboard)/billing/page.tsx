@@ -349,6 +349,7 @@ function BillingAccountStatus() {
             type="button"
             variant="outline"
             disabled={isUpdating}
+            className="h-auto min-h-11 whitespace-normal text-center"
             onClick={() => void updateRenewal(canCancel ? "cancel" : "resume")}
           >
             {isUpdating
@@ -375,7 +376,7 @@ export default function BillingPage() {
   return (
     <div
       data-product-surface-page="billing"
-      className="mx-auto max-w-7xl space-y-7"
+      className="mx-auto min-w-0 max-w-7xl space-y-7 [overflow-wrap:anywhere]"
     >
       <BillingReturnStatus />
 
@@ -390,11 +391,13 @@ export default function BillingPage() {
             <p className="text-xs uppercase tracking-[0.28em] text-text-secondary">
               Цена Плюс
             </p>
-            <div className="flex items-end gap-2">
-              <span className="text-6xl font-semibold tracking-tight text-text-primary">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="whitespace-nowrap text-4xl font-semibold tracking-tight text-text-primary sm:text-6xl">
                 999 ₽
               </span>
-              <span className="pb-2 text-sm text-text-secondary">/ месяц</span>
+              <span className="whitespace-nowrap text-sm text-text-secondary">
+                / месяц
+              </span>
             </div>
             <p className="text-sm leading-6 text-text-secondary">
               Оплата открывается в YooKassa. После подтверждения статус аккаунта
@@ -422,7 +425,7 @@ export default function BillingPage() {
         </div>
       </ProductSurfaceHero>
 
-      <section className="grid gap-5 lg:grid-cols-2">
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <ProductSurfaceCard className="space-y-6">
           <div className="space-y-2">
             <SurfaceEyebrow>Бесплатный</SurfaceEyebrow>
@@ -456,7 +459,7 @@ export default function BillingPage() {
         </ProductSurfaceCard>
       </section>
 
-      <section className="grid gap-5 lg:grid-cols-[0.8fr_1.2fr]">
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
         <ProductSurfaceCard className="space-y-4">
           <SurfaceEyebrow>Как подтверждается оплата</SurfaceEyebrow>
           <h2 className="font-[family-name:var(--font-cormorant)] text-4xl font-semibold text-text-primary">
@@ -469,7 +472,7 @@ export default function BillingPage() {
           </p>
         </ProductSurfaceCard>
 
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           {trustSteps.map((step, index) => (
             <ProductSurfaceCard key={step.title} className="flex gap-4">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-gold-soft text-sm font-semibold text-accent-gold">

@@ -250,6 +250,13 @@
   .child-surface {
     padding-top: 8px;
   }
+  .child-section-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .child-section-heading .child-secondary {
+    width: 100%;
+  }
   .child-actions {
     align-items: stretch;
     flex-direction: column;

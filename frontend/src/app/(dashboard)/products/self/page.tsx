@@ -12,38 +12,45 @@ interface Profile {
   birth_place: string;
 }
 
+type ProfileList =
+  { kind: "loading" | "error" } | { kind: "ready"; profiles: Profile[] };
+
 export default function SelfProductPage() {
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [list, setList] = useState<ProfileList>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
     async function fetchProfiles() {
       try {
         const res = await fetch("/api/v1/profiles", {
           credentials: "include",
+          signal: controller.signal,
         });
-        if (res.ok) {
-          const data = await res.json();
-          setProfiles(data.items || []);
+        if (!res.ok) throw new Error("Profiles unavailable");
+        const data = await res.json();
+        if (!controller.signal.aborted) {
+          setList({ kind: "ready", profiles: data.items ?? [] });
         }
       } catch {
-        // Silently fail
-      } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setList({ kind: "error" });
       }
     }
-    fetchProfiles();
-  }, []);
+    void fetchProfiles();
+    return () => controller.abort();
+  }, [attempt]);
+
+  const profiles = list.kind === "ready" ? list.profiles : [];
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-8 [overflow-wrap:anywhere]">
       {/* Header */}
       <div>
         <h1 className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary">
           Astrotype Self
         </h1>
         <p className="text-sm text-text-secondary mt-1">
-          Натальная карта, факты, синтез и V2 natal-only отчёт.
+          Личный отчёт по натальной карте: основные темы и пояснения к расчёту.
         </p>
       </div>
 
@@ -81,10 +88,10 @@ export default function SelfProductPage() {
                 className="glass p-5 space-y-2 hover:border-control transition-all group"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-text-primary">
+                  <span className="min-w-0 font-medium text-text-primary">
                     {profile.name || "Без имени"}
                   </span>
-                  <ArrowRight className="h-4 w-4 text-text-muted group-hover:text-accent-gold transition-colors" />
+                  <ArrowRight className="h-4 w-4 shrink-0 text-text-muted group-hover:text-accent-gold transition-colors" />
                 </div>
                 <p className="text-xs text-text-muted">
                   {profile.birth_date} · {profile.birth_place}
@@ -95,14 +102,34 @@ export default function SelfProductPage() {
         </div>
       )}
 
-      {/* Empty state */}
-      {!loading && profiles.length === 0 && (
-        <div className="glass p-8 text-center space-y-4">
+      {list.kind === "loading" && (
+        <p role="status" className="glass p-5 text-text-secondary">
+          Загружаем ваши профили…
+        </p>
+      )}
+      {list.kind === "error" && (
+        <div className="glass space-y-4 p-5 sm:p-8">
+          <p role="alert" className="text-text-secondary">
+            Не удалось загрузить профили. Попробуйте ещё раз.
+          </p>
+          <Button
+            className="min-h-11"
+            onClick={() => {
+              setList({ kind: "loading" });
+              setAttempt((previous) => previous + 1);
+            }}
+          >
+            Повторить
+          </Button>
+        </div>
+      )}
+      {list.kind === "ready" && profiles.length === 0 && (
+        <div className="glass space-y-4 p-5 text-center sm:p-8">
           <p className="text-text-secondary">
             У вас пока нет отчётов Self. Введите данные рождения и получите свою
             карту.
           </p>
-          <Button asChild>
+          <Button asChild className="h-auto min-h-11 whitespace-normal">
             <Link href="/register">
               Построить карту
               <ArrowRight className="h-4 w-4 ml-1" />

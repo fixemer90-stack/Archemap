@@ -653,23 +653,32 @@ function ReviewChanges({
           доступен до готовности обновлённого.
         </p>
       </div>
-      <div className="overflow-hidden rounded-xl border border-border-default">
-        <div className="grid grid-cols-[minmax(5rem,.7fr)_1fr_1fr] bg-surface-elevated px-3 py-3 text-sm text-text-muted">
-          <span>Поле</span>
-          <span>Было</span>
-          <span>Стало</span>
-        </div>
+      <dl className="divide-y divide-border-default rounded-xl border border-border-default">
         {rows.map((row) => (
           <div
             key={row.label}
-            className="grid grid-cols-[minmax(5rem,.7fr)_1fr_1fr] gap-2 border-t border-border-default px-3 py-4 text-sm leading-6"
+            className="grid gap-3 px-3 py-4 text-sm leading-6 sm:grid-cols-[minmax(5rem,.7fr)_minmax(0,2fr)]"
           >
-            <strong className="text-text-primary">{row.label}</strong>
-            <span className="break-words text-text-muted">{row.before}</span>
-            <span className="break-words text-accent-gold">{row.after}</span>
+            <dt className="font-semibold text-text-primary">{row.label}</dt>
+            <dd className="min-w-0">
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <dt className="font-medium text-text-muted">Было</dt>
+                  <dd className="text-text-muted [overflow-wrap:anywhere]">
+                    {row.before}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="font-medium text-text-muted">Стало</dt>
+                  <dd className="text-accent-gold [overflow-wrap:anywhere]">
+                    {row.after}
+                  </dd>
+                </div>
+              </dl>
+            </dd>
           </div>
         ))}
-      </div>
+      </dl>
       <div className="flex flex-col-reverse gap-3 sm:flex-row">
         <Button
           type="button"
@@ -683,7 +692,7 @@ function ReviewChanges({
           type="button"
           onClick={onSubmit}
           disabled={submitting}
-          className="min-h-11"
+          className="h-auto min-h-11 whitespace-normal text-center"
         >
           {submitting && (
             <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />

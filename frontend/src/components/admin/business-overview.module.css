@@ -188,12 +188,22 @@
   font-size: 0.9rem;
 }
 
-@media (max-width: 24rem) {
-  .metric:has(.amounts) {
+@media (max-width: 30rem) {
+  .header {
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .metric:has(.amounts) dd {
+  .period time,
+  .metric time {
+    display: inline-block;
+  }
+
+  .metric:has(:is(.amounts, time)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric:has(:is(.amounts, time)) dd {
     text-align: start;
   }
 }

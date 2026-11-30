@@ -103,7 +103,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-8 overflow-x-clip px-1 pb-16 sm:px-3">
+    <main className="mx-auto w-full max-w-6xl min-w-0 space-y-8 px-1 pb-16 sm:px-3">
       <header className="max-w-3xl">
         <p className="text-sm font-semibold uppercase tracking-[0.2em] text-accent-gold">
           Личные настройки
@@ -121,7 +121,7 @@ export default function SettingsPage() {
 
       <ThemeSelector />
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-[24px] border border-border-default bg-surface/85 p-5 sm:p-7">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-text-muted">
             Профиль
@@ -131,7 +131,10 @@ export default function SettingsPage() {
           </h2>
           <form onSubmit={handleUpdateProfile} className="mt-6 space-y-5">
             {profileError && (
-              <p role="alert" className="text-base text-red-300">
+              <p
+                role="alert"
+                className="text-base text-red-300 [overflow-wrap:anywhere]"
+              >
                 {profileError}
               </p>
             )}
@@ -192,7 +195,10 @@ export default function SettingsPage() {
           </h2>
           <form onSubmit={handleChangePassword} className="mt-6 space-y-5">
             {passwordError && (
-              <p role="alert" className="text-base text-red-300">
+              <p
+                role="alert"
+                className="text-base text-red-300 [overflow-wrap:anywhere]"
+              >
                 {passwordError}
               </p>
             )}

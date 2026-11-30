@@ -58,7 +58,7 @@ export function BillingCheckoutButton() {
   return (
     <div className="mt-7 space-y-3">
       <Button
-        className="w-full"
+        className="h-auto min-h-11 w-full whitespace-normal text-center"
         type="button"
         onClick={handleCheckout}
         disabled={isLoading}
@@ -74,7 +74,10 @@ export function BillingCheckoutButton() {
         )}
       </Button>
       {errorMessage ? (
-        <p className="text-xs leading-5 text-error" role="alert">
+        <p
+          className="text-xs leading-5 text-error [overflow-wrap:anywhere]"
+          role="alert"
+        >
           {errorMessage}
         </p>
       ) : null}

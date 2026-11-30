@@ -202,6 +202,7 @@ export default function DashboardPage() {
       className="mx-auto w-[min(100%,1500px)] space-y-7"
     >
       <ProductSurfaceHero
+        className="[overflow-wrap:anywhere]"
         eyebrow="Личный кабинет Astrotype"
         title={
           <>
@@ -235,15 +236,18 @@ export default function DashboardPage() {
                 </h2>
                 <div className="space-y-2 text-sm text-text-secondary">
                   <p className="flex items-center gap-2">
-                    <CalendarDays className="h-4 w-4 text-accent-gold" />
+                    <CalendarDays className="h-4 w-4 shrink-0 text-accent-gold" />
                     {formatProfileDate(primaryProfile.birth_date)}
                   </p>
                   <p className="flex items-center gap-2">
-                    <MapPin className="h-4 w-4 text-accent-gold" />
+                    <MapPin className="h-4 w-4 shrink-0 text-accent-gold" />
                     {primaryProfile.birth_place || "Место не указано"}
                   </p>
                 </div>
-                <Button asChild className="w-full">
+                <Button
+                  asChild
+                  className="h-auto min-h-11 w-full whitespace-normal text-center"
+                >
                   <Link href={`/report/v2/${primaryProfile.id}`}>
                     Открыть отчёт
                     <ArrowRight className="h-4 w-4" />
@@ -259,7 +263,10 @@ export default function DashboardPage() {
                   Достаточно даты, времени и места рождения. Всё остальное
                   появится в отчёте после расчёта.
                 </p>
-                <Button asChild className="w-full">
+                <Button
+                  asChild
+                  className="h-auto min-h-11 w-full whitespace-normal text-center"
+                >
                   <Link href="/products/self">
                     Начать с личного отчёта
                     <ArrowRight className="h-4 w-4" />
@@ -309,7 +316,11 @@ export default function DashboardPage() {
                 </p>
               </div>
             </div>
-            <Button asChild variant={isPlusActive ? "outline" : "default"}>
+            <Button
+              asChild
+              variant={isPlusActive ? "outline" : "default"}
+              className="min-h-11"
+            >
               <Link href={accessStatus.href}>{accessStatus.cta}</Link>
             </Button>
           </div>
@@ -339,10 +350,10 @@ export default function DashboardPage() {
               <Link
                 key={profile.id}
                 href={`/report/v2/${profile.id}`}
-                className="group rounded-[28px] border border-border-default bg-surface-subtle p-6 shadow-xl shadow-black/10 transition hover:border-accent-gold hover:bg-surface-subtle"
+                className="group min-w-0 rounded-[28px] border border-border-default bg-surface-subtle p-6 shadow-xl shadow-black/10 transition [overflow-wrap:anywhere] hover:border-accent-gold hover:bg-surface-subtle"
               >
-                <div className="flex items-start justify-between gap-5">
-                  <div className="space-y-4">
+                <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:gap-5">
+                  <div className="min-w-0 space-y-4">
                     <p className="text-xs uppercase tracking-[0.28em] text-link">
                       {index === 0 ? "Основной путь" : "Сохранённый профиль"}
                     </p>
@@ -354,7 +365,7 @@ export default function DashboardPage() {
                       <p>{profile.birth_place || "Место не указано"}</p>
                     </div>
                   </div>
-                  <span className="rounded-full border border-accent-gold px-4 py-2 text-sm text-text-primary transition group-hover:border-accent-gold">
+                  <span className="shrink-0 rounded-full border border-accent-gold px-4 py-2 text-sm text-text-primary transition group-hover:border-accent-gold">
                     Открыть
                   </span>
                 </div>
@@ -452,15 +463,25 @@ export default function DashboardPage() {
                     </p>
                   </div>
                   {product.status !== "available" ? (
-                    <Button variant="outline" size="sm" disabled>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11"
+                      disabled
+                    >
                       В планах
                     </Button>
                   ) : isPlusLocked ? (
-                    <Button asChild size="sm">
+                    <Button asChild size="sm" className="min-h-11">
                       <Link href="/billing">Открыть Plus</Link>
                     </Button>
                   ) : (
-                    <Button asChild variant="outline" size="sm">
+                    <Button
+                      asChild
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11"
+                    >
                       <Link href={product.href}>Открыть</Link>
                     </Button>
                   )}

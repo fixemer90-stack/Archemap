@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { PublicAnalytics } from "@/components/analytics/public-analytics";
-import { ArrowRight, CheckCircle2, MoonStar, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  MoonStar,
+  Send,
+  Sparkles,
+} from "lucide-react";
 
 import {
   ProductSurfaceCard,
@@ -125,6 +131,16 @@ export default function HomePage() {
             </Button>
             <Button variant="outline" asChild size="lg">
               <a href="/login">У меня уже есть аккаунт</a>
+            </Button>
+            <Button variant="ghost" asChild size="lg">
+              <a
+                href="https://t.me/bezpolisa"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Send aria-hidden="true" className="h-4 w-4" />
+                Канал автора в Telegram
+              </a>
             </Button>
           </SurfaceActionRow>
         </ProductSurfaceHero>

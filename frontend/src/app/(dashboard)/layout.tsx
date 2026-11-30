@@ -27,11 +27,13 @@ export default function DashboardLayout({
 
   return (
     <DashboardAuthGuard>
-      <div className="flex min-h-screen min-w-0">
+      <div className="flex min-h-dvh min-w-0 [--shell-gutter:1rem] sm:[--shell-gutter:1.5rem]">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <Header />
-          <main className="min-w-0 flex-1 p-4 sm:p-6">{children}</main>
+          <main className="min-w-0 flex-1 pt-[var(--shell-gutter)] pr-[max(var(--shell-gutter),env(safe-area-inset-right))] pb-[max(var(--shell-gutter),env(safe-area-inset-bottom))] pl-[max(var(--shell-gutter),env(safe-area-inset-left))]">
+            {children}
+          </main>
         </div>
       </div>
     </DashboardAuthGuard>

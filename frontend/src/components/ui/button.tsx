@@ -45,15 +45,24 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const buttonClassName = cn(buttonVariants({ variant, size, className }));
 
     if (asChild && React.isValidElement(children)) {
-      const child = children as React.ReactElement<{ className?: string }>;
+      const child = children as React.ReactElement<{
+        className?: string;
+        "data-slot"?: string;
+      }>;
       return React.cloneElement(child, {
+        "data-slot": "button",
         ...props,
         className: cn(buttonClassName, child.props.className),
       });
     }
 
     return (
-      <button className={buttonClassName} ref={ref} {...props}>
+      <button
+        data-slot="button"
+        className={buttonClassName}
+        ref={ref}
+        {...props}
+      >
         {children}
       </button>
     );

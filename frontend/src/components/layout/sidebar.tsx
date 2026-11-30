@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -83,24 +83,37 @@ export function Sidebar() {
   const logout = useAuthStore((state) => state.logout);
   const { access, isPlusActive, isLoadingAccess, isChildEnabled } =
     useBillingAccess();
+  const mobileDialog = useRef<HTMLDialogElement>(null);
+  const mobileCloseButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setMobileSidebarOpen(false);
   }, [pathname, setMobileSidebarOpen]);
 
   useEffect(() => {
-    if (!mobileSidebarOpen) return;
+    const dialog = mobileDialog.current;
+    if (!mobileSidebarOpen || !dialog) return;
+
+    // Keep in sync with the Tailwind md breakpoint used by the desktop rail.
+    const railViewport = window.matchMedia("(min-width: 48rem)");
+    if (railViewport.matches) {
+      setMobileSidebarOpen(false);
+      return;
+    }
 
     const previousOverflow = document.body.style.overflow;
+    dialog.showModal();
+    mobileCloseButton.current?.focus();
     document.body.style.overflow = "hidden";
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMobileSidebarOpen(false);
+    const closeOnResize = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileSidebarOpen(false);
     };
-    window.addEventListener("keydown", closeOnEscape);
+    railViewport.addEventListener("change", closeOnResize);
 
     return () => {
+      dialog.close();
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", closeOnEscape);
+      railViewport.removeEventListener("change", closeOnResize);
     };
   }, [mobileSidebarOpen, setMobileSidebarOpen]);
 
@@ -157,33 +170,38 @@ export function Sidebar() {
         </button>
       </aside>
 
-      {mobileSidebarOpen && (
-        <div className="fixed inset-0 z-50 md:hidden" role="presentation">
-          <button
-            type="button"
-            className="absolute inset-0 bg-surface/78 backdrop-blur-sm"
-            onClick={() => setMobileSidebarOpen(false)}
-            aria-label="Закрыть меню"
-          />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label="Навигация"
-            className="relative flex h-dvh w-[88vw] max-w-[21rem] flex-col border-r border-border-default bg-surface/98 shadow-elevated"
-          >
+      <dialog
+        ref={mobileDialog}
+        id="dashboard-mobile-navigation"
+        aria-modal="true"
+        aria-label="Навигация"
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[88vw] max-w-[21rem] overflow-hidden border-r border-border-default bg-surface text-text-primary shadow-elevated backdrop:bg-surface/78 backdrop:backdrop-blur-sm"
+        onCancel={(event) => {
+          event.preventDefault();
+          setMobileSidebarOpen(false);
+        }}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (event.clientX > bounds.right) setMobileSidebarOpen(false);
+        }}
+      >
+        {mobileSidebarOpen && (
+          <div className="relative flex h-full flex-col overflow-y-auto overscroll-contain pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
             <button
+              ref={mobileCloseButton}
               type="button"
               onClick={() => setMobileSidebarOpen(false)}
-              className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-border-default bg-surface-elevated/[0.04] text-text-secondary transition hover:bg-surface-elevated/[0.08] hover:text-text-primary motion-reduce:transition-none"
+              className="absolute right-3 top-[calc(0.5rem+env(safe-area-inset-top))] z-10 flex size-11 items-center justify-center rounded-full border border-border-default bg-surface-elevated/[0.04] text-text-secondary transition hover:bg-surface-elevated/[0.08] hover:text-text-primary motion-reduce:transition-none"
               aria-label="Закрыть меню"
               title="Закрыть меню"
             >
               <X className="h-5 w-5" />
             </button>
             <SidebarPanel mobile expanded {...sharedPanelProps} />
-          </aside>
-        </div>
-      )}
+          </div>
+        )}
+      </dialog>
     </>
   );
 }
@@ -216,7 +234,12 @@ function SidebarPanel({
       : "justify-center";
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+        mobile && "min-h-64",
+      )}
+    >
       <div
         className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[var(--hero-background)]"
         aria-hidden="true"
@@ -224,10 +247,10 @@ function SidebarPanel({
 
       <div
         className={cn(
-          "relative flex h-[4.75rem] shrink-0 items-center border-b border-border-default",
+          "relative flex shrink-0 items-center border-b border-border-default",
           mobile
-            ? "px-5 pr-16"
-            : "justify-center px-3 xl:justify-start xl:px-5",
+            ? "h-16 px-4 pr-16"
+            : "h-[4.75rem] justify-center px-3 xl:justify-start xl:px-5",
         )}
       >
         <Link

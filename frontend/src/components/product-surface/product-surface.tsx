@@ -13,7 +13,7 @@ export function ProductSurfaceShell({
     <main
       data-product-surface="shell"
       className={cn(
-        "relative min-h-screen overflow-hidden bg-[var(--surface-background)] text-[var(--surface-text)]",
+        "relative min-h-screen bg-[var(--surface-background)] text-[var(--surface-text)]",
         className,
       )}
     >
@@ -26,7 +26,7 @@ export function ProductSurfaceShell({
           backgroundSize: "52px 52px",
         }}
       />
-      <div className="relative z-10 mx-auto w-[min(94vw,1500px)] py-8 md:py-12">
+      <div className="relative z-10 mx-auto w-[calc(100%-2*var(--product-gutter))] min-w-0 max-w-[1500px] py-4 [--product-gutter:1rem] sm:w-[min(94%,1500px)] sm:py-8 md:py-12">
         {children}
       </div>
     </main>
@@ -52,25 +52,25 @@ export function ProductSurfaceHero({
     <section
       data-product-surface="hero"
       className={cn(
-        "relative overflow-hidden rounded-[34px] border border-border-default bg-[var(--hero-background)] px-6 py-9 shadow-2xl shadow-black/30 md:px-10 md:py-12 lg:px-12",
+        "relative min-w-0 overflow-hidden rounded-[24px] border border-border-default bg-[var(--hero-background)] px-4 py-6 shadow-2xl shadow-black/30 sm:rounded-[34px] sm:px-6 sm:py-9 md:px-10 md:py-12 lg:px-12",
         className,
       )}
     >
       <div className="absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-accent-gold to-transparent" />
       <div className="absolute -right-28 -top-28 h-80 w-80 rounded-full bg-accent-violet-soft blur-3xl" />
       <div className="absolute -bottom-32 left-12 h-72 w-72 rounded-full bg-accent-gold-soft blur-3xl" />
-      <div className="relative grid gap-9 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-end">
-        <div className="max-w-4xl space-y-6">
+      <div className="relative grid grid-cols-[minmax(0,1fr)] gap-6 sm:gap-9 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-end">
+        <div className="min-w-0 max-w-4xl space-y-4 sm:space-y-6">
           <SurfaceEyebrow>{eyebrow}</SurfaceEyebrow>
-          <h1 className="font-[family-name:var(--font-cormorant)] text-5xl font-semibold leading-[0.95] tracking-tight text-text-primary md:text-6xl xl:text-7xl">
+          <h1 className="font-[family-name:var(--font-cormorant)] text-[clamp(2rem,7.5vw,3rem)] font-semibold leading-[1.05] tracking-tight text-text-primary sm:text-5xl sm:leading-[0.95] md:text-6xl xl:text-7xl">
             {title}
           </h1>
-          <p className="max-w-3xl text-base leading-8 text-text-secondary md:text-lg">
+          <p className="max-w-3xl text-base leading-relaxed text-text-secondary sm:leading-8 md:text-lg">
             {lead}
           </p>
           {children}
         </div>
-        {aside ? <div className="relative">{aside}</div> : null}
+        {aside ? <div className="relative min-w-0">{aside}</div> : null}
       </div>
     </section>
   );
@@ -87,7 +87,7 @@ export function ProductSurfaceCard({
     <article
       data-product-surface="card"
       className={cn(
-        "rounded-[28px] border border-border-default bg-surface-subtle p-6 shadow-xl shadow-black/10 backdrop-blur-xl md:p-7",
+        "min-w-0 rounded-[24px] border border-border-default bg-surface-subtle p-4 shadow-xl shadow-black/10 sm:rounded-[28px] sm:p-6 sm:backdrop-blur-xl md:p-7",
         className,
       )}
     >
@@ -106,7 +106,7 @@ export function SurfaceEyebrow({ children }: { children: ReactNode }) {
 
 export function SurfaceActionRow({ children }: { children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center">
+    <div className="flex min-w-0 flex-col gap-3 pt-2 max-sm:[&>*]:h-auto max-sm:[&>*]:min-h-11 max-sm:[&>*]:whitespace-normal max-sm:[&>*]:px-3 max-sm:[&>*]:py-2 max-sm:[&>*]:text-center sm:flex-row sm:flex-wrap sm:items-center">
       {children}
     </div>
   );

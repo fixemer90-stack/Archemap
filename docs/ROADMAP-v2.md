@@ -75,6 +75,7 @@ v2 foundation is not:
 | E19    | Career Report                    | ⬜ Target docs ready     | Build an evidence-backed professional report from v2 natal data, user answers and deterministic Career Dimensions. | `docs/features/E19-career-report/FEATURE.md`                       |
 | E21    | Cohesive light theme             | ⬜ Target docs ready     | Add a warm, token-driven light theme across every active web surface before restoring the theme selector.          | `docs/features/E21-light-theme/FEATURE.md`                         |
 | E22    | Child Report                     | 🟡 S01–S14 implemented   | Build an age-aware parent-child interaction guide with strict birth-time, privacy and child-safety boundaries.     | `docs/features/E22-child-report/FEATURE.md`                        |
+| E24    | Mobile web optimization         | ⬜ Target docs ready     | Align mobile layouts and improve performance across the public site, dashboard and report readers.                | [Feature](features/E24-mobile-web-optimization/FEATURE.md)         |
 
 ---
 

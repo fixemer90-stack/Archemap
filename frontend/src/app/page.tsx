@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { PublicAnalytics } from "@/components/analytics/public-analytics";
-import { ArrowRight, CheckCircle2, MoonStar, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  MoonStar,
+  Send,
+  Sparkles,
+} from "lucide-react";
 
 import {
   ProductSurfaceCard,
@@ -172,6 +178,25 @@ export default function HomePage() {
           </ProductSurfaceCard>
         </section>
       </div>
+      <footer
+        aria-label="Ссылки Astrotype"
+        className="mt-8 border-t border-border-default py-4"
+      >
+        <Button
+          variant="ghost"
+          asChild
+          className="min-h-11 text-text-secondary"
+        >
+          <a
+            href="https://t.me/bezpolisa"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Send aria-hidden="true" className="h-4 w-4" />
+            Канал автора в Telegram
+          </a>
+        </Button>
+      </footer>
       <PublicAnalytics />
     </ProductSurfaceShell>
   );

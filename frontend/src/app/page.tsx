@@ -132,6 +132,8 @@ export default function HomePage() {
             <Button variant="outline" asChild size="lg">
               <a href="/login">У меня уже есть аккаунт</a>
             </Button>
+          </SurfaceActionRow>
+          <SurfaceActionRow>
             <Button variant="ghost" asChild size="lg">
               <a
                 href="https://t.me/bezpolisa"

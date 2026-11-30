@@ -2,6 +2,7 @@ import type {
   V2AspectNodeViewModel,
   V2CalculationLayerViewModel,
 } from "@/lib/astrotype-v2/report-view-model";
+import styles from "@/components/report/reader-layout.module.css";
 import {
   aspectTone,
   formatValue,
@@ -25,11 +26,16 @@ const RADIUS = 150;
 export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
   const nodes = positionNodes(network.nodes);
   const nodeById = new Map(nodes.map((node) => [node.id.toLowerCase(), node]));
-  const edges = network.edges.filter(
-    (edge) =>
-      nodeById.has(edge.source.toLowerCase()) &&
-      nodeById.has(edge.target.toLowerCase()),
-  );
+  const edges = network.edges.flatMap((edge) => {
+    const source = nodeById.get(edge.source.toLowerCase());
+    const target = nodeById.get(edge.target.toLowerCase());
+    if (!source || !target) return [];
+
+    const tone = aspectTone(edge.aspectCode);
+    const key = `${edge.source}|${edge.target}|${edge.aspectCode}`;
+    const label = `${source.label} — ${target.label}: ${localizeAspectLabel(edge.aspectCode)}, ${tone === "resource" ? "ресурс" : "напряжение"}, сила ${formatValue(edge.strength)}, орб ${formatValue(edge.orbDegrees)}°`;
+    return [{ key, label, source, target, tone, strength: edge.strength }];
+  });
 
   return (
     <section
@@ -91,41 +97,29 @@ export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
               stroke="var(--surface)"
               strokeDasharray="4 8"
             />
-            {edges.map((edge) => {
-              const source = nodeById.get(edge.source.toLowerCase());
-              const target = nodeById.get(edge.target.toLowerCase());
-              if (!source || !target) return null;
-              const tone = aspectTone(edge.aspectCode);
-              const edgeLabel = `${source.label} — ${target.label}: ${localizeAspectLabel(edge.aspectCode)}, ${tone === "resource" ? "ресурс" : "напряжение"}, сила ${formatValue(edge.strength)}, орб ${formatValue(edge.orbDegrees)}°`;
-              return (
-                <g
-                  key={`${edge.source}-${edge.target}-${edge.aspectCode}`}
-                  data-aspect-edge={`${edge.source}|${edge.target}|${edge.aspectCode}`}
-                  role="img"
-                  aria-label={edgeLabel}
-                >
-                  <title>{edgeLabel}</title>
-                  <line
-                    x1={source.x}
-                    y1={source.y}
-                    x2={target.x}
-                    y2={target.y}
-                    className={
-                      tone === "resource" ? "asp-resource" : "asp-tension"
-                    }
-                    stroke={
-                      tone === "resource"
-                        ? "var(--chart-fill-resource)"
-                        : "var(--chart-fill-tension)"
-                    }
-                    strokeDasharray={tone === "resource" ? undefined : "9 5"}
-                    strokeLinecap="round"
-                    strokeOpacity="0.9"
-                    strokeWidth={strokeWidth(edge.strength)}
-                  />
-                </g>
-              );
-            })}
+            {edges.map(({ key, label, source, target, tone, strength }) => (
+              <g key={key} data-aspect-edge={key} role="img" aria-label={label}>
+                <title>{label}</title>
+                <line
+                  x1={source.x}
+                  y1={source.y}
+                  x2={target.x}
+                  y2={target.y}
+                  className={
+                    tone === "resource" ? "asp-resource" : "asp-tension"
+                  }
+                  stroke={
+                    tone === "resource"
+                      ? "var(--chart-fill-resource)"
+                      : "var(--chart-fill-tension)"
+                  }
+                  strokeDasharray={tone === "resource" ? undefined : "9 5"}
+                  strokeLinecap="round"
+                  strokeOpacity="0.9"
+                  strokeWidth={strokeWidth(strength)}
+                />
+              </g>
+            ))}
             {nodes.map((node) => (
               <g
                 key={node.id}
@@ -158,6 +152,16 @@ export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
           </svg>
         </div>
       </div>
+      {edges.length > 0 && (
+        <details className="mt-3 border-t border-border-default text-text-secondary">
+          <summary className={styles.summary}>Значения связей</summary>
+          <ul className="list-disc space-y-2 pb-3 pl-5 text-sm">
+            {edges.map(({ key, label }) => (
+              <li key={key}>{label}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

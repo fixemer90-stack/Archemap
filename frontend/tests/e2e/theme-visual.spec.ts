@@ -52,11 +52,10 @@ const surfaces = [
 ] as const;
 
 for (const theme of ["light", "dark"] as const) {
-  test(`visual theme matrix: ${theme}`, async ({ page }) => {
-    await setStoredTheme(page, theme);
-    await mockThemeMatrixApi(page);
-
-    for (const surface of surfaces) {
+  for (const surface of surfaces) {
+    test(`visual theme matrix: ${theme} ${surface.key}`, async ({ page }) => {
+      await setStoredTheme(page, theme);
+      await mockThemeMatrixApi(page);
       await page.goto(surface.path, { waitUntil: "domcontentloaded" });
       await expect(page.locator("html")).toHaveClass(new RegExp(theme));
       await expect(page.locator(surface.ready).first()).toBeVisible();
@@ -71,25 +70,39 @@ for (const theme of ["light", "dark"] as const) {
       if (surface.key === "v2-report") {
         await assertV2ChartRendering(page);
       }
+      if (surface.key === "v2-report-error") {
+        await expect(
+          page.getByText("Не удалось подготовить отчёт"),
+        ).toBeVisible();
+      }
+      if (surface.key === "v2-report-loading") {
+        await expect(page.getByText(/Отчёт поставлен в очередь/)).toBeVisible();
+      }
       await expect(page.getByText(/Unhandled mock route/)).toHaveCount(0);
+      if (surface.key.includes("report")) {
+        await page.addStyleTag({
+          content: "nextjs-portal { visibility: hidden !important; }",
+        });
+      }
       await expect(page).toHaveScreenshot(`${surface.key}-${theme}.png`, {
         animations: "disabled",
         caret: "initial",
         maxDiffPixels: 150,
       });
-    }
+    });
+  }
 
+  test(`visual theme matrix: ${theme} report term help`, async ({ page }) => {
+    await setStoredTheme(page, theme);
+    await mockThemeMatrixApi(page);
     await page.goto("/products/career/report/report-1", {
       waitUntil: "domcontentloaded",
     });
-    const tooltipTrigger = page
-      .locator('[data-career-term="Выраженность"]')
-      .first();
-    await tooltipTrigger.focus();
-    const tooltipId = await tooltipTrigger.getAttribute("aria-describedby");
-    expect(tooltipId).toBeTruthy();
-    await expect(page.locator(`#${tooltipId}`)).toBeVisible();
-    await expect(page).toHaveScreenshot(`tooltip-${theme}.png`, {
+    await page.locator('[data-career-term="Выраженность"]').first().click();
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+    const help = page.getByRole("dialog", { name: "Выраженность" });
+    await expect(help.getByRole("button", { name: "Закрыть" })).toBeFocused();
+    await expect(help).toHaveScreenshot(`tooltip-${theme}.png`, {
       animations: "disabled",
       caret: "initial",
       maxDiffPixels: 150,

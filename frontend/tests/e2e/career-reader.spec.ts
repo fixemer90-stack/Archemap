@@ -26,7 +26,13 @@ async function expectNoHorizontalOverflow(
   ).toBe(true);
 }
 
-test("reader is standalone, accessible, responsive, and keeps whole-word tooltips", async ({
+async function hideDevIndicator(page: import("@playwright/test").Page) {
+  await page.addStyleTag({
+    content: "nextjs-portal { visibility: hidden !important; }",
+  });
+}
+
+test("reader is standalone, accessible, responsive, and keeps whole-word term help", async ({
   page,
 }) => {
   await mockCareerApi(page);
@@ -43,12 +49,12 @@ test("reader is standalone, accessible, responsive, and keeps whole-word tooltip
     page.getByRole("link", { name: "Astrotype", exact: true }),
   ).toHaveCount(0);
 
-  await expect(
-    page.getByRole("navigation", { name: "Разделы отчёта" }),
-  ).toBeVisible();
+  const contents = page.getByText("Содержание отчёта", { exact: true });
+  await contents.click();
   await expect(
     page.getByRole("navigation", { name: "Разделы отчёта" }).getByRole("link"),
   ).toHaveCount(10);
+  await contents.click();
   await expect(
     page.getByText("Ведущий профиль", { exact: true }),
   ).toBeVisible();
@@ -80,19 +86,14 @@ test("reader is standalone, accessible, responsive, and keeps whole-word tooltip
           .filter(Boolean),
       ),
     ).toEqual([term]);
-    const tooltipId = await trigger.getAttribute("aria-describedby");
-    expect(tooltipId).toBeTruthy();
     await trigger.focus();
-    const tooltip = page.locator(`#${tooltipId}`);
-    await expect(tooltip).toBeVisible();
-    const box = await tooltip.boundingBox();
-    expect(box).not.toBeNull();
-    if (box) {
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(
-        await page.evaluate(() => window.innerWidth),
-      );
-    }
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: term });
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Закрыть" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
   }
 
   await expectNoHorizontalOverflow(page);
@@ -102,6 +103,7 @@ test("reader is standalone, accessible, responsive, and keeps whole-word tooltip
       ["serious", "critical"].includes(violation.impact ?? ""),
     ),
   ).toEqual([]);
+  await hideDevIndicator(page);
   await expect(page).toHaveScreenshot("career-reader.png", {
     fullPage: true,
     animations: "disabled",
@@ -139,6 +141,7 @@ test("reader has a readable print layout and produces a browser PDF", async ({
   expect(colors.color).toBe("rgb(17, 24, 39)");
   expect(colors.backgroundColor).toBe("rgb(255, 255, 255)");
 
+  await hideDevIndicator(page);
   await expect(page).toHaveScreenshot("career-reader-print.png", {
     fullPage: true,
     animations: "disabled",
@@ -232,6 +235,7 @@ test("canonical sample component evidence uses stable crops instead of full-page
   await page.goto("/products/career/report/report-1", {
     waitUntil: "domcontentloaded",
   });
+  await page.getByText("Содержание отчёта", { exact: true }).click();
   for (const [name, , readerSelector] of pairs) {
     const crop = page.locator(readerSelector);
     await expect(crop).toBeVisible();

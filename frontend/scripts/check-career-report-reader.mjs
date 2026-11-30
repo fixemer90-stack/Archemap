@@ -59,8 +59,8 @@ expect(
   "Reader must preserve deterministic content on narrative failure",
 );
 expect(
-  page.includes("data-career-term"),
-  "Reader must render whole-word Career tooltips",
+  page.includes('kind="career"') && page.includes("<ReaderHelp"),
+  "Reader must render Career term help",
 );
 expect(
   page.includes("@media print") || page.includes("print:"),

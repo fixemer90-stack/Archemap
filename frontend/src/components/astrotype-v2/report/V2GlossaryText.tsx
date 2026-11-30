@@ -1,5 +1,8 @@
-import { TermHelp } from "@/components/glossary/term-help";
-import type { ReportGlossaryTerm } from "@/lib/glossary/report-glossary";
+import { ReaderHelp } from "@/components/report/reader-help";
+import {
+  REPORT_GLOSSARY,
+  type ReportGlossaryTerm,
+} from "@/lib/glossary/report-glossary";
 
 const V2_INLINE_TERMS: ReportGlossaryTerm[] = [
   "Натальная карта",
@@ -42,7 +45,27 @@ export function V2GlossaryText({ text }: V2GlossaryTextProps) {
 }
 
 export function V2GlossaryTerm({ term }: { term: ReportGlossaryTerm }) {
-  return <TermHelp term={term} variant="v2" />;
+  const entry = REPORT_GLOSSARY[term];
+  return (
+    <ReaderHelp term={term} title={entry.title} kind="self">
+      <dl className="space-y-3">
+        <div>
+          <dt className="font-semibold text-text-primary">Что это</dt>
+          <dd>{entry.definition}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-text-primary">
+            Зачем это в отчёте
+          </dt>
+          <dd>{entry.reportMeaning}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-text-primary">Пример</dt>
+          <dd>{entry.example}</dd>
+        </div>
+      </dl>
+    </ReaderHelp>
+  );
 }
 
 export function v2GlossaryTermFor(text: string): ReportGlossaryTerm | null {

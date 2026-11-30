@@ -1,4 +1,5 @@
 import type { V2HouseEmphasisBarViewModel } from "@/lib/astrotype-v2/report-view-model";
+import styles from "@/components/report/reader-layout.module.css";
 import { percentWidth } from "./format";
 
 interface V2HouseEmphasisProps {
@@ -79,14 +80,16 @@ export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
         сравниваются с ним.
       </p>
 
-      <div className="mt-[14px] flex h-[220px] items-end gap-[7px] border-b border-border-default pb-2 sm:gap-[10px]">
+      <div
+        aria-hidden="true"
+        className="mt-[14px] flex h-[clamp(9rem,28vw,13.75rem)] items-end gap-[3px] border-b border-border-default pb-2 sm:gap-[10px]"
+      >
         {houseEmphasis.bars.map((bar) => {
           const value = (bar.accentWeight / max) * 100;
           return (
             <div
               key={bar.houseNumber}
               className="flex min-w-0 flex-1 flex-col items-stretch self-stretch"
-              title={`${bar.houseNumber} дом: ${Math.round(value)}%`}
             >
               <div
                 className="relative min-h-0 flex-1 overflow-hidden rounded-t-[10px]"
@@ -114,6 +117,17 @@ export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
         })}
       </div>
 
+      <details className="mt-3 border-b border-border-default text-text-secondary">
+        <summary className={styles.summary}>Значения по домам</summary>
+        <dl className="grid grid-cols-2 gap-3 pb-3 sm:grid-cols-3">
+          {houseEmphasis.bars.map((bar) => (
+            <div key={bar.houseNumber}>
+              <dt>{bar.houseNumber} дом</dt>
+              <dd>{Math.round((bar.accentWeight / max) * 100)}%</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
       <div className="mt-[18px] grid gap-2 md:grid-cols-2">
         {topHouses.map((bar) => (
           <div

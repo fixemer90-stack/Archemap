@@ -5,6 +5,8 @@ import {
   localizeAspectLabel,
   localizeAstroLabel,
 } from "./format";
+import styles from "@/components/report/reader-layout.module.css";
+import { V2TableScroller } from "./V2TableScroller";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
 interface V2KeyAspectsTableProps {
@@ -21,27 +23,30 @@ export function V2KeyAspectsTable({
       <h3 className="text-[21px] font-semibold text-text-primary">
         Ключевые аспекты
       </h3>
-      <div className="overflow-x-auto rounded-[22px] border border-border-default [background:var(--hero-background)] shadow-elevated">
+      <V2TableScroller
+        label="Ключевые аспекты"
+        className="rounded-[22px] border border-border-default [background:var(--hero-background)] shadow-elevated"
+      >
         <table className="w-full min-w-[640px] text-left text-sm">
           <AspectTableHead />
           <tbody className="divide-y divide-[var(--border-default)] text-text-secondary">
             <AspectRows aspects={selectedAspects} />
           </tbody>
         </table>
-      </div>
+      </V2TableScroller>
       {remainingAspects.length > 0 && (
         <details className="rounded-[18px] border border-border-default bg-surface-subtle p-4">
-          <summary className="cursor-pointer font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--focus-ring)]">
+          <summary className={`${styles.summary} text-text-primary`}>
             Показать все аспекты ({remainingAspects.length})
           </summary>
-          <div className="mt-4 overflow-x-auto">
+          <V2TableScroller label="Дополнительные аспекты">
             <table className="w-full min-w-[640px] text-left text-sm">
               <AspectTableHead />
               <tbody className="divide-y divide-[var(--border-default)] text-text-secondary">
                 <AspectRows aspects={remainingAspects} />
               </tbody>
             </table>
-          </div>
+          </V2TableScroller>
         </details>
       )}
     </section>

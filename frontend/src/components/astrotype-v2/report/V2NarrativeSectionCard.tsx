@@ -1,4 +1,5 @@
 import type { V2NarrativeSectionViewModel } from "@/lib/astrotype-v2/report-view-model";
+import styles from "@/components/report/reader-layout.module.css";
 import { V2GlossaryText } from "./V2GlossaryText";
 
 interface V2NarrativeSectionCardProps {
@@ -10,10 +11,12 @@ export function V2NarrativeSectionCard({
 }: V2NarrativeSectionCardProps) {
   return (
     <article
+      id={`self-section-${section.id}`}
+      tabIndex={-1}
       data-v2-reader-block="narrative-section"
       data-v2-section-id={section.id}
       data-v2-paragraph-count={section.paragraphCount}
-      className="rounded-[22px] border border-border-default bg-[var(--hero-background)] p-5 text-text-primary shadow-elevated md:p-6"
+      className={`${styles.anchor} rounded-[22px] border border-border-default bg-[var(--hero-background)] p-[var(--reader-card-padding)] text-text-primary shadow-elevated`}
     >
       <div className="mb-[14px] flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="space-y-2">
@@ -29,8 +32,10 @@ export function V2NarrativeSectionCard({
         </div>
       </div>
 
-      <div className="grid gap-[18px] lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-        <div className="space-y-4 text-[15px] leading-[1.6] text-text-secondary md:text-[16px]">
+      <div className="grid max-w-[108ch] gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:items-start">
+        <div
+          className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary`}
+        >
           {section.paragraphs.map((paragraph, index) => (
             <p key={`${section.id}-${index}`}>
               <V2GlossaryText text={paragraph} />

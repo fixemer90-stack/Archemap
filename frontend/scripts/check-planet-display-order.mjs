@@ -28,11 +28,13 @@ function load(path) {
     filename,
   })(
     (id) =>
-      id.startsWith("@/")
-        ? load(resolve(root, id.slice(2)))
-        : id.startsWith(".")
-          ? load(resolve(dirname(filename), id))
-          : require(id),
+      id.endsWith(".module.css")
+        ? {}
+        : id.startsWith("@/")
+          ? load(resolve(root, id.slice(2)))
+          : id.startsWith(".")
+            ? load(resolve(dirname(filename), id))
+            : require(id),
     sourceModule,
     sourceModule.exports,
   );

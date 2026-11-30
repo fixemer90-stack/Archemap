@@ -41,7 +41,7 @@ const componentSources = [
   read("src/components/astrotype-v2/report/V2KeyAspectsTable.tsx"),
   calculationMatrix,
   read("src/components/astrotype-v2/report/V2GlossaryText.tsx"),
-  read("src/components/glossary/term-help.tsx"),
+  read("src/components/report/reader-help.tsx"),
 ].join("\n");
 
 assert.match(reader, /data-v2-reader="canonical"/);
@@ -114,7 +114,7 @@ for (const marker of [
   "Больше инициативы от себя",
   "Больше отклика на других",
   "data-glossary-term",
-  'role="tooltip"',
+  'aria-haspopup="dialog"',
 ]) {
   assert.match(
     componentSources,

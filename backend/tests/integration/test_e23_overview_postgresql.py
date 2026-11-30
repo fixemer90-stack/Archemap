@@ -19,7 +19,7 @@ from app.main import app
 from app.modules.admin import router as admin
 from app.modules.analytics import landing_documents as landing
 from app.modules.analytics.models import BusinessEvent, SelfReadinessEvidence
-from app.modules.analytics.overview import build_overview
+from app.modules.analytics.overview import BusinessTimezone, build_overview
 from app.modules.analytics.schemas import BusinessEventInput, EventDetails, EventType, Mode, Product
 from app.modules.authorization.models import Entitlement
 from app.modules.payments.models import Payment, YooKassaMerchantBinding
@@ -61,6 +61,56 @@ async def overview_tables(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None
     finally:
         async with test_engine.begin() as conn:
             await conn.run_sync(metadata.drop_all, tables=tables)
+
+
+@pytest.mark.usefixtures("overview_tables")
+async def test_accounts_created_counts_current_rows_without_recording() -> None:
+    start = datetime(2026, 11, 29, 21, tzinfo=UTC)  # Moscow midnight, November 30.
+    as_of = start + timedelta(hours=12)
+    offsets = (
+        -timedelta(microseconds=1),
+        timedelta(0),
+        timedelta(hours=1),
+        timedelta(hours=3),
+        timedelta(hours=12),
+        timedelta(days=1) - timedelta(microseconds=1),
+        timedelta(days=1),
+    )
+    async with sessions.begin() as db:
+        db.add_all(
+            User(email=f"account-count-{index}@example.com", hashed_password=NO_LOGIN_HASH, created_at=start + offset)
+            for index, offset in enumerate(offsets)
+        )
+        db.add(User(email="deleted-count@example.com", hashed_password=NO_LOGIN_HASH, created_at=start))
+    async with sessions.begin() as db:
+        await db.execute(text("DELETE FROM users WHERE email = 'deleted-count@example.com'"))
+
+    read_session = admin.business_read_session()
+    db = await anext(read_session)
+    try:
+        cases: tuple[tuple[BusinessTimezone, int, date, datetime, int], ...] = (
+            ("Europe/Moscow", 30, date(2026, 12, 1), as_of, 3),  # Excludes exactly as_of.
+            ("Europe/Moscow", 30, date(2026, 12, 1), start + timedelta(days=2), 5),  # Excludes next midnight.
+            ("UTC", 30, date(2026, 12, 1), start + timedelta(days=2), 4),  # Different rows, including 21:00 UTC.
+            ("UTC", 29, date(2026, 11, 30), as_of, 3),  # Both sides of Moscow midnight.
+            ("Europe/Moscow", 28, date(2026, 11, 29), as_of, 0),
+        )
+        for zone, first, last, observed, expected in cases:
+            overview = await build_overview(
+                db,
+                as_of=observed,
+                from_date=date(2026, 11, first),
+                to_date=last,
+                timezone=zone,
+                enabled=False,
+                coverage_since=None,
+            )
+            assert overview.model_dump()["accounts_created"] == expected
+            assert overview.registrations.model_dump() == {"email": None, "oauth": None, "unknown": None}
+            assert overview.verified is None
+            assert overview.coverage.status == "unavailable"
+    finally:
+        await read_session.aclose()
 
 
 def fact(value: BusinessEventInput, recorded: datetime | None = None) -> BusinessEvent:
@@ -615,6 +665,7 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
         headers = {"Authorization": f"Bearer {operator.id}"}
         response = await client.get(url, headers=headers)
         assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+        assert response.json()["accounts_created"] == 2
         assert response.json()["coverage"]["status"] == "unavailable"
         assert response.json()["payments"]["live"] is None
         assert (await client.get(url, headers=headers, params={"from_date": "2026-01-01"})).status_code == 422
@@ -636,11 +687,13 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
                 assert signal.status_code == 204
                 for bearer, status in [(None, 401), (str(ordinary.id), 403)]:
                     denied = await client.get(url, headers={"Authorization": f"Bearer {bearer}"} if bearer else {})
-                    assert denied.status_code == status and "landing_documents" not in denied.json()
+                    assert denied.status_code == status
+                    assert {"landing_documents", "accounts_created"}.isdisjoint(denied.json())
                 readback = await client.get(
                     url, headers=headers, params={"from_date": "2026-01-02", "to_date": "2026-01-03"}
                 )
                 assert readback.status_code == 200 and readback.headers["Cache-Control"] == "no-store"
+                assert readback.json()["accounts_created"] == 0
                 assert readback.json()["landing_documents"]["observed"] == 1
                 assert await redis.dbsize() == 1
                 monkeypatch.setattr(settings, "LANDING_DOCUMENT_COUNTER_ENABLED", False)
@@ -654,7 +707,7 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
         assert await db.scalar(text("SHOW transaction_isolation")) == "repeatable read"
         assert await db.scalar(text("SHOW statement_timeout")) == "5s"
         with pytest.raises(DBAPIError) as caught:
-            await db.execute(text("DELETE FROM business_events"))
+            await db.execute(text("DELETE FROM users"))
         assert getattr(caught.value.orig, "sqlstate", None) == "25006"
     finally:
         await generator.aclose()

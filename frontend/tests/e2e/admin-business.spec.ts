@@ -17,6 +17,49 @@ const metric = (page: Page, label: string) =>
 
 const widthMatrix = [320, 820, 1440];
 
+test("account creation total is separate from events and works with older responses", async ({
+  page,
+}, info) => {
+  let total: number | undefined = 8;
+  await page.route(`**${overviewPath}`, (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({
+      json: { ...unavailableOverview, accounts_created: total },
+    });
+  });
+  await page.goto(pagePath);
+  const accounts = () => metric(page, "Создано аккаунтов");
+  await expect(accounts()).toHaveText("8");
+  await expect(
+    page.getByText(/по базе аккаунтов.*удалённые не учитываются/i),
+  ).toBeVisible();
+  for (const label of [
+    "По email",
+    "Через внешний аккаунт",
+    "Способ неизвестен",
+    "Подтверждения email",
+  ]) {
+    await expect(metric(page, label)).toHaveText("Нет данных");
+  }
+  for (const width of widthMatrix) {
+    await page.setViewportSize({ width, height: 920 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    await accounts().scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: info.outputPath(`accounts-created-${width}.png`),
+    });
+  }
+
+  total = 0;
+  await page.reload();
+  await expect(accounts()).toHaveText("0");
+  total = undefined;
+  await page.reload();
+  await expect(accounts()).toHaveText("Нет данных");
+});
+
 test("landing documents show observations separately, never an inferred zero", async ({
   page,
 }) => {

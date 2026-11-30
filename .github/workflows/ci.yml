@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, release/s05-landing-counter]
+    branches: [main, release/s05-landing-counter, release/e24-mobile-web]
   pull_request:
     branches: [main]
 

@@ -1,0 +1,2350 @@
+{
+  "measuredAt": "2026-11-30T21:19:36.815Z",
+  "gitHead": "b7f3cdcf6e5a6e5ddf84909f8a195f82e9277acb",
+  "buildId": "6zI8cjfcyLmWBOF-km1X2",
+  "environment": {
+    "node": "v22.22.2",
+    "browser": "159.0.8154.6",
+    "platform": "linux",
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "cpu": "AMD Ryzen 7 3700X 8-Core Processor",
+    "logicalCpus": 16
+  },
+  "profile": {
+    "runs": 5,
+    "observationMs": 10000,
+    "cpuSlowdown": 4,
+    "latencyMs": 150,
+    "downloadBps": 200000,
+    "uploadBps": 93750
+  },
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "summary": {
+    "landing": {
+      "path": "/",
+      "runs": 5,
+      "lcpMs": 728,
+      "cls": 0,
+      "initialJsEncodedBytes": 160150
+    },
+    "dashboard": {
+      "path": "/dashboard",
+      "runs": 5,
+      "lcpMs": 1708,
+      "cls": 0.01582842784073664,
+      "initialJsEncodedBytes": 177798
+    },
+    "self": {
+      "path": "/report/v2/profile-1",
+      "runs": 5,
+      "lcpMs": 2056,
+      "cls": 0,
+      "initialJsEncodedBytes": 192383
+    }
+  },
+  "samples": [
+    {
+      "lcpMs": 744,
+      "lcpTag": "H1",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 202,
+          "endMs": 639,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 203,
+          "endMs": 399,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 203,
+          "endMs": 609,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 203,
+          "endMs": 1285,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 204,
+          "endMs": 1149,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 204,
+          "endMs": 497,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 205,
+          "endMs": 684,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 205,
+          "endMs": 804,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/1o-3bf0_csnm4.js",
+          "type": "script",
+          "startMs": 205,
+          "endMs": 910,
+          "encodedBytes": 6709,
+          "transferBytes": 7009
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 206,
+          "endMs": 985,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1558,
+          "endMs": 1720,
+          "encodedBytes": 164,
+          "transferBytes": 464
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1733,
+          "endMs": 1915,
+          "encodedBytes": 5265,
+          "transferBytes": 5565
+        }
+      ],
+      "run": 1,
+      "route": "landing",
+      "readyMs": 820,
+      "initialJsEncodedBytes": 160150,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 1704,
+      "lcpTag": "H1",
+      "cls": 0.01582842784073664,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 188,
+          "endMs": 620,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 191,
+          "endMs": 380,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 590,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 1333,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 1197,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 462,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 665,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 193,
+          "endMs": 777,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 193,
+          "endMs": 988,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 193,
+          "endMs": 1077,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 193,
+          "endMs": 964,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1555,
+          "endMs": 1564,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1690,
+          "endMs": 1702,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1695,
+          "endMs": 1703,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/profiles",
+          "type": "fetch",
+          "startMs": 1698,
+          "endMs": 1705,
+          "encodedBytes": 105,
+          "transferBytes": 405
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1712,
+          "endMs": 1872,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/products/self",
+          "type": "fetch",
+          "startMs": 1712,
+          "endMs": 1880,
+          "encodedBytes": 216,
+          "transferBytes": 516
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1713,
+          "endMs": 1887,
+          "encodedBytes": 200,
+          "transferBytes": 500
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1806,
+          "endMs": 1970,
+          "encodedBytes": 240,
+          "transferBytes": 540
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1882,
+          "endMs": 2044,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1895,
+          "endMs": 2060,
+          "encodedBytes": 1932,
+          "transferBytes": 2232
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1978,
+          "endMs": 2135,
+          "encodedBytes": 789,
+          "transferBytes": 1089
+        },
+        {
+          "path": "/_next/static/chunks/1t1jw_9gettb4.js",
+          "type": "script",
+          "startMs": 2080,
+          "endMs": 2270,
+          "encodedBytes": 6213,
+          "transferBytes": 6513
+        }
+      ],
+      "run": 1,
+      "route": "dashboard",
+      "readyMs": 2096,
+      "initialJsEncodedBytes": 177798,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 2240,
+      "lcpTag": "P",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 200,
+          "endMs": 640,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 202,
+          "endMs": 431,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 204,
+          "endMs": 602,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 205,
+          "endMs": 1443,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 206,
+          "endMs": 1308,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 207,
+          "endMs": 491,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 207,
+          "endMs": 708,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 208,
+          "endMs": 805,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 208,
+          "endMs": 985,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 209,
+          "endMs": 1143,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/2exn0y2vsnjlj.js",
+          "type": "script",
+          "startMs": 209,
+          "endMs": 1053,
+          "encodedBytes": 6670,
+          "transferBytes": 6970
+        },
+        {
+          "path": "/_next/static/chunks/0ygw_kp1fd-p-.js",
+          "type": "script",
+          "startMs": 210,
+          "endMs": 1255,
+          "encodedBytes": 14128,
+          "transferBytes": 14428
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1758,
+          "endMs": 1771,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports",
+          "type": "fetch",
+          "startMs": 1853,
+          "endMs": 1858,
+          "encodedBytes": 226,
+          "transferBytes": 526
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1863,
+          "endMs": 2021,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports/v2-report-1",
+          "type": "fetch",
+          "startMs": 1878,
+          "endMs": 1883,
+          "encodedBytes": 6796,
+          "transferBytes": 7096
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 2273,
+          "endMs": 2440,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 2446,
+          "endMs": 2635,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        }
+      ],
+      "run": 1,
+      "route": "self",
+      "readyMs": 2329,
+      "initialJsEncodedBytes": 192383,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 736,
+      "lcpTag": "H1",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 186,
+          "endMs": 643,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 188,
+          "endMs": 365,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 188,
+          "endMs": 583,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 188,
+          "endMs": 1266,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 189,
+          "endMs": 1123,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 189,
+          "endMs": 478,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 189,
+          "endMs": 651,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 189,
+          "endMs": 786,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/1o-3bf0_csnm4.js",
+          "type": "script",
+          "startMs": 189,
+          "endMs": 875,
+          "encodedBytes": 6709,
+          "transferBytes": 7009
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 189,
+          "endMs": 973,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1572,
+          "endMs": 1731,
+          "encodedBytes": 164,
+          "transferBytes": 464
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1742,
+          "endMs": 1926,
+          "encodedBytes": 5265,
+          "transferBytes": 5565
+        }
+      ],
+      "run": 2,
+      "route": "landing",
+      "readyMs": 814,
+      "initialJsEncodedBytes": 160150,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 1720,
+      "lcpTag": "H1",
+      "cls": 0.01582842784073664,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 197,
+          "endMs": 627,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 200,
+          "endMs": 417,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 201,
+          "endMs": 597,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 201,
+          "endMs": 1347,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 201,
+          "endMs": 1205,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 201,
+          "endMs": 492,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 201,
+          "endMs": 687,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 202,
+          "endMs": 800,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 202,
+          "endMs": 980,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 203,
+          "endMs": 988,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 203,
+          "endMs": 1084,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1564,
+          "endMs": 1573,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1705,
+          "endMs": 1716,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1709,
+          "endMs": 1718,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/profiles",
+          "type": "fetch",
+          "startMs": 1713,
+          "endMs": 1718,
+          "encodedBytes": 105,
+          "transferBytes": 405
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1726,
+          "endMs": 1887,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/products/self",
+          "type": "fetch",
+          "startMs": 1727,
+          "endMs": 1895,
+          "encodedBytes": 216,
+          "transferBytes": 516
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1727,
+          "endMs": 1902,
+          "encodedBytes": 200,
+          "transferBytes": 500
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1829,
+          "endMs": 1985,
+          "encodedBytes": 240,
+          "transferBytes": 540
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1899,
+          "endMs": 2067,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1915,
+          "endMs": 2082,
+          "encodedBytes": 1932,
+          "transferBytes": 2232
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1995,
+          "endMs": 2150,
+          "encodedBytes": 789,
+          "transferBytes": 1089
+        },
+        {
+          "path": "/_next/static/chunks/1t1jw_9gettb4.js",
+          "type": "script",
+          "startMs": 2087,
+          "endMs": 2277,
+          "encodedBytes": 6213,
+          "transferBytes": 6513
+        }
+      ],
+      "run": 2,
+      "route": "dashboard",
+      "readyMs": 2138,
+      "initialJsEncodedBytes": 177798,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 2148,
+      "lcpTag": "P",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 209,
+          "endMs": 664,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 211,
+          "endMs": 393,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 213,
+          "endMs": 611,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 213,
+          "endMs": 1443,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 213,
+          "endMs": 1308,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 214,
+          "endMs": 498,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 214,
+          "endMs": 686,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 214,
+          "endMs": 806,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 215,
+          "endMs": 1008,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/2exn0y2vsnjlj.js",
+          "type": "script",
+          "startMs": 215,
+          "endMs": 1031,
+          "encodedBytes": 6670,
+          "transferBytes": 6970
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 215,
+          "endMs": 1159,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/0ygw_kp1fd-p-.js",
+          "type": "script",
+          "startMs": 215,
+          "endMs": 1256,
+          "encodedBytes": 14128,
+          "transferBytes": 14428
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1748,
+          "endMs": 1760,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports",
+          "type": "fetch",
+          "startMs": 1843,
+          "endMs": 1847,
+          "encodedBytes": 226,
+          "transferBytes": 526
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1859,
+          "endMs": 2021,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports/v2-report-1",
+          "type": "fetch",
+          "startMs": 1873,
+          "endMs": 1875,
+          "encodedBytes": 6796,
+          "transferBytes": 7096
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 2154,
+          "endMs": 2321,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 2329,
+          "endMs": 2516,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        }
+      ],
+      "run": 2,
+      "route": "self",
+      "readyMs": 2262,
+      "initialJsEncodedBytes": 192383,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 708,
+      "lcpTag": "H1",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 193,
+          "endMs": 619,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 195,
+          "endMs": 409,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 597,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 1271,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 476,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 1137,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 196,
+          "endMs": 679,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 196,
+          "endMs": 784,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/1o-3bf0_csnm4.js",
+          "type": "script",
+          "startMs": 196,
+          "endMs": 905,
+          "encodedBytes": 6709,
+          "transferBytes": 7009
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 196,
+          "endMs": 972,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1586,
+          "endMs": 1745,
+          "encodedBytes": 164,
+          "transferBytes": 464
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1755,
+          "endMs": 1940,
+          "encodedBytes": 5265,
+          "transferBytes": 5565
+        }
+      ],
+      "run": 3,
+      "route": "landing",
+      "readyMs": 793,
+      "initialJsEncodedBytes": 160150,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 1764,
+      "lcpTag": "H1",
+      "cls": 0.01582842784073664,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 194,
+          "endMs": 619,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 195,
+          "endMs": 409,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 597,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 196,
+          "endMs": 1340,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 197,
+          "endMs": 1204,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 197,
+          "endMs": 469,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 197,
+          "endMs": 687,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 197,
+          "endMs": 784,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 198,
+          "endMs": 994,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 198,
+          "endMs": 1085,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 198,
+          "endMs": 987,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1586,
+          "endMs": 1595,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1754,
+          "endMs": 1765,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1757,
+          "endMs": 1767,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/profiles",
+          "type": "fetch",
+          "startMs": 1761,
+          "endMs": 1768,
+          "encodedBytes": 105,
+          "transferBytes": 405
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1778,
+          "endMs": 1940,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/products/self",
+          "type": "fetch",
+          "startMs": 1779,
+          "endMs": 1948,
+          "encodedBytes": 216,
+          "transferBytes": 516
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1780,
+          "endMs": 1955,
+          "encodedBytes": 200,
+          "transferBytes": 500
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1879,
+          "endMs": 2037,
+          "encodedBytes": 240,
+          "transferBytes": 540
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1953,
+          "endMs": 2119,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1965,
+          "endMs": 2134,
+          "encodedBytes": 1932,
+          "transferBytes": 2232
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 2045,
+          "endMs": 2202,
+          "encodedBytes": 790,
+          "transferBytes": 1090
+        },
+        {
+          "path": "/_next/static/chunks/1t1jw_9gettb4.js",
+          "type": "script",
+          "startMs": 2140,
+          "endMs": 2330,
+          "encodedBytes": 6213,
+          "transferBytes": 6513
+        }
+      ],
+      "run": 3,
+      "route": "dashboard",
+      "readyMs": 2100,
+      "initialJsEncodedBytes": 177798,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 2056,
+      "lcpTag": "P",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 188,
+          "endMs": 643,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 189,
+          "endMs": 365,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 583,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 1415,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 1273,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 191,
+          "endMs": 478,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 191,
+          "endMs": 650,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 778,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 965,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/2exn0y2vsnjlj.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 995,
+          "encodedBytes": 6670,
+          "transferBytes": 6970
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 1138,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/0ygw_kp1fd-p-.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 1228,
+          "encodedBytes": 14128,
+          "transferBytes": 14428
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1684,
+          "endMs": 1694,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports",
+          "type": "fetch",
+          "startMs": 1770,
+          "endMs": 1773,
+          "encodedBytes": 226,
+          "transferBytes": 526
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1780,
+          "endMs": 1940,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports/v2-report-1",
+          "type": "fetch",
+          "startMs": 1804,
+          "endMs": 1807,
+          "encodedBytes": 6796,
+          "transferBytes": 7096
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 2061,
+          "endMs": 2226,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 2231,
+          "endMs": 2420,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        }
+      ],
+      "run": 3,
+      "route": "self",
+      "readyMs": 2177,
+      "initialJsEncodedBytes": 192383,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 728,
+      "lcpTag": "H1",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 183,
+          "endMs": 636,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 185,
+          "endMs": 358,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 576,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 1258,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 471,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 1116,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 643,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 778,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/1o-3bf0_csnm4.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 868,
+          "encodedBytes": 6709,
+          "transferBytes": 7009
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 965,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1519,
+          "endMs": 1678,
+          "encodedBytes": 164,
+          "transferBytes": 464
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1690,
+          "endMs": 1873,
+          "encodedBytes": 5265,
+          "transferBytes": 5565
+        }
+      ],
+      "run": 4,
+      "route": "landing",
+      "readyMs": 849,
+      "initialJsEncodedBytes": 160150,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 1688,
+      "lcpTag": "H1",
+      "cls": 0.01582842784073664,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 184,
+          "endMs": 636,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 185,
+          "endMs": 396,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 576,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 1191,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 1334,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 186,
+          "endMs": 456,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 680,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 778,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 950,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 187,
+          "endMs": 1078,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 188,
+          "endMs": 973,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1542,
+          "endMs": 1549,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1677,
+          "endMs": 1688,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1681,
+          "endMs": 1688,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/profiles",
+          "type": "fetch",
+          "startMs": 1684,
+          "endMs": 1690,
+          "encodedBytes": 105,
+          "transferBytes": 405
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1697,
+          "endMs": 1858,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/products/self",
+          "type": "fetch",
+          "startMs": 1697,
+          "endMs": 1866,
+          "encodedBytes": 216,
+          "transferBytes": 516
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1697,
+          "endMs": 1874,
+          "encodedBytes": 200,
+          "transferBytes": 500
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1788,
+          "endMs": 1948,
+          "encodedBytes": 240,
+          "transferBytes": 540
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1868,
+          "endMs": 2030,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1882,
+          "endMs": 2046,
+          "encodedBytes": 1932,
+          "transferBytes": 2232
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1956,
+          "endMs": 2114,
+          "encodedBytes": 789,
+          "transferBytes": 1089
+        },
+        {
+          "path": "/_next/static/chunks/1t1jw_9gettb4.js",
+          "type": "script",
+          "startMs": 2050,
+          "endMs": 2240,
+          "encodedBytes": 6213,
+          "transferBytes": 6513
+        }
+      ],
+      "run": 4,
+      "route": "dashboard",
+      "readyMs": 2104,
+      "initialJsEncodedBytes": 177798,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 1972,
+      "lcpTag": "P",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 187,
+          "endMs": 621,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 188,
+          "endMs": 381,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 591,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 1415,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 464,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 1280,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 666,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 190,
+          "endMs": 778,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 191,
+          "endMs": 988,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 191,
+          "endMs": 1123,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/2exn0y2vsnjlj.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 1011,
+          "encodedBytes": 6670,
+          "transferBytes": 6970
+        },
+        {
+          "path": "/_next/static/chunks/0ygw_kp1fd-p-.js",
+          "type": "script",
+          "startMs": 192,
+          "endMs": 1228,
+          "encodedBytes": 14128,
+          "transferBytes": 14428
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1672,
+          "endMs": 1681,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports",
+          "type": "fetch",
+          "startMs": 1750,
+          "endMs": 1754,
+          "encodedBytes": 226,
+          "transferBytes": 526
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1760,
+          "endMs": 1919,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports/v2-report-1",
+          "type": "fetch",
+          "startMs": 1774,
+          "endMs": 1777,
+          "encodedBytes": 6796,
+          "transferBytes": 7096
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1976,
+          "endMs": 2143,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 2167,
+          "endMs": 2353,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        }
+      ],
+      "run": 4,
+      "route": "self",
+      "readyMs": 2180,
+      "initialJsEncodedBytes": 192383,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 688,
+      "lcpTag": "H1",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 180,
+          "endMs": 605,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 181,
+          "endMs": 395,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 181,
+          "endMs": 567,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 181,
+          "endMs": 1258,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 181,
+          "endMs": 1115,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 455,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 672,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 770,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/1o-3bf0_csnm4.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 868,
+          "encodedBytes": 6709,
+          "transferBytes": 7009
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 951,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1509,
+          "endMs": 1670,
+          "encodedBytes": 164,
+          "transferBytes": 464
+        },
+        {
+          "path": "/",
+          "type": "fetch",
+          "startMs": 1681,
+          "endMs": 1865,
+          "encodedBytes": 5265,
+          "transferBytes": 5565
+        }
+      ],
+      "run": 5,
+      "route": "landing",
+      "readyMs": 755,
+      "initialJsEncodedBytes": 160150,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 1708,
+      "lcpTag": "H1",
+      "cls": 0.01582842784073664,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 180,
+          "endMs": 644,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 182,
+          "endMs": 366,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 576,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 1325,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 182,
+          "endMs": 1183,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 183,
+          "endMs": 448,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 183,
+          "endMs": 651,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 183,
+          "endMs": 771,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 183,
+          "endMs": 958,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 184,
+          "endMs": 951,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 184,
+          "endMs": 1086,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1566,
+          "endMs": 1572,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1694,
+          "endMs": 1705,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/billing/access",
+          "type": "fetch",
+          "startMs": 1698,
+          "endMs": 1705,
+          "encodedBytes": 147,
+          "transferBytes": 447
+        },
+        {
+          "path": "/api/v1/profiles",
+          "type": "fetch",
+          "startMs": 1701,
+          "endMs": 1706,
+          "encodedBytes": 105,
+          "transferBytes": 405
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1714,
+          "endMs": 1873,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/products/self",
+          "type": "fetch",
+          "startMs": 1715,
+          "endMs": 1881,
+          "encodedBytes": 216,
+          "transferBytes": 516
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1716,
+          "endMs": 1889,
+          "encodedBytes": 200,
+          "transferBytes": 500
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1811,
+          "endMs": 1971,
+          "encodedBytes": 240,
+          "transferBytes": 540
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1883,
+          "endMs": 2046,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/billing",
+          "type": "fetch",
+          "startMs": 1895,
+          "endMs": 2061,
+          "encodedBytes": 1932,
+          "transferBytes": 2232
+        },
+        {
+          "path": "/report/v2/profile-1",
+          "type": "fetch",
+          "startMs": 1980,
+          "endMs": 2136,
+          "encodedBytes": 788,
+          "transferBytes": 1088
+        },
+        {
+          "path": "/_next/static/chunks/1t1jw_9gettb4.js",
+          "type": "script",
+          "startMs": 2065,
+          "endMs": 2256,
+          "encodedBytes": 6213,
+          "transferBytes": 6513
+        }
+      ],
+      "run": 5,
+      "route": "dashboard",
+      "readyMs": 2111,
+      "initialJsEncodedBytes": 177798,
+      "externalBlocked": []
+    },
+    {
+      "lcpMs": 2000,
+      "lcpTag": "P",
+      "cls": 0,
+      "resources": [
+        {
+          "path": "/_next/static/chunks/2xdagwajv7swu.css",
+          "type": "link",
+          "startMs": 191,
+          "endMs": 636,
+          "encodedBytes": 12766,
+          "transferBytes": 13066
+        },
+        {
+          "path": "/_next/static/chunks/310vm2bl3xxpt.js",
+          "type": "link",
+          "startMs": 192,
+          "endMs": 366,
+          "encodedBytes": 1970,
+          "transferBytes": 2270
+        },
+        {
+          "path": "/_next/static/chunks/1d-3ziz_810o8.js",
+          "type": "script",
+          "startMs": 193,
+          "endMs": 583,
+          "encodedBytes": 8673,
+          "transferBytes": 8973
+        },
+        {
+          "path": "/_next/static/chunks/39_j1bdzreq0m.js",
+          "type": "script",
+          "startMs": 193,
+          "endMs": 1416,
+          "encodedBytes": 71752,
+          "transferBytes": 72052
+        },
+        {
+          "path": "/_next/static/chunks/2hdq9lg_mde2x.js",
+          "type": "script",
+          "startMs": 194,
+          "endMs": 1281,
+          "encodedBytes": 45227,
+          "transferBytes": 45527
+        },
+        {
+          "path": "/_next/static/chunks/turbopack-2u1d16houkiyo.js",
+          "type": "script",
+          "startMs": 194,
+          "endMs": 470,
+          "encodedBytes": 3905,
+          "transferBytes": 4205
+        },
+        {
+          "path": "/_next/static/chunks/0h849iwjwhssv.js",
+          "type": "script",
+          "startMs": 194,
+          "endMs": 651,
+          "encodedBytes": 4800,
+          "transferBytes": 5100
+        },
+        {
+          "path": "/_next/static/chunks/04_87k_hmlxo1.js",
+          "type": "script",
+          "startMs": 194,
+          "endMs": 778,
+          "encodedBytes": 7522,
+          "transferBytes": 7822
+        },
+        {
+          "path": "/_next/static/chunks/3t9an1jh83j_4.js",
+          "type": "script",
+          "startMs": 194,
+          "endMs": 980,
+          "encodedBytes": 9592,
+          "transferBytes": 9892
+        },
+        {
+          "path": "/_next/static/chunks/0ql-rhu90v4zu.js",
+          "type": "script",
+          "startMs": 194,
+          "endMs": 1131,
+          "encodedBytes": 13153,
+          "transferBytes": 13453
+        },
+        {
+          "path": "/_next/static/chunks/2exn0y2vsnjlj.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 995,
+          "encodedBytes": 6670,
+          "transferBytes": 6970
+        },
+        {
+          "path": "/_next/static/chunks/0ygw_kp1fd-p-.js",
+          "type": "script",
+          "startMs": 195,
+          "endMs": 1228,
+          "encodedBytes": 14128,
+          "transferBytes": 14428
+        },
+        {
+          "path": "/api/v1/users/me",
+          "type": "fetch",
+          "startMs": 1661,
+          "endMs": 1671,
+          "encodedBytes": 80,
+          "transferBytes": 380
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports",
+          "type": "fetch",
+          "startMs": 1752,
+          "endMs": 1755,
+          "encodedBytes": 226,
+          "transferBytes": 526
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 1761,
+          "endMs": 1918,
+          "encodedBytes": 197,
+          "transferBytes": 497
+        },
+        {
+          "path": "/api/v1/astrotype-v2/reports/v2-report-1",
+          "type": "fetch",
+          "startMs": 1775,
+          "endMs": 1777,
+          "encodedBytes": 6796,
+          "transferBytes": 7096
+        },
+        {
+          "path": "/dashboard",
+          "type": "fetch",
+          "startMs": 2005,
+          "endMs": 2173,
+          "encodedBytes": 1927,
+          "transferBytes": 2227
+        },
+        {
+          "path": "/_next/static/chunks/40m-hjg_ir155.js",
+          "type": "script",
+          "startMs": 2178,
+          "endMs": 2368,
+          "encodedBytes": 4991,
+          "transferBytes": 5291
+        }
+      ],
+      "run": 5,
+      "route": "self",
+      "readyMs": 2171,
+      "initialJsEncodedBytes": 192383,
+      "externalBlocked": []
+    }
+  ]
+}

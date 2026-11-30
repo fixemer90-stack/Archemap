@@ -15,9 +15,40 @@ from typing import Any
 import asyncpg  # type: ignore[import-untyped]
 
 READER = "archemap_hermes_notice"
-REVISION = "e23d7b001"
+LEGACY_REVISION = "e23d7b001"
+RETENTION_REVISION = "e23ret001"
 COLUMNS = {"code", "kind", "created_at"}
 TABLE = "public.business_operator_messages"
+COVERAGE = "e23_retention_coverage"
+GATE = "e23_retention_gate"
+COVERAGE_DEFINITION = (
+    "SELECT expired_through, d7_affected_before FROM public.e23_retention_gate WHERE singleton OFFSET 0;"
+)
+LEGACY_ROUTINES = {
+    "business_usage_reject_mutation",
+    "guard_child_questionnaire_answer_mutation",
+    "guard_child_questionnaire_session_mutation",
+    "guard_child_segment_generation_mutation",
+    "guard_self_readiness_evidence",
+    "prevent_profile_birth_data_revision_deletion",
+    "prevent_profile_birth_data_revision_fact_changes",
+    "reject_business_event_mutation",
+    "reject_child_artifact_mutation",
+    "reject_payment_merchant_provenance_change",
+    "reject_yookassa_binding_change",
+}
+# These are never transfer targets. PUBLIC execution is a STOP, including on helper/trigger routines.
+# name: (argument types, result, returns-set, definer, language, has-UTC-setting)
+PRIVATE_ROUTINES = {
+    "e23_capture_child_usage_lineage": ("", "trigger", False, True, "plpgsql", True),
+    "e23_check_analytics_owner": ("uuid", "void", False, False, "plpgsql", False),
+    "e23_erase_analytics": ("uuid", "jsonb", False, True, "sql", False),
+    "e23_expire_analytics": ("", "jsonb", False, True, "sql", False),
+    "e23_guard_analytics_owner": ("", "trigger", False, True, "plpgsql", False),
+    "e23_lock_analytics_insert": ("", "trigger", False, True, "plpgsql", False),
+    "e23_remove_analytics": ("uuid, boolean", "jsonb", False, False, "plpgsql", True),
+    "e23_retention_event_ids": ("uuid, timestamp with time zone", "uuid", True, False, "sql", False),
+}
 SQL = Path(__file__).with_name("inventory.sql").read_text(encoding="utf-8")
 Snapshot = dict[str, list[Any]]
 Change = tuple[str, str, str, str]  # scope, object name, owner, grantee (empty = PUBLIC)
@@ -104,14 +135,18 @@ async def inventory(db: asyncpg.Connection) -> Snapshot:
     return result
 
 
-def shape(s: Snapshot) -> tuple[dict[int, Change], list[Change]]:
+def shape(s: Snapshot) -> tuple[set[str], list[Change]]:
     identity = s["identity"][0]
-    require(s.get("revision") == [REVISION], "unexpected Alembic revision")
+    require(s.get("revision") in ([LEGACY_REVISION], [RETENTION_REVISION]), "unexpected Alembic revision")
+    retention = s["revision"] == [RETENTION_REVISION]
     require(identity[4:] == ["off", None], "expected Unix socket and lo_compat_privileges=off")
     require({x[1] for x in s["schema"]} == {"pg_catalog", "pg_toast", "information_schema", "public"}, "extra schema")
     require({x[0] for x in s["extension"]} == {"plpgsql"}, "unexpected extension")
     require(not any(s.get(k) for k in ("type", "fdw", "large_object")), "unmodeled type, FDW or existing large object")
-    require(not any(x[2] not in {"r", "p", "i", "I", "S"} or any(x[4:]) for x in s["rel"]), "unmodeled relation or RLS")
+    require(
+        all(x[2] in {"r", "p", "i", "I", "S", "v"} and not any(x[4:]) for x in s["rel"]),
+        "unmodeled relation or RLS",
+    )
     notice = [x for x in s["rel"] if x[1] == "business_operator_messages" and x[2] == "r"]
     require(len(notice) == 1, "missing ordinary notice table")
     types = {x[2]: x[3] for x in s["column"] if x[0] == notice[0][0]}
@@ -122,36 +157,90 @@ def shape(s: Snapshot) -> tuple[dict[int, Change], list[Change]]:
     )
     dbid, dbname, dbowner, *_ = next(x for x in s["db"] if x[1] == identity[1])
     schemaid = next(x[0] for x in s["schema"] if x[1] == "public")
-    targets: dict[int, Change] = {dbid: ("db", dbname, dbowner, "")}
-    for oid, name, args, owner, kind, trigger, definer, _, public in s.get("routine", []):
-        if public:
-            require((args, kind, trigger, definer) == ("", "f", True, False), "unmodeled app routine")
-            require(oid not in targets, "ambiguous target OID")
-            targets[oid] = ("routine", name, owner, "")
+    targets: dict[tuple[str, int], Change] = {("db", dbid): ("db", dbname, dbowner, "")}
+    owners = {dbowner, *(x[3] for x in s["rel"])}
+    views = [x for x in s["rel"] if x[2] == "v"]
+    gate_owner = None
+    if retention:
+        require(len(views) == 1 and views[0][1] == COVERAGE, "unexpected retention view inventory")
+        view, _, _, owner, *_ = views[0]
+        gates = [x for x in s["rel"] if x[1] == GATE and x[2] == "r"]
+        require(len(gates) == 1 and gates[0][3] == owner, "unexpected retention gate/view ownership")
+        gate_owner = owner
+        coverage = hashlib.sha256(COVERAGE_DEFINITION.encode()).hexdigest()
+        require(s.get("view") == [[view, None, 0, coverage]], "unexpected retention view definition or options")
+        require(
+            [x[2:] for x in s["column"] if x[0] == view]
+            == [["expired_through", "timestamp with time zone"], ["d7_affected_before", "timestamp with time zone"]],
+            "unexpected retention view columns",
+        )
+        targets["rel", view] = ("rel", COVERAGE, owner, "")
+    else:
+        require(not views and not s.get("view"), "unmodeled relation or RLS")
+    routines = [x for x in s.get("routine", []) if x[-1]]
+    expected_names = LEGACY_ROUTINES | (PRIVATE_ROUTINES.keys() if retention else set())
+    require(
+        len(routines) == len(expected_names) and {x[1] for x in routines} == expected_names,
+        "unexpected application routine inventory",
+    )
+    private_oids = set()
+    for oid, name, args, owner, kind, result, returns_set, definer, language, config, _, _ in routines:
+        owners.add(owner)
+        require(kind == "f", "unmodeled app routine kind")
+        if name in PRIVATE_ROUTINES:
+            settings = ["search_path=pg_catalog, pg_temp"]
+            if PRIVATE_ROUTINES[name][-1]:
+                settings.append("TimeZone=UTC")
+            require(
+                (args, result, returns_set, definer, language) == PRIVATE_ROUTINES[name][:-1] and config == settings,
+                "unexpected retention routine signature or security settings",
+            )
+            require(not definer or owner == gate_owner, "unexpected retention definer owner")
+            private_oids.add(oid)
+        else:
+            require(
+                (args, result, returns_set, definer, language) == ("", "trigger", False, False, "plpgsql"),
+                "unmodeled legacy routine",
+            )
+            targets["routine", oid] = ("routine", name, owner, "")
     inherited = []
     for scope, oid, _, grantor, grantee, priv, grantable in s["acl"]:
         if grantee is not None:
             continue
-        if scope in {"rel", "column"} or (scope == "schema" and oid == schemaid and priv != "USAGE"):
+        target = targets.get((scope, oid))
+        if scope == "routine" and oid in private_oids:
+            raise StopError("unexpected PUBLIC retention routine ACL")
+        if (scope in {"rel", "column"} and not (target and priv == "SELECT")) or (
+            scope == "schema" and oid == schemaid and priv != "USAGE"
+        ):
             raise StopError("unexpected PUBLIC application ACL")
         if scope == "db" and oid == dbid and priv not in {"CONNECT", "TEMPORARY"}:
             raise StopError("unexpected PUBLIC target DB ACL")
-        target = targets.get(oid)
-        if target and scope == target[0] and priv == privilege(scope):
+        if target and priv == privilege(scope):
             require(grantor == target[2] and not grantable, "unexpected PUBLIC grant provenance")
             inherited.append(target)
-    return targets, sorted(inherited)
+    require(
+        not any(
+            ns in {0, schemaid} and any(e[1] is None for e in entries) for _, ns, _, entries in s.get("default", [])
+        ),
+        "unexpected custom PUBLIC defaults",
+    )
+    return owners, sorted(inherited)
 
 
 def privilege(scope: str) -> str:
-    require(scope in {"db", "routine"}, "invalid transfer scope")
-    return "TEMPORARY" if scope == "db" else "EXECUTE"
+    return {"db": "TEMPORARY", "routine": "EXECUTE", "rel": "SELECT"}[scope]
 
 
 async def acl(db: asyncpg.Connection, change: Change, grant: bool) -> None:
     scope, name, owner, grantee = change
     priv = privilege(scope)
-    target = f"DATABASE {ident(name)}" if scope == "db" else f"FUNCTION public.{ident(name)}()"
+    require(scope != "rel" or name == COVERAGE, "invalid view transfer target")
+    target = {
+        "db": f"DATABASE {ident(name)}",
+        "routine": f"FUNCTION public.{ident(name)}()",
+        "rel": f"TABLE public.{ident(name)}",
+    }[scope]
     role = ident(grantee) if grantee else "PUBLIC"
     await db.execute(f"SET LOCAL ROLE {ident(owner)}")
     await db.execute(
@@ -180,7 +269,7 @@ def approve(s: Snapshot, plan: dict[str, Any]) -> tuple[list[str], dict[str, lis
     require(plan["before"] == digest(s), "baseline drift")
     require(bool(re.fullmatch(r"[0-9a-f]{7,40}", plan["release"])), "missing externally verified release SHA")
     require(isinstance(plan["approval"], str) and bool(plan["approval"].strip()), "missing operator decision reference")
-    targets, inherited = shape(s)
+    owners, inherited = shape(s)
     roles = {row[0]: row for row in s["role"] if not row[0].startswith("pg_")}
     require(READER not in roles, "reader role must not exist before provisioning")
     protected, excluded, future = plan["protected"], plan["excluded"], plan["future_execute"]
@@ -193,7 +282,7 @@ def approve(s: Snapshot, plan: dict[str, Any]) -> tuple[list[str], dict[str, lis
         set(protected).isdisjoint(excluded) and set(protected) | set(excluded) == roles.keys(),
         "classify every nonstock role",
     )
-    owners = {x[2] for x in targets.values()} | {x[3] for x in s["rel"]}
+
     schema_owner = next(x[2] for x in s["schema"] if x[1] == "public")
     if schema_owner != "pg_database_owner":
         owners.add(schema_owner)
@@ -227,11 +316,11 @@ def approve(s: Snapshot, plan: dict[str, Any]) -> tuple[list[str], dict[str, lis
 async def effective(db: asyncpg.Connection, roles: list[str], targets: list[Change]) -> dict[Change, tuple[bool, bool]]:
     result: dict[Change, tuple[bool, bool]] = {}
     for scope, name, owner, _ in targets:
-        fn = "has_database_privilege" if scope == "db" else "has_function_privilege"
-        obj = name if scope == "db" else f"public.{ident(name)}()"
+        fn = {"db": "has_database_privilege", "routine": "has_function_privilege", "rel": "has_table_privilege"}[scope]
+        obj = {"db": name, "routine": f"public.{ident(name)}()", "rel": f"public.{ident(name)}"}[scope]
         priv = privilege(scope)
         rows = await db.fetch(
-            # fn is one of two fixed built-ins, all values are bound.
+            # fn is one of three fixed built-ins, all values are bound.
             f"SELECT name, {fn}(name, $2::text, $3::text), "  # noqa: S608
             f"{fn}(name, $2::text, $3::text || ' WITH GRANT OPTION') FROM unnest($1::text[]) r(name)",
             roles,
@@ -260,7 +349,11 @@ def verify_delta(
     schema_owner = dbowner if schema[2] == "pg_database_owner" else schema[2]
     expected = {tuple(x) for x in before["acl"]}
     for scope, name, owner, role in [*public, *direct]:
-        oid = dbid if scope == "db" else next(x[0] for x in before["routine"] if x[1] == name and x[-1])
+        if scope == "db":
+            oid = dbid
+        else:
+            items = before["routine"] if scope == "routine" else before["rel"]
+            oid = next(x[0] for x in items if x[1] == name and (scope != "routine" or x[-1]))
         entry = (scope, oid, 0, owner, role or None, privilege(scope), False)
         (expected.add if role else expected.remove)(entry)
     # The public schema may record pg_database_owner itself as the grantor.
@@ -295,7 +388,7 @@ def verify_delta(
         "unexpected reader dependency",
     )
     _, left = shape(after)
-    require(not left, "PUBLIC TEMP or app EXECUTE remains")
+    require(not left, "PUBLIC TEMP, app EXECUTE or coverage SELECT remains")
 
 
 async def apply(db: asyncpg.Connection, before: Snapshot, plan: dict[str, Any], checkpoint: Path) -> str:
@@ -307,7 +400,7 @@ async def apply(db: asyncpg.Connection, before: Snapshot, plan: dict[str, Any], 
     direct = sorted(change for change, (allowed, _) in prior.items() if allowed and not lost[change][0])
     for change in direct:
         await acl(db, change, True)
-    require(await effective(db, roles, inherited) == prior, "protected TEMP/EXECUTE/grant-option preservation failed")
+    require(await effective(db, roles, inherited) == prior, "protected ACL/grant-option preservation failed")
     for creator, recipients in future.items():
         await default_acl(db, creator, "", False)
         for role in recipients:

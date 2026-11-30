@@ -32,15 +32,19 @@ WITH objects(class, oid, flavor, owner, acl) AS (
     UNION ALL SELECT 'schema', jsonb_build_array(oid::bigint, nspname, pg_get_userbyid(nspowner)) FROM pg_namespace
     UNION ALL SELECT 'rel', jsonb_build_array(oid::bigint, relname, relkind, pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity)
         FROM pg_class WHERE relnamespace = 'public'::regnamespace
+    UNION ALL SELECT 'view', jsonb_build_array(oid::bigint, reloptions, pg_relation_is_updatable(oid, true),
+        encode(sha256(convert_to(regexp_replace(btrim(pg_get_viewdef(oid, true)), '[[:space:]]+', ' ', 'g'), 'UTF8')), 'hex'))
+        FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'v'
     UNION ALL SELECT 'column', jsonb_build_array(a.attrelid::bigint, a.attnum, a.attname, format_type(a.atttypid, a.atttypmod))
         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
         WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
-    UNION ALL SELECT 'routine', jsonb_build_array(oid::bigint, proname, pg_get_function_identity_arguments(oid),
-        pg_get_userbyid(proowner), prokind, prorettype = 'pg_catalog.trigger'::regtype, prosecdef,
+    UNION ALL SELECT 'routine', jsonb_build_array(p.oid::bigint, proname, oidvectortypes(proargtypes),
+        pg_get_userbyid(proowner), prokind, format_type(prorettype, NULL), proretset, prosecdef, lanname, proconfig,
         md5(to_jsonb(p)::text), pronamespace = 'public'::regnamespace)
         FROM (SELECT oid, proname, proowner, prokind, prorettype, prosecdef, pronamespace, prosrc,
-                     probin, proconfig, proargtypes, prolang, provolatile, proparallel
-              FROM pg_proc) p
+                     probin, proconfig, proargtypes, prolang, provolatile, proparallel, proretset,
+                     proallargtypes, proargmodes, proargnames, proargdefaults, prosqlbody, prosupport
+              FROM pg_proc) p JOIN pg_language l ON l.oid = p.prolang
         WHERE pronamespace = 'public'::regnamespace OR (pronamespace = 'pg_catalog'::regnamespace AND proname ~ '^(lo_|loread$|lowrite$)')
     UNION ALL SELECT 'role', jsonb_build_array(rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb,
         rolcanlogin, rolreplication, rolbypassrls, rolpassword IS NOT NULL, rolconnlimit, rolvaliduntil::text,

@@ -1,7 +1,10 @@
 """Exercise the actual sealed ACL operator only on the full-schema disposable Docker fixture."""
 
+import argparse
 import json
+import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, cast
@@ -16,7 +19,7 @@ RUNTIME = "notice_rehearsal_runtime"
 FILES = ("inventory.sql", "manage.py")
 
 
-def exercise(h: Rehearsal) -> None:
+def exercise(h: Rehearsal, dependency_image: str | None) -> None:
     transport = h.scratch / "transport"
     transport.mkdir()
     for name in ("Dockerfile.postgres", "db-entrypoint", "pg_hba.conf", "pg_ident.conf"):
@@ -37,6 +40,17 @@ def exercise(h: Rehearsal) -> None:
     )
     mig = h.scratch / "migration"
     migration_context(mig)
+    if dependency_image:
+        # Reuse only dependencies. Replace the cached source trees, not an overlay
+        # that might retain migrations or modules deleted by the candidate.
+        assert re.fullmatch(r"[a-z0-9][a-z0-9_.-]*:[a-zA-Z0-9_.-]+", dependency_image)
+        h.docker("image", "inspect", dependency_image)
+        (mig / "Dockerfile").write_text(
+            f"FROM {dependency_image}\nWORKDIR /app\n"
+            "RUN rm -rf alembic app workers rules scripts\n"
+            "COPY alembic.ini ./\nCOPY alembic ./alembic\nCOPY app ./app\n"
+            "COPY workers ./workers\nCOPY rules ./rules\nCOPY scripts ./scripts\n"
+        )
     for file in FILES:
         shutil.copyfile(HERE / file, mig / "scripts" / file)
     db_image = h.image("db", "Dockerfile.postgres")
@@ -122,7 +136,8 @@ def exercise(h: Rehearsal) -> None:
             raise AssertionError(f"expected STOP: {reason}")
 
     out = h.exec(app, *env, "-m", "scripts.full_migrate", "migrate", timeout=120)
-    assert out == "e23d7b001", out
+    assert out == "e23ret001", out
+    assert sql("SELECT version_num FROM public.alembic_version") == out
     h.exec(db, *admin, user="postgres", data=(FIXTURE / "seed.sql").read_text())
     sql(
         f"GRANT USAGE ON SCHEMA public TO {RUNTIME}; "
@@ -130,12 +145,16 @@ def exercise(h: Rehearsal) -> None:
     )
     before = op("inventory")
     snap = before["inventory"]
-    assert sum(bool(x[-1]) for x in snap["routine"]) == 11
+    assert sum(bool(x[-1]) for x in snap["routine"]) == 19
     base = before["sha256"]
     print(f"PASS PostgreSQL {snap['identity'][0][3]} migrated to {out}; baseline {base}")
     plan = {
         "before": base,
-        "release": "8739442",
+        "release": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],  # noqa: S607 - fixed fixture command
+            cwd=HERE,
+            text=True,
+        ).strip(),
         "protected": ["postgres", APP, OP, RUNTIME],
         "excluded": {},
         "future_execute": {APP: [RUNTIME]},
@@ -232,9 +251,12 @@ def exercise(h: Rehearsal) -> None:
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("run without optimization")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dependency-image", help="reuse a trusted local backend image for dependencies only")
+    options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="e23-reader-acl-") as directory:
         rehearsal = Rehearsal(Path(directory))
         try:
-            exercise(rehearsal)
+            exercise(rehearsal, options.dependency_image)
         finally:
             rehearsal.close()

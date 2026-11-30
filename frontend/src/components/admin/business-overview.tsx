@@ -187,7 +187,9 @@ function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
           />
           <MetricGroup
             title="Регистрации"
+            note="Итог по базе аккаунтов за выбранный период; удалённые не учитываются. Способы регистрации и подтверждения email — по отдельным событиям."
             metrics={[
+              ["Создано аккаунтов", count(overview.accounts_created ?? null)],
               ["По email", count(registrations.email)],
               ["Через внешний аккаунт", count(registrations.oauth)],
               ["Способ неизвестен", count(registrations.unknown)],

@@ -5,7 +5,7 @@ from decimal import Context, Decimal, localcontext
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import TextClause
@@ -76,6 +76,9 @@ class BusinessOverview(BaseModel):
     window_to: datetime
     timezone: BusinessTimezone
     coverage: Coverage = Coverage()
+    accounts_created: int | None = Field(
+        default=None, ge=0, description="Current account rows created in the window; excludes deleted accounts."
+    )
     registrations: Registrations = Registrations()
     landing_documents: LandingDocuments | None = None
     verified: int | None = None
@@ -91,6 +94,13 @@ class BusinessOverview(BaseModel):
 
 def _query(sql: str, *datetimes: str) -> TextClause:
     return text(sql).bindparams(*(bindparam(name, type_=DateTime(timezone=True)) for name in datetimes))
+
+
+_ACCOUNTS_CREATED = _query(
+    "SELECT count(*) FROM users WHERE created_at >= :window_from AND created_at < :window_to",
+    "window_from",
+    "window_to",
+)
 
 
 _EVENT_COUNTS = _query(
@@ -315,6 +325,9 @@ async def build_overview(
         window_from=window_from,
         window_to=window_to,
         timezone=timezone,
+        accounts_created=(
+            await db.execute(_ACCOUNTS_CREATED, {"window_from": window_from, "window_to": window_to})
+        ).scalar_one(),
         activation_d7=Activation(cohort_from=cohort_start, cohort_to=cohort_end),
     )
     if not enabled or coverage_since is None or coverage_since.utcoffset() is None or coverage_since >= as_of:

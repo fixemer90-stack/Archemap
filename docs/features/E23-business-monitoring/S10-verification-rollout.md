@@ -54,6 +54,8 @@ The pre-commit review blocked rollout on report-queue compatibility: queue age a
 
 ## Rollout gates
 
+Порядок выполнения и текущие статусы: [включение внутреннего мониторинга на проде](production-activation.md). Ниже — критерии допуска и история проверок.
+
 1. **Candidate revision.** Identify the exact commit, migration head and immutable images. Run backend unit/integration suites with disposable PostgreSQL/Redis, frontend checks/build and browser tests, and broker/worker acceptance. Record independent specification and code-quality reviews for that revision. Confirm CI for the published SHA; local checks do not establish CI status.
 2. **Data protection.** Before touching the target database, take a scoped consistent backup, verify its off-host checksum and restore it into an isolated environment. Record migration head and aggregate counts for accounts, reports, payments, subscriptions and entitlements before migration and verify preservation after upgrade. Never try a destructive downgrade of populated analytics data. Use the previous app image with integrations disabled if the additive schema must remain.
 3. **Outbound off.** Verify that schema, API, worker and scheduler are from the same revision. Test anonymous/user/admin requests, `Cache-Control: no-store`, current/stale/unavailable values, and bounded aggregate readback. Enable internal recording only after migrations and set `BUSINESS_MONITORING_COVERAGE_SINCE` to the verified start of continuous capture; do not backdate it into gaps. Use mock provider fixtures, not real charges or paid report generation.

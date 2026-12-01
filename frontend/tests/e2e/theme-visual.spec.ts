@@ -68,6 +68,16 @@ for (const theme of ["light", "dark"] as const) {
         await expect(quickThemeSwitch).toBeVisible();
         await expect(quickThemeSwitch).toBeEnabled();
       }
+      if (surface.key === "dashboard-shell") {
+        await expect(
+          page.getByRole("heading", { name: "Алина", level: 2, exact: true }),
+        ).toBeVisible();
+      }
+      if (surface.key === "billing") {
+        await expect(
+          page.getByRole("heading", { name: "Plus активен", exact: true }),
+        ).toBeVisible();
+      }
       if (surface.key === "v2-report") {
         await assertV2ChartRendering(page);
       }

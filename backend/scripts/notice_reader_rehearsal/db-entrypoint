@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+if [ "$(id -u)" = 0 ]; then
+    chown postgres:notice_socket /notice-socket
+    chmod 0750 /notice-socket
+    chown postgres:postgres "$PGDATA"
+    exec su-exec postgres /bin/sh "$0"
+fi
+initdb --auth-local=peer --auth-host=scram-sha-256 --no-sync >/dev/null
+exec postgres -c "listen_addresses=" -c unix_socket_directories=/notice-socket \
+    -c unix_socket_group=notice_socket -c unix_socket_permissions=0770 \
+    -c hba_file=/rehearsal/pg_hba.conf -c ident_file=/rehearsal/pg_ident.conf \
+    -c 'log_line_prefix=%u ' -c fsync=off

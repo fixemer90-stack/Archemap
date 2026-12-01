@@ -2,20 +2,23 @@
 
 import os
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app import dependencies
 from app.api import middleware
 from app.config import settings
 from app.main import app
 from app.modules.admin import router as admin
+from app.modules.analytics import landing_documents as landing
 from app.modules.analytics.models import BusinessEvent, SelfReadinessEvidence
 from app.modules.analytics.overview import build_overview
 from app.modules.analytics.schemas import BusinessEventInput, EventDetails, EventType, Mode, Product
@@ -25,6 +28,8 @@ from app.modules.subscriptions.models import Subscription, SubscriptionPlan
 from app.modules.users.models import User
 from tests.conftest import test_engine
 from tests.conftest import test_session_factory as sessions
+from tests.integration.test_e23_retention_postgresql import retention_db as retention_db
+from tests.landing_redis import disposable_landing_redis
 
 pytestmark = pytest.mark.skipif(
     os.getenv("E23_DISPOSABLE_TEST_DATABASES") != "1", reason="requires dedicated disposable E23 databases"
@@ -52,11 +57,16 @@ async def overview_tables(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None
         assert await conn.scalar(text("SELECT current_database()")) == "e23_tests"
         assert await conn.scalar(text("SELECT current_schemas(false) = ARRAY['public']::name[]")) is True
         await conn.run_sync(metadata.create_all, tables=tables, checkfirst=False)
+        await conn.execute(
+            text("""CREATE VIEW public.e23_retention_coverage AS
+                     SELECT NULL::timestamptz expired_through, NULL::timestamptz d7_affected_before""")
+        )
     monkeypatch.setattr(admin, "async_session_factory", sessions)
     try:
         yield
     finally:
         async with test_engine.begin() as conn:
+            await conn.execute(text("DROP VIEW public.e23_retention_coverage"))
             await conn.run_sync(metadata.drop_all, tables=tables)
 
 
@@ -74,6 +84,99 @@ def fact(value: BusinessEventInput, recorded: datetime | None = None) -> Busines
         product=value.product.value if value.product else None,
         details=value.details.model_dump(mode="json", exclude_none=True),
     )
+
+
+@pytest.mark.parametrize("case", ["expired", "straddles", "retained", "missing_readiness"])
+async def test_overview_covers_only_retained_history_after_expiry(retention_db: AsyncEngine, case: str) -> None:
+    async with retention_db.connect() as connection:
+        read_at = await connection.scalar(text("SELECT clock_timestamp()"))
+        assert isinstance(read_at, datetime)
+        cutoff_day = (read_at - timedelta(days=90)).date()
+        midnight = datetime.combine(cutoff_day, time.min, UTC)
+        # A snapshot with a logical as_of before expiry must still honor the
+        # deletion boundary of its actual PostgreSQL snapshot.
+        as_of = midnight + timedelta(days=89)
+        expired_signup = midnight - timedelta(hours=12)
+        retained_signup = midnight + timedelta(days=1, hours=12)
+        for signup in (expired_signup, retained_signup):
+            owner = uuid4()
+            await connection.execute(
+                text(
+                    "INSERT INTO users(id,email,hashed_password,is_active,is_superuser) "
+                    "VALUES (:id,:email,'!',true,false)"
+                ),
+                {"id": owner, "email": f"{owner}@example.invalid"},
+            )
+            await connection.execute(
+                text("""
+                    INSERT INTO business_events
+                        (id, schema_version, event_type, semantic_key, entity_id, subject_id,
+                         occurred_at, created_at, mode, details)
+                    VALUES (:id, 1, 'registration_completed', :key, :owner, :owner, :at, :at, 'unknown',
+                            '{"registration_method":"email"}')
+                """),
+                {"id": uuid4(), "key": f"v1:registration_completed:{owner}:-", "owner": owner, "at": signup},
+            )
+        if case == "missing_readiness":
+            artifact = uuid4()
+            await connection.execute(
+                text("""
+                    INSERT INTO business_events
+                        (id, schema_version, event_type, semantic_key, entity_id, subject_id,
+                         occurred_at, created_at, mode, product, details)
+                    VALUES (:id, 1, 'basic_report_ready', :key, :artifact, :owner, :at, :at, 'unknown', 'self', '{}')
+                """),
+                {
+                    "id": uuid4(),
+                    "key": f"v1:basic_report_ready:{artifact}:-",
+                    "artifact": artifact,
+                    "owner": owner,
+                    "at": expired_signup,
+                },
+            )
+        expiry = await connection.scalar(text("SELECT public.e23_expire_analytics()"))
+        assert isinstance(expiry, dict) and expiry["business_events"] == (2 if case == "missing_readiness" else 1)
+        expired_through = await connection.scalar(text("SELECT expired_through FROM public.e23_retention_coverage"))
+        assert isinstance(expired_through, datetime)
+        assert read_at - timedelta(days=90) <= expired_through
+        assert (await connection.execute(text("SELECT occurred_at FROM business_events"))).scalars().all() == [
+            retained_signup
+        ]
+        start, end = {
+            "expired": (cutoff_day - timedelta(days=1), cutoff_day),
+            "straddles": (cutoff_day, cutoff_day + timedelta(days=2)),
+            "retained": (cutoff_day + timedelta(days=1), cutoff_day + timedelta(days=2)),
+            "missing_readiness": (cutoff_day + timedelta(days=1), cutoff_day + timedelta(days=2)),
+        }[case]
+        async with AsyncSession(bind=connection) as db:
+            overview = await build_overview(
+                db,
+                as_of=as_of,
+                from_date=start,
+                to_date=end,
+                timezone="UTC",
+                enabled=True,
+                coverage_since=midnight - timedelta(days=2),
+            )
+
+    assert overview.coverage.since == expired_through + timedelta(microseconds=1)
+    if case in {"retained", "missing_readiness"}:
+        assert overview.coverage.window_complete
+        assert overview.registrations.email == 1 and overview.verified == 0
+        if case == "retained":
+            assert overview.activation_d7.status == "available"
+            assert overview.activation_d7.mature_count == 1 and overview.activation_d7.rate == Decimal(0)
+        else:
+            assert overview.activation_d7.status == "unavailable" and overview.activation_d7.rate is None
+    else:
+        assert not overview.coverage.window_complete
+        assert all(value is None for value in overview.registrations.model_dump().values())
+        assert all(value is None for value in overview.reports.model_dump().values())
+        assert all(value is None for value in overview.checkout_outcomes.model_dump().values())
+        assert all(value is None for value in overview.payments.model_dump().values())
+        assert overview.verified is None and overview.checkouts is None and overview.live_cash_received is None
+        assert overview.activation_d7.status == "unavailable"
+        assert overview.activation_d7.mature_count is None and overview.activation_d7.rate is None
 
 
 @pytest.mark.usefixtures("overview_tables")
@@ -583,7 +686,7 @@ async def test_orphan_confirmation_and_duplicate_psp_receipt_fail_closed() -> No
 
 
 @pytest.mark.usefixtures("overview_tables")
-async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async with sessions.begin() as db:
         ordinary = User(id=uuid4(), email="ordinary@example.com", hashed_password=NO_LOGIN_HASH, is_verified=True)
         operator = User(
@@ -621,6 +724,30 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
         monkeypatch.setattr(settings, "BUSINESS_MONITORING_COVERAGE_SINCE", datetime(2026, 1, 1, tzinfo=UTC))
         enabled = await client.get(url, headers=headers, params={"from_date": "2026-01-02", "to_date": "2026-01-03"})
         assert enabled.status_code == 200 and enabled.json()["live_cash_received"] == []
+        # Keep landing observations independent of the business collection switch and date filters.
+        monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", False)
+        monkeypatch.setattr(settings, "LANDING_DOCUMENT_COUNTER_ENABLED", True)
+        async with disposable_landing_redis(tmp_path.parent / "s05-rbac.sock", tmp_path) as landing_url:
+            monkeypatch.setattr(settings, "LANDING_DOCUMENT_REDIS_URL", landing_url)
+            redis = landing._redis()
+            try:
+                assert (await client.get(url, headers=headers)).json()["landing_documents"]["observed"] is None
+                signal = await client.post("/_internal/landing-document", headers={"X-Astrotype-Landing-Signal": "1"})
+                assert signal.status_code == 204
+                for bearer, status in [(None, 401), (str(ordinary.id), 403)]:
+                    denied = await client.get(url, headers={"Authorization": f"Bearer {bearer}"} if bearer else {})
+                    assert denied.status_code == status and "landing_documents" not in denied.json()
+                readback = await client.get(
+                    url, headers=headers, params={"from_date": "2026-01-02", "to_date": "2026-01-03"}
+                )
+                assert readback.status_code == 200 and readback.headers["Cache-Control"] == "no-store"
+                assert readback.json()["landing_documents"]["observed"] == 1
+                assert await redis.dbsize() == 1
+                monkeypatch.setattr(settings, "LANDING_DOCUMENT_COUNTER_ENABLED", False)
+                assert (await client.get(url, headers=headers)).json()["landing_documents"]["observed"] is None
+            finally:
+                await redis.aclose()
+                landing._redis_for_url.cache_clear()
     generator = admin.business_read_session()
     db = await anext(generator)
     try:

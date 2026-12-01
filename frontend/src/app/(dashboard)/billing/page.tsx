@@ -382,6 +382,7 @@ export default function BillingPage() {
       <BillingAccountStatus />
 
       <ProductSurfaceHero
+        className="[&_h1]:[overflow-wrap:anywhere]"
         eyebrow="Бесплатный / Плюс"
         title="Статус аккаунта и доступ к специализированным отчётам"
         lead="Страница оплаты в Astrotype — не витрина с мелкими пакетами, а спокойное объяснение: что открывает Плюс, как проходит оплата и почему доступ включается только после подтверждения."

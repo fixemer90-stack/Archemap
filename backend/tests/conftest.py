@@ -28,6 +28,13 @@ test_engine = create_async_engine(TEST_DATABASE_URL, pool_pre_ping=True, poolcla
 test_session_factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
 
 
+@pytest.fixture(autouse=True)
+def _allow_mock_checkout_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep existing mock checkout fixtures opted in without changing runtime defaults."""
+    if "CHECKOUT_ENABLED" not in os.environ:
+        monkeypatch.setattr(settings, "CHECKOUT_ENABLED", True)
+
+
 @pytest.fixture(scope="session")
 def event_loop() -> asyncio.AbstractEventLoop:  # type: ignore[misc]
     loop = asyncio.new_event_loop()

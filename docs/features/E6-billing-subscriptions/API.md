@@ -136,7 +136,7 @@ Optional helper if the frontend later needs payment-attempt-specific status. It 
 
 ## Frontend integration rules
 
-- `/billing` creates payment through `POST /api/v1/payments`.
+- `/billing` starts monthly Plus checkout through `POST /api/v1/subscriptions/checkout`; `POST /api/v1/payments` is the legacy product checkout and does not revive retired SKUs.
 - After return from YooKassa, `/billing?checkout=return` fetches `GET /api/v1/billing/access`.
 - Frontend displays backend status; it does not infer success from URL state.
 - If status is pending, frontend can poll for a bounded time.
@@ -145,6 +145,8 @@ Optional helper if the frontend later needs payment-attempt-specific status. It 
 
 ## Error and safety rules
 
+- With `CHECKOUT_ENABLED=false` (the server default), authenticated, schema-valid requests to both checkout POSTs receive HTTP 503 with `{"detail":"New checkout is temporarily unavailable","code":"checkout_disabled"}` before any checkout write or provider call. The optional Caddy emergency block returns the same JSON on these POSTs before proxying.
+- This response is an admission refusal, not a payment status. `/billing` uses local copy keyed by `checkout_disabled`; it does not redirect, mark a payment failed, or submit again automatically. Webhook processing, reconciliation of existing payments, billing reads and entitlement checks continue.
 - Invalid webhook JSON returns HTTP 400.
 - Provider reconciliation failure must not activate access.
 - Metadata mismatch must not activate access.

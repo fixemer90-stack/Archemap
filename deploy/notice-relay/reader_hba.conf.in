@@ -1,0 +1,7 @@
+# Replace @DB@ with the reviewed existing DB name (simple identifier only).
+local "@DB@"      archemap_hermes_notice peer map=e23_reader
+local all         archemap_hermes_notice reject
+local replication all                    reject
+local all         all                    peer map=e23_existing_local
+host  all         archemap_hermes_notice all reject
+host  replication archemap_hermes_notice all reject

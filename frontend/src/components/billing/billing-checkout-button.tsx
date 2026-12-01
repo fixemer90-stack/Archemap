@@ -17,6 +17,15 @@ function getBillingReturnUrl(): string {
 
 function getCheckoutErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (
+      error.status === 503 &&
+      error.data &&
+      typeof error.data === "object" &&
+      "code" in error.data &&
+      error.data.code === "checkout_disabled"
+    ) {
+      return "Оплата временно недоступна. Попробуйте позже.";
+    }
     if (error.status === 401) {
       return "Чтобы оформить Плюс, войдите в аккаунт.";
     }

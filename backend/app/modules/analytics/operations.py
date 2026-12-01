@@ -17,6 +17,7 @@ from app.modules.analytics.models import BusinessEvent, BusinessEventOutbox
 from app.modules.analytics.operations_models import (
     CAREER_OBSERVATION_PREDICATE,
     BusinessDailyCount,
+    BusinessDailyCountContribution,
     BusinessIncident,
     BusinessOperationsHeartbeat,
     BusinessOperatorMessage,
@@ -116,11 +117,19 @@ async def project_business_events(session: AsyncSession, *, now: datetime | None
         .returning(BusinessEventOutbox.event_id)
         .cte("consumed")
     )
+    # At most one proof per consumed event. Use its RETURNING rows as the sole
+    # source of increments, so the proof, count and outbox transition are atomic.
+    contributions = (
+        insert(BusinessDailyCountContribution)
+        .from_select(["event_id"], select(consumed.c.event_id))
+        .returning(BusinessDailyCountContribution.event_id)
+        .cte("contributions")
+    )
     day = cast(func.timezone(MOSCOW.key, BusinessEvent.occurred_at), Date)
     product = func.coalesce(BusinessEvent.product, "")
     groups = (
         select(day, BusinessEvent.event_type, BusinessEvent.mode, product, func.count())
-        .join_from(BusinessEvent, consumed, consumed.c.event_id == BusinessEvent.id)
+        .join_from(BusinessEvent, contributions, contributions.c.event_id == BusinessEvent.id)
         .group_by(day, BusinessEvent.event_type, BusinessEvent.mode, product)
     )
     daily = insert(BusinessDailyCount).from_select(

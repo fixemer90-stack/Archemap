@@ -2,9 +2,19 @@
 
 Статус: операторский runbook подготовлен; переключение и live-платёж не выполнялись.
 
-Дата аудита репозитория: 2026-09-12.
+Первичный аудит репозитория: 2026-09-12. Область и точки входа ниже сверены с текущим кодом при подготовке S16–S19.
 
-Область: текущие разовые платежи Astrotype через YooKassa. Будущая ежемесячная подписка Plus из `docs/architecture/monthly-plus-subscription-contract.md` ещё не реализована и этим переключением не включается.
+Область переключения: первый платёж за период `astrotype_plus_monthly`. Текущая кнопка `/billing` создаёт checkout подписки. Legacy endpoint разовых платежей остаётся отдельной точкой входа; автосписания этим переключением не подтверждаются и не включаются.
+
+## Задачи на доработку
+
+| Задача                                                                                                             | Когда нужна                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| [E6.S16 — фискализация](../features/E6-billing-subscriptions/S16-production-receipts.md)                           | До первого боевого платежа; нужен выбор схемы в магазине                                                            |
+| [E6.S17 — остановка новых оплат](../features/E6-billing-subscriptions/S17-checkout-kill-switch.md)                 | До открытия checkout; можно делать независимо от кассы                                                              |
+| [E6.S18 — готовность магазина и webhook](../features/E6-billing-subscriptions/S18-yookassa-merchant-readiness.md)  | До открытия checkout; безопасные проверки можно делать без боевых ключей, проверку самого магазина — только с ними  |
+| [E6.S19 — возвраты и доступ](../features/E6-billing-subscriptions/S19-yookassa-refund-lifecycle.md)                | Ручная процедура до первого платежа; автоматизация до работы без ручного сопровождения и подписки на refund-события |
+| [E6.S04 — боевое переключение и приёмка](../features/E6-billing-subscriptions/S04-production-webhook-readiness.md) | После закрытия перечисленных условий; реальная финансовая операция требует отдельного разрешения                    |
 
 ## 1. Что именно меняется
 
@@ -27,18 +37,18 @@ Astrotype уже обращается к единому API `https://api.yookass
 
 ## 2. Текущий контракт Astrotype
 
-| Область                       | Реализовано сейчас                                                                     |
-| ----------------------------- | -------------------------------------------------------------------------------------- |
-| Создание checkout             | `POST /api/v1/payments`, продукт и цена берутся из backend catalog                     |
-| Боевой товар, используемый UI | `self_full`, 999 RUB                                                                   |
-| YooKassa confirmation         | redirect с возвратом на `/billing?checkout=return`                                     |
-| Capture                       | автоматический (`capture=true`)                                                        |
-| Webhook                       | `POST /api/v1/payments/webhooks/yookassa`                                              |
-| Подтверждение                 | backend получает canonical payment через YooKassa API                                  |
-| Успех                         | `status=succeeded` и `paid=true`                                                       |
-| Доступ                        | `payments.paid_at`, entitlement и `users.account_tier=plus`                            |
-| Защита от повтора create      | `Idempotence-Key` равен локальному `payments.id`                                       |
-| Пропущенный webhook           | bounded reconciliation последнего pending/processing payment при чтении billing/access |
+| Область                  | Реализовано сейчас                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Создание checkout        | `/billing` вызывает `POST /api/v1/subscriptions/checkout`; legacy — `POST /api/v1/payments`                |
+| План, используемый UI    | `astrotype_plus_monthly`; 999 RUB по текущему серверному каталогу, перепроверить на целевом SHA            |
+| YooKassa confirmation    | redirect с возвратом на `/billing?checkout=return`                                                         |
+| Capture                  | автоматический (`capture=true`)                                                                            |
+| Webhook                  | `POST /api/v1/payments/webhooks/yookassa`                                                                  |
+| Подтверждение            | backend получает canonical payment через YooKassa API                                                      |
+| Успех                    | `status=succeeded` и `paid=true`                                                                           |
+| Доступ                   | `payments.paid_at`, оплаченный период Plus и действующий entitlement; `account_tier` — статус              |
+| Защита от повтора create | `Idempotence-Key` равен локальному `payments.id`                                                           |
+| Пропущенный webhook      | Каноническая сверка в предусмотренном для неё пути; fallback не считается доказательством доставки webhook |
 
 Исходники: `backend/app/modules/payments/`, `backend/app/modules/catalog/service.py`, `frontend/src/components/billing/billing-checkout-button.tsx`.
 
@@ -57,9 +67,9 @@ Astrotype уже обращается к единому API `https://api.yookass
 
 Без зафиксированного варианта нельзя считать платёжный контур production-ready.
 
-### 3.2 Нет программного kill switch
+### 3.2 Новые checkout закрыты по умолчанию
 
-В приложении нет env-флага, который отключает только создание новых checkout. До появления такого флага аварийная остановка выполняется ingress-правилом из раздела 10.
+`CHECKOUT_ENABLED=false` (в том числе если настройка не задана) останавливает оба POST создания checkout до записи и вызова PSP. Вебхуки, сверка начатых платежей и действующий доступ остаются включёнными. [E6.S17](../features/E6-billing-subscriptions/S17-checkout-kill-switch.md) проверен локально; выкладка и приёмка на боевом контуре не выполнены. Резервный барьер Caddy описан в §10.
 
 ### 3.3 Возвраты не автоматизированы
 
@@ -150,6 +160,8 @@ chmod 600 ".env.production.before-yookassa-$stamp"
 В `/opt/astrotype/.env.production`:
 
 ```dotenv
+CHECKOUT_ENABLED=false
+CHECKOUT_EDGE_BLOCK=false
 YOOKASSA_SHOP_ID=<production-shop-id>
 YOOKASSA_SECRET_KEY=<production-secret-key>
 ```
@@ -228,7 +240,7 @@ curl -i -X POST \
 4. Получить HTTP 200 от credential probe.
 5. Зарегистрировать URL и два payment events в боевом кабинете YooKassa.
 6. Выполнить внешний route probe и проверить backend/Caddy logs.
-7. Войти отдельным production-smoke пользователем.
+7. Проверить состояние OFF по §10.1. Только в отдельно разрешённое окно включить checkout по §10.1 и войти отдельным production-smoke пользователем. Открытие checkout и реальная оплата требуют разрешения; legacy SKU при этом не включать.
 8. Открыть `https://astrotype.ru/billing` и создать checkout обычной кнопкой.
 9. Проверить в YooKassa до оплаты: магазин боевой, сумма 999.00 RUB, описание ожидаемое.
 10. Выполнить реальную оплату.
@@ -290,6 +302,12 @@ order by created_at desc;
 select id, account_tier
 from users
 where id = '<production-smoke-user-id>';
+
+select id, user_id, status, current_period_start, current_period_end,
+       metadata_json->>'plan_code' as plan_code
+from subscriptions
+where id = '<subscription-id-from-checkout>'
+  and user_id = '<production-smoke-user-id>';
 ```
 
 Критерий успешного cutover:
@@ -297,36 +315,38 @@ where id = '<production-smoke-user-id>';
 - YooKassa показывает payment `succeeded`, `paid=true`, 999.00 RUB;
 - локальный payment имеет `status='succeeded'` и `paid_at is not null`;
 - есть обработанный `payment.succeeded` webhook без ошибки;
-- entitlement имеет `product='self'`, `status='active'` и ссылается на локальный payment;
+- оплаченный период относится к `astrotype_plus_monthly`; действующий entitlement относится к тому же пользователю и локальному payment, покрывает проверяемый платный ресурс и заканчивается не позже оплаченного периода;
 - `users.account_tier='plus'`;
 - `GET /api/v1/billing/access` аутентифицированного smoke-пользователя возвращает `plus_active`;
 - платный ресурс открывается тому же user id;
 - backend не содержит reconciliation/mismatch ошибок для этого payment.
 
-Если доступ активировался fallback-reconciliation, но строки `payment_webhooks` нет, платёж подтверждён, однако webhook cutover не принят: исправить доставку и повторить smoke отдельным платежом.
+Если доступ активировался fallback-reconciliation, но автоматическая доставка не подтверждена, платёж подтверждён, однако webhook cutover не принят. Исправить доставку; повторный платёж — только после отдельного разрешения.
 
 ## 10. Аварийная остановка и rollback
 
 ### 10.1 Сначала остановить новые checkout
 
-Пока нет application kill switch, временно добавить в site block `deploy/Caddyfile` перед `@api`:
-
-```caddyfile
-@disablePaymentCheckout {
-  method POST
-  path /api/v1/payments
-}
-respond @disablePaymentCheckout 503
-```
-
-Затем применить:
+**Основной барьер:** установить `CHECKOUT_ENABLED=false` в `.env.production` и пересоздать backend (обычный restart не перечитывает `env_file`). Не трогать ключи, подписки, вебхуки и незавершённые операции. Пересоздать все реплики backend, если их больше одной. Текущая задача продления Celery — заглушка без записей/PSP; она не требует переключения для остановки checkout.
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.production exec caddy \
-  caddy reload --config /etc/caddy/Caddyfile
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --no-deps --force-recreate backend
 ```
 
-Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться доступным, чтобы завершить уже начатые платежи.
+**Резервный барьер:** если нужен немедленный стоп публичного checkout, сначала установить в `.env.production` `CHECKOUT_EDGE_BLOCK=true`, затем применить экстренный reload уже развёрнутого Caddyfile с правилом S17:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T -e CHECKOUT_EDGE_BLOCK=true caddy \
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T -e CHECKOUT_EDGE_BLOCK=true caddy \
+  caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+`exec -e` влияет на текущую загрузку правил, но не на переменные уже созданного контейнера. Выполнить основной стоп и затем согласовать постоянную конфигурацию Caddy с `.env.production` через `up -d --no-deps caddy`; иначе при нештатном рестарте Caddy может загрузить прежнее значение. Если S17 Caddyfile ещё не активен, reload сам по себе не доказывает блокировку — сверить ответы по обоим путям.
+
+**Проверка без новой оплаты:** с резервным правилом оба публичных `POST /api/v1/payments` и `POST /api/v1/subscriptions/checkout` дают `503 checkout_disabled` даже с пустым телом. Для проверки backend напрямую использовать действующую авторизацию и заведомо отсутствующие в каталоге идентификаторы (например `s17-disabled-probe` как `product_id` / `plan_code`): OFF даёт `503 checkout_disabled`, ON отклоняет неизвестный SKU/план без создания попытки. Независимо проверить публичный `POST /api/v1/payments/webhooks/yookassa` невалидным JSON (400), а с авторизацией — `GET /api/v1/billing/access` и `GET /api/v1/payments` (200), в том числе активный Plus. Локальная репетиция Caddy: `python3 scripts/smoke/checkout-edge-switch.py` (loopback и локальный образ, без выкладки).
+
+**Повторное включение:** после сверки по §10.2 и отдельного разрешения установить `CHECKOUT_ENABLED=true`, пересоздать и проверить backend, затем вернуть `CHECKOUT_EDGE_BLOCK=false` в `.env.production`, пересоздать Caddy с этим значением и повторить безопасные route/read probes. Не переотправлять автоматически заявки, принятые или неопределённые до остановки: проверить их по ранее сохранённым идентификаторам у PSP. Переключатель не отменяет запросы, уже прошедшие допуск, и не возвращает деньги.
 
 ### 10.2 Сверить незавершённые операции
 
@@ -351,6 +371,7 @@ Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться �
 - [ ] Боевой магазин активен.
 - [ ] Боевые `shopId` и secret key получены и сохранены вне Git.
 - [ ] Сценарий чеков/54-ФЗ письменно подтверждён.
+- [ ] Закрыты S16 и S18; локально проверен S17; утверждена и отрепетирована ручная процедура S19. Изоляция legacy checkout и автосписаний от первого запуска проверена.
 - [ ] В кабинете разрешены нужные способы оплаты.
 - [ ] Оферта, возвраты и поддержка готовы.
 - [ ] Snapshot, DB dump и env backup созданы.
@@ -359,6 +380,7 @@ Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться �
 ### После deploy, до реального платежа
 
 - [ ] Backend/worker/frontend/Caddy healthy.
+- [ ] Без создания оплаты проверены оба барьера S17 и незаблокированный доступ по §10.1.
 - [ ] YooKassa credential probe вернул HTTP 200.
 - [ ] Webhook route probe вернул ожидаемый HTTP 400.
 - [ ] В боевом кабинете зарегистрированы только `payment.succeeded` и `payment.canceled`.
@@ -369,7 +391,7 @@ Webhook `/api/v1/payments/webhooks/yookassa` должен оставаться �
 - [ ] Provider payment: `succeeded`, `paid=true`, сумма и валюта совпадают.
 - [ ] Local payment: `succeeded`, `paid_at` заполнен.
 - [ ] Webhook сохранён и обработан.
-- [ ] Entitlement и account tier принадлежат тому же user id.
+- [ ] Оплаченный период Plus, entitlement и account tier принадлежат тому же user id; результат по чеку подтверждён.
 - [ ] Billing access и платный ресурс проверены через UI/API.
 - [ ] Ошибок reconciliation/mismatch нет.
 - [ ] Результат, payment id и решение по возврату записаны в журнал запуска.

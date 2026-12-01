@@ -7,7 +7,7 @@ Status: implementation in progress. [Feature](../features/E23-business-monitorin
 ## Decisions fixed for engineering
 
 1. Marketing attribution: Yandex Metrica. Business/financial truth: committed backend state plus canonical PSP confirmation. Operational telemetry: existing OTel. No PostHog/session replay/warehouse/new microservice in MVP.
-2. External tracking/export/delivery defaults OFF. No counter ID, legal approval, retention duration, Telegram recipient or budget has been supplied. These are explicit external gates, not placeholders to invent. Implement/test locally with mock PSP/LLM; never create a paid report/payment as analytics smoke.
+2. External tracking/export/delivery defaults OFF. Internal recording is separately gated: the Astrotype owner has stop authority; account-linked analytics and LLM usage evidence are for operating Astrotype only, with 90-day data retention, 30-day retention for backups containing these analytics, and mandatory erasure replay before reopening a restore. This does not authorize external collection or change product, billing, or access retention. Implement/test locally with mock PSP/LLM; never create a paid report/payment as analytics smoke.
 3. Business API is server-superuser only. Never derive authorization from a client flag/email, automatically promote the owner, or expose aggregates to ordinary accounts. GET overview uses read-only queries, not reconciliation-writing billing/access services.
 4. Financial mode unknown stays unknown. TEST, manual grants and unproven rows are not LIVE cash or MRR. Merchant/mode/renewal/refund readiness depends on E6/payment hardening; analytics must not silently repair billing.
 5. All SQL business windows are [from,to), events UTC, presentation Europe/Moscow unless explicitly selected. Keep currency separate and amounts exact Decimal/minor units. Missing source/coverage/denominator means unavailable, not zero.
@@ -56,15 +56,15 @@ First-party collector binds to authenticated owner, accepts only UI subset, vali
 
 ## Unresolved operator/legal gates
 
-| Gate                                                    | Current decision                                                  |
-| ------------------------------------------------------- | ----------------------------------------------------------------- |
-| Counter account, stage/prod numeric IDs, permissions    | Not supplied; external OFF                                        |
-| Approved privacy/consent policy/version and publication | Not supplied; external OFF                                        |
-| Retention durations/deletion/legal basis per data class | Owner/specialist decision; no destructive retention job           |
-| Business administrator                                  | Existing server-superuser policy; no automatic role assignment    |
-| Telegram bot/chat and permitted recipients              | Not supplied; outbound OFF; do not copy Hermes secrets            |
-| Budget, incident thresholds and escalation owner        | Proposed defaults only; no automatic paid retry or service cutoff |
-| LIVE merchant/renewal/refund readiness                  | Separate payment acceptance remains open                          |
+| Gate                                                    | Current decision                                                                                                                        |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Counter account, stage/prod numeric IDs, permissions    | Not supplied; external OFF                                                                                                              |
+| Approved privacy/consent policy/version and publication | Not supplied; external OFF                                                                                                              |
+| Retention and deletion enforcement                      | Internal policy decided; role, schedule, copy inventory and replay acceptance pending. External retention and legal basis are separate. |
+| Business administrator                                  | Existing server-superuser policy; no automatic role assignment                                                                          |
+| Telegram bot/chat and permitted recipients              | Dedicated private E23 channel via existing Hermes bot; no home-chat fallback. Channel and delivery pending; outbound OFF, no Hermes secrets on application host.                 |
+| Budget, incident thresholds and escalation owner        | Proposed defaults only; no automatic paid retry or service cutoff                                                                       |
+| LIVE merchant/renewal/refund readiness                  | Separate payment acceptance remains open                                                                                                |
 
 ## Gates and closeout
 

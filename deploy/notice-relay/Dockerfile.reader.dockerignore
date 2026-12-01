@@ -1,0 +1,5 @@
+**
+!backend/app/modules/analytics/hermes_notice_feed_reader.py
+!backend/app/modules/analytics/operator_notice_feed.py
+!deploy/notice-relay/sshd_config
+!deploy/notice-relay/reader-launch

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal, cast
@@ -145,7 +145,12 @@ async def record_transport_evidence(connection: AsyncConnection, item: Transport
 async def read_transport_costs(
     connection: AsyncConnection, *, start: datetime, end: datetime, delivered_reports: int
 ) -> CostSummary:
-    """Aggregate exact attempt evidence in [start,end); never merge legacy section aggregates here."""
+    """Summarize retained attempts in [start,end), not complete window spend.
+
+    Pricing coverage is relative to the rows found. Best-effort recording does
+    not prove capture coverage, even when every retained row has a price. Never
+    merge legacy section aggregates here.
+    """
     if start.utcoffset() is None or end.utcoffset() is None or not start < end:
         raise ValueError("expected an aware, increasing cost window")
     statement = (
@@ -178,4 +183,11 @@ async def read_transport_costs(
                 Decimal(row.cache_rate) if row.cache_rate is not None else None,
             )
         attempts.append(Attempt(row.attempt_id, cast(Outcome, row.outcome), usage, rate))
-    return summarize_costs(attempts, delivered_reports=delivered_reports)
+    summary = summarize_costs(attempts, delivered_reports=delivered_reports)
+    return replace(
+        summary,
+        currencies=tuple(
+            replace(currency, complete_estimated_total=None, per_delivered_report=None)
+            for currency in summary.currencies
+        ),
+    )

@@ -88,6 +88,7 @@ Product report features:
 Cross-cutting frontend features:
 
 - `E21` — [Цельная светлая тема Astrotype](./E21-light-theme/FEATURE.md) ([SRS](../SRS/SRS-E21-light-theme.md))
+- `E24` — [Мобильная версия Astrotype: выравнивание и оптимизация](./E24-mobile-web-optimization/FEATURE.md) ([SRS](../SRS/SRS-E24-mobile-web-optimization.md)); постановка задачи, реализация не начата.
 
 Umbrella SRS: `docs/SRS/SRS-E16-astrotype-v2-cloud-core.md`
 Narrative depth contract: `docs/architecture/astrotype-v2-narrative-depth-contract.md`
@@ -95,6 +96,7 @@ Section evidence grounding remediation: `docs/architecture/astrotype-v2-section-
 Deterministic-first delivery contract: `docs/architecture/astrotype-v2-deterministic-first-delivery.md`
 Current payment confirmation flow: `docs/architecture/current-payment-confirmation-flow.md`
 YooKassa production cutover runbook: `docs/deployment/yookassa-production-cutover.md`
+YooKassa production implementation tasks and acceptance: [E6.S16–S19 and S04](./E6-billing-subscriptions/FEATURE.md#stories).
 Staging VPS runbook: `docs/deployment/staging-vps.md`
 Target monthly Plus subscription contract: `docs/architecture/monthly-plus-subscription-contract.md`
 Billing/payment feature contract: `docs/features/E6-billing-subscriptions/FEATURE.md`

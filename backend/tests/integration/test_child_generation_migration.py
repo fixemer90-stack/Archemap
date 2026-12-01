@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import AsyncIterator
 from datetime import timedelta
 
 import pytest
@@ -22,18 +23,32 @@ from tests.integration.test_child_generation_lifecycle import (
 )
 
 
-@pytest.mark.asyncio
-async def test_upgraded_lifecycle_guards_refuse_lossy_downgrade_and_allow_empty_cycle(
-    db_session: AsyncSession,
-) -> None:
+@pytest.fixture
+async def child_migration_engine(db_session: AsyncSession) -> AsyncIterator[AsyncEngine]:
+    """Leave the shared test DB empty, including migration-only objects."""
     assert isinstance(db_session.bind, AsyncEngine)
     engine = db_session.bind
+
+    async def reset() -> None:
+        await db_session.rollback()
+        async with engine.begin() as connection:
+            await connection.execute(text("DROP SCHEMA public CASCADE"))
+            await connection.execute(text("CREATE SCHEMA public"))
+
+    await reset()
+    try:
+        yield engine
+    finally:
+        await reset()
+
+
+@pytest.mark.asyncio
+async def test_upgraded_lifecycle_guards_refuse_lossy_downgrade_and_allow_empty_cycle(
+    child_migration_engine: AsyncEngine,
+) -> None:
+    engine = child_migration_engine
     head = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
     assert head is not None
-    await db_session.rollback()
-    async with engine.begin() as connection:
-        await connection.execute(text("DROP SCHEMA public CASCADE"))
-        await connection.execute(text("CREATE SCHEMA public"))
 
     def alembic(*args: str, succeeds: bool = True) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()

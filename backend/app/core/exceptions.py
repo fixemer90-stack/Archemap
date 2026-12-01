@@ -30,3 +30,10 @@ class ValidationError(ArchemapError):
 
 class PaymentError(ArchemapError):
     """Payment processing failed."""
+
+
+class CheckoutDisabledError(ArchemapError):
+    """New checkout admission is paused; settlement is unaffected."""
+
+    def __init__(self) -> None:
+        super().__init__("New checkout is temporarily unavailable", code="checkout_disabled")

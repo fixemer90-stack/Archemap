@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_user, get_db
+from app.modules.billing.schemas import CheckoutDisabledResponse
 from app.modules.catalog.service import CatalogService
 from app.modules.subscriptions.models import Subscription
 from app.modules.subscriptions.schemas import (
@@ -43,7 +44,11 @@ def _subscription_response(subscription: Subscription) -> SubscriptionResponse:
     )
 
 
-@router.post("/checkout", response_model=SubscriptionCheckoutResponse)
+@router.post(
+    "/checkout",
+    response_model=SubscriptionCheckoutResponse,
+    responses={503: {"model": CheckoutDisabledResponse, "description": "New checkout is disabled"}},
+)
 async def create_subscription_checkout(
     body: SubscriptionCheckoutRequest,
     db: Annotated[AsyncSession, Depends(get_db)],

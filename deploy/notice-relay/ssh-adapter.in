@@ -1,0 +1,8 @@
+#!/bin/sh
+# Render reviewed absolute paths and a literal private IPv4 address; no caller arguments/remote command.
+[ "$#" -eq 0 ] || exit 2
+exec /usr/bin/ssh -F /dev/null -T -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes \
+    -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+    -o UserKnownHostsFile=@PIN_FILE@ -o UpdateHostKeys=no -o ConnectTimeout=2 \
+    -o ControlMaster=no -o ClearAllForwardings=yes -o HostKeyAlgorithms=ssh-ed25519 \
+    -i @KEY_FILE@ notice_reader@@PRIVATE_IPV4@

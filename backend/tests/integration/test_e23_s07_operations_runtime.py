@@ -2,18 +2,27 @@
 
 import asyncio
 import os
+import shlex
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from pydantic import SecretStr
-from sqlalchemy import func, insert, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from scripts.hermes_notice_receiver import LocalFeedReader, UnavailableError, _read_window
+from sqlalchemy import delete, event, func, insert, select, text, update
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
@@ -29,6 +38,7 @@ from app.modules.analytics.operations import (
 )
 from app.modules.analytics.operations_models import (
     BusinessDailyCount,
+    BusinessDailyCountContribution,
     BusinessOperationsHeartbeat,
     BusinessOperatorMessage,
     BusinessTelegramDelivery,
@@ -59,7 +69,7 @@ async def s07_sessions() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     try:
         async with engine.connect() as connection:
             assert await connection.scalar(text("SELECT current_database()")) == "e23_s07_tests"
-            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "e23s07t001"
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "e23ret001"
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()
@@ -68,7 +78,242 @@ async def s07_sessions() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 NOW = datetime(2026, 6, 1, 7, tzinfo=UTC)
 
 
+@pytest.fixture
+async def hermes_feed_engine(s07_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncEngine]:
+    engine = s07_sessions.kw["bind"]
+    assert isinstance(engine, AsyncEngine)
+    try:
+        yield engine
+    finally:
+        async with s07_sessions.begin() as session:
+            await session.execute(
+                delete(BusinessOperatorMessage).where(BusinessOperatorMessage.message_key.like("s07-feed-test:%"))
+            )
+
+
+async def test_hermes_notice_feed_reads_only_bounded_typed_notices(
+    s07_sessions: async_sessionmaker[AsyncSession], hermes_feed_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.analytics import operator_notice_feed as feed
+
+    engine = hermes_feed_engine
+    now = NOW + timedelta(days=10)
+    monkeypatch.setattr(feed, "_now", lambda: now)
+    start = now - timedelta(hours=12)
+    same_time = now - timedelta(minutes=10)
+
+    async def seed(key: str, code: str, kind: str, when: datetime) -> None:
+        async with s07_sessions.begin() as session:
+            session.add(
+                BusinessOperatorMessage(
+                    message_key=f"s07-feed-test:{key}",
+                    code=code,
+                    kind=kind,
+                    created_at=when,
+                    payload={"account_id": "private-account", "billing": "private-billing", "report": "private-report"},
+                )
+            )
+
+    await seed("private-key-a", "projector_stale", "opened", same_time)
+    await seed("private-key-b", "projection_backlog", "resolved", same_time)
+    await seed("private-key-c", "projection_backlog", "opened", same_time)
+    await seed("private-key-duplicate", "projection_backlog", "opened", same_time)
+    await seed("excluded-reminder", "projector_stale", "reminder", same_time)
+    await seed("excluded-digest", "daily_digest", "digest", same_time)
+    await seed("excluded-code", "private-unknown", "opened", same_time)
+    await seed("excluded-activation", "projector_stale", "opened", start)
+    await seed("excluded-expired", "projector_stale", "opened", now - timedelta(hours=24))
+    await seed("excluded-future", "projector_stale", "resolved", now + timedelta(seconds=1))
+
+    statements: list[str] = []
+    attempt_write = False
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute", retval=True)
+    def inspect_sql(
+        _conn: Connection,
+        _cursor: Any,
+        statement: str,
+        parameters: Any,
+        _context: ExecutionContext | None,
+        _executemany: bool,
+    ) -> tuple[str, Any]:
+        statements.append(statement)
+        if attempt_write and statement.startswith("SELECT"):
+            return "UPDATE business_operator_messages SET kind = kind WHERE FALSE", ()
+        return statement, parameters
+
+    disabled = await feed.read_operator_notice_page(engine, active_since=start, limit=1)
+    assert disabled.model_dump(mode="json") == {"status": "disabled", "notices": [], "next_cursor": None}
+    assert statements == []
+    monkeypatch.setattr(settings, "BUSINESS_HERMES_NOTICE_FEED_ENABLED", True)
+
+    first = await feed.read_operator_notice_page(engine, active_since=start, limit=1)
+    assert first.status == "ok"
+    assert [(row.code, row.kind) for row in first.notices] == [("projection_backlog", "opened")]
+    assert first.next_cursor is not None
+    assert first.next_cursor.expires_at == now + timedelta(minutes=5)
+    assert first.notices[0].expires_at == same_time + timedelta(hours=24)
+    assert len(statements) == 3
+    assert "message_key" not in statements[-1] and "payload" not in statements[-1]
+    resume = feed.OperatorNoticeCursor.model_validate_json(first.next_cursor.model_dump_json())
+
+    # A row committed behind the cursor after page one is visible on a fresh poll, not this traversal.
+    await seed("private-late-key", "career_provider_degraded", "opened", same_time - timedelta(seconds=1))
+    monkeypatch.setattr(feed, "_now", lambda: now + timedelta(seconds=2))
+    second = await feed.read_operator_notice_page(engine, active_since=start, limit=2, cursor=resume)
+    assert [(row.code, row.kind) for row in second.notices] == [
+        ("projection_backlog", "resolved"),
+        ("projector_stale", "opened"),
+    ]
+    assert second.next_cursor is None
+    monkeypatch.setattr(feed, "_now", lambda: now)
+    restarted = await feed.read_operator_notice_page(engine, active_since=start)
+    assert restarted.notices[0].code == "career_provider_degraded"
+    assert restarted.notices[1:] == first.notices + second.notices
+    assert len({row.notice_id for row in restarted.notices}) == 4
+    assert all(len(row.notice_id) == 64 for row in restarted.notices)
+    assert set(first.model_dump(mode="json")["notices"][0]) == {"notice_id", "code", "kind", "created_at", "expires_at"}
+    assert "private-" not in first.model_dump_json() + restarted.model_dump_json()
+
+    ttl_boundary = await feed.read_operator_notice_page(engine, active_since=now - timedelta(days=2))
+    assert all(row.created_at > now - timedelta(hours=24) for row in ttl_boundary.notices)
+    assert first.next_cursor is not None
+    with pytest.raises(ValueError, match="scope"):
+        await feed.read_operator_notice_page(
+            engine, active_since=start + timedelta(seconds=1), cursor=first.next_cursor
+        )
+    with pytest.raises(ValueError, match="limit"):
+        await feed.read_operator_notice_page(engine, active_since=start, limit=101)
+    with pytest.raises(ValueError, match="timezone"):
+        await feed.read_operator_notice_page(engine, active_since=start.replace(tzinfo=None))
+
+    expired_at = first.next_cursor.expires_at
+    monkeypatch.setattr(feed, "_now", lambda: expired_at)
+    with pytest.raises(ValueError, match="expired"):
+        await feed.read_operator_notice_page(engine, active_since=start, cursor=first.next_cursor)
+
+    attempt_write = True
+    try:
+        with pytest.raises(DBAPIError) as err:
+            await feed.read_operator_notice_page(engine, active_since=start)
+        assert getattr(err.value.orig, "sqlstate", None) == "25006"
+    finally:
+        attempt_write = False
+
+
+async def test_hermes_reader_command_serves_receiver_with_only_column_grants(
+    hermes_feed_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    # The disposable cluster maps this runner's OS identity to the unprivileged role by peer auth.
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    keys = [start + timedelta(microseconds=i) for i in range(1, 53)]
+    async with hermes_feed_engine.begin() as conn:
+        await conn.execute(text("CREATE ROLE archemap_hermes_notice LOGIN NOINHERIT CONNECTION LIMIT 2"))
+        await conn.execute(text("GRANT CONNECT ON DATABASE e23_s07_tests TO archemap_hermes_notice"))
+        await conn.execute(text("GRANT USAGE ON SCHEMA public TO archemap_hermes_notice"))
+        await conn.execute(text("REVOKE TEMPORARY ON DATABASE e23_s07_tests FROM PUBLIC"))
+        await conn.execute(
+            text("GRANT SELECT (created_at, code, kind) ON public.business_operator_messages TO archemap_hermes_notice")
+        )
+        seed_rows = [(key, "projection_backlog", "opened") for key in keys]
+        seed_rows.extend(
+            [
+                (start, "projection_backlog", "opened"),
+                (start - timedelta(seconds=1), "projection_backlog", "opened"),
+                (keys[0], "projection_backlog", "opened"),
+                (keys[0], "projection_backlog", "reminder"),
+                (keys[0], "unknown", "opened"),
+            ]
+        )
+        await conn.execute(
+            insert(BusinessOperatorMessage),
+            [
+                {
+                    "message_key": f"s07-feed-test:private-reader-row-{i}",
+                    "created_at": key,
+                    "code": code,
+                    "kind": kind,
+                    "payload": {"secret_marker": "private-reader-payload"},
+                }
+                for i, (key, code, kind) in enumerate(seed_rows)
+            ],
+        )
+
+    socket = os.environ["E23_S07_DISPOSABLE"]
+    role = create_async_engine(
+        f"postgresql+asyncpg://archemap_hermes_notice@/e23_s07_tests?host={socket}", poolclass=NullPool
+    )
+    try:
+        for denied_sql in (
+            "SELECT payload FROM public.business_operator_messages",
+            "SELECT message_key FROM public.business_operator_messages",
+            "SELECT * FROM public.business_events",
+            "UPDATE public.business_operator_messages SET kind = 'resolved'",
+            "CREATE TEMP TABLE forbidden_temp (id integer)",
+        ):
+            async with role.connect() as conn:
+                assert await conn.scalar(text("SELECT current_user")) == "archemap_hermes_notice"
+                with pytest.raises(DBAPIError) as err:
+                    await conn.execute(text(denied_sql))
+                assert getattr(err.value.orig, "sqlstate", None) == "42501"
+    finally:
+        await role.dispose()
+
+    adapter = tmp_path / "reader"
+    configured_activation = start.astimezone(timezone(timedelta(hours=3))).isoformat()
+    command = [
+        "/usr/bin/env",
+        "-i",
+        "APP_DEBUG=invalid-application-config",
+        "DATABASE_URL=invalid-application-dsn",
+        "BUSINESS_HERMES_NOTICE_FEED_ENABLED=true",
+        # The wire uses UTC; config may represent the same exact instant with another offset.
+        f"BUSINESS_HERMES_NOTICE_FEED_ACTIVE_SINCE={configured_activation}",
+        f"BUSINESS_HERMES_NOTICE_FEED_DB_SOCKET={socket}",
+        "BUSINESS_HERMES_NOTICE_FEED_DB_NAME=e23_s07_tests",
+        sys.executable,
+        "-I",
+        "-m",
+        "app.modules.analytics.hermes_notice_feed_reader",
+    ]
+    adapter.write_text(f"#!/bin/sh\nexec {shlex.join(command)}\n", encoding="ascii")
+    adapter.chmod(0o700)
+    reader = LocalFeedReader(adapter)
+    first_page = await asyncio.to_thread(reader.read, start, None)
+    assert len(first_page) < 32 * 1024 and b"private-reader" not in first_page
+    assert b'"next_cursor":{' in first_page
+
+    notices = await asyncio.to_thread(_read_window, reader, start)
+    assert notices is not None and [notice.key for notice in notices] == [
+        (key, "projection_backlog", "opened") for key in keys
+    ]
+    with pytest.raises(UnavailableError):
+        await asyncio.to_thread(reader.read, start - timedelta(microseconds=1), None)
+
+    async with hermes_feed_engine.begin() as conn:
+        await conn.execute(text("LOCK TABLE public.business_operator_messages IN ACCESS EXCLUSIVE MODE"))
+        process = await asyncio.create_subprocess_exec(
+            str(adapter), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        try:
+            wire = f'{{"active_since":"{start.isoformat()}","limit":50,"cursor":null}}'.encode("ascii")
+            stdout, stderr = await asyncio.wait_for(process.communicate(wire), timeout=4.8)
+            assert (process.returncode, stdout, stderr) == (2, b"", b"")
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+
 async def _seed(session: AsyncSession, event: BusinessEventInput, *, recorded_at: datetime) -> None:
+    if event.event_type in {EventType.REGISTRATION_COMPLETED, EventType.ACCOUNT_VERIFIED}:
+        await session.execute(
+            text("""
+            INSERT INTO users (id, email, hashed_password, is_active, is_superuser)
+            VALUES (:id, :email, '!', true, false) ON CONFLICT (id) DO NOTHING
+        """),
+            {"id": event.entity_id, "email": f"{event.entity_id}@example.invalid"},
+        )
     await emit_business_event(session, event, recorded_at=recorded_at)
 
 
@@ -98,6 +343,7 @@ async def test_atomic_projection_fences_replay_and_digest_pins_moscow_window(
         await uncommitted.rollback()
     async with s07_sessions.begin() as session:
         assert await session.scalar(select(func.count()).select_from(BusinessDailyCount)) == 0
+        assert await session.scalar(select(func.count()).select_from(BusinessDailyCountContribution)) == 0
         assert await session.scalar(select(func.count()).select_from(BusinessOperationsHeartbeat)) == 0
         claim = await claim_outbox(session, now=NOW, lease_seconds=10)
         assert claim is not None
@@ -135,6 +381,7 @@ async def test_atomic_projection_fences_replay_and_digest_pins_moscow_window(
             ],
         }
         assert await session.scalar(select(func.sum(BusinessDailyCount.event_count))) == 3
+        assert await session.scalar(select(func.count()).select_from(BusinessDailyCountContribution)) == 3
 
 
 async def test_in_window_exhausted_projection_defers_digest_and_alerts_backlog(
@@ -509,3 +756,23 @@ async def test_telegram_cancelled_runner_and_invalid_message_never_replay(
         invalid = await session.get(BusinessTelegramDelivery, invalid_key)
         assert old is not None and old.status == DeliveryStatus.INDETERMINATE
         assert invalid is not None and invalid.status == DeliveryStatus.INVALID_MESSAGE
+
+        def downgrade_telegram_revision(db: Connection) -> None:
+            # Invoke the historical guard itself: an Alembic downgrade from
+            # current head now stops earlier at the used retention proof guard.
+            config = Config("alembic.ini")
+            config.set_main_option("path_separator", "os")
+            revision = ScriptDirectory.from_config(config).get_revision("e23s07t001")
+            assert revision is not None
+            with Operations.context(MigrationContext.configure(db)):
+                revision.module.downgrade()
+
+        with pytest.raises(RuntimeError, match="refusing downgrade of used S07 Telegram delivery fences"):
+            async with session.begin_nested():
+                await (await session.connection()).run_sync(downgrade_telegram_revision)
+        assert (
+            await session.scalar(
+                select(BusinessTelegramDelivery.status).where(BusinessTelegramDelivery.message_key == invalid_key)
+            )
+            == DeliveryStatus.INVALID_MESSAGE
+        )

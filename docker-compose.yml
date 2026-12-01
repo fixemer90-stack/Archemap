@@ -38,6 +38,7 @@ services:
       - "8000:8000"
     environment:
       BUSINESS_MONITORING_ENABLED: ${BUSINESS_MONITORING_ENABLED:-false}
+      CHECKOUT_ENABLED: ${CHECKOUT_ENABLED:-false}
       DATABASE_URL: postgresql+asyncpg://astrotype:astrotype@postgres:5432/astrotype
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/1

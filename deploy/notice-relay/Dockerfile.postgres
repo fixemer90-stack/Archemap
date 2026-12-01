@@ -1,0 +1,5 @@
+ARG POSTGRES_BASE
+FROM ${POSTGRES_BASE}
+# No new PostgreSQL entrypoint, packages, policy or credentials.
+RUN addgroup -g 47023 notice_socket \
+    && adduser -D -H -u 47023 -G notice_socket -s /sbin/nologin notice_reader

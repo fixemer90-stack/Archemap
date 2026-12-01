@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { PublicAnalytics } from "@/components/analytics/public-analytics";
-import { ArrowRight, CheckCircle2, MoonStar, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  MoonStar,
+  Send,
+  Sparkles,
+} from "lucide-react";
 
 import {
   ProductSurfaceCard,
@@ -39,8 +45,8 @@ function ReportPreview() {
       className="space-y-5 border-accent-gold bg-overlay"
       data-product-surface-preview="illustrative"
     >
-      <div className="flex items-center justify-between gap-4">
-        <div>
+      <div className="flex items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
           <p className="text-xs uppercase tracking-[0.28em] text-link">
             Пример структуры
           </p>
@@ -48,7 +54,7 @@ function ReportPreview() {
             Как выглядит личный портрет
           </h2>
         </div>
-        <MoonStar className="h-8 w-8 text-accent-gold" />
+        <MoonStar className="h-7 w-7 shrink-0 text-accent-gold sm:h-8 sm:w-8" />
       </div>
       <p className="text-sm leading-6 text-text-secondary">
         Это демонстрационный фрагмент интерфейса, а не готовый отчёт конкретного
@@ -86,18 +92,25 @@ function ReportPreview() {
 export default function HomePage() {
   return (
     <ProductSurfaceShell>
-      <header className="mb-7 flex items-center justify-between rounded-full border border-border-default bg-surface-subtle px-5 py-3 backdrop-blur-xl">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[24px] border border-border-default bg-surface-subtle px-3 py-2 sm:mb-7 sm:rounded-full sm:px-5 sm:py-3 sm:backdrop-blur-xl">
         <Link
           href="/"
           className="font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary"
         >
           Astrotype
         </Link>
-        <nav className="flex items-center gap-2">
-          <Button variant="ghost" asChild className="text-text-secondary">
+        <nav
+          aria-label="Вход и регистрация"
+          className="flex flex-wrap items-center gap-1 sm:gap-2"
+        >
+          <Button
+            variant="ghost"
+            asChild
+            className="text-text-secondary max-sm:min-h-11 max-sm:min-w-11 max-sm:px-2"
+          >
             <a href="/login">Войти</a>
           </Button>
-          <Button asChild>
+          <Button asChild className="max-sm:min-h-11 max-sm:px-3">
             <a href="/register">Регистрация</a>
           </Button>
         </nav>
@@ -148,7 +161,7 @@ export default function HomePage() {
         <section className="grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
           <ProductSurfaceCard className="space-y-4">
             <SurfaceEyebrow>Что вы получаете</SurfaceEyebrow>
-            <h2 className="font-[family-name:var(--font-cormorant)] text-4xl font-semibold text-text-primary">
+            <h2 className="font-[family-name:var(--font-cormorant)] text-[clamp(1.5rem,7vw,2.25rem)] font-semibold text-text-primary sm:text-4xl">
               Отчёт, к которому можно возвращаться
             </h2>
             <p className="text-sm leading-7 text-text-secondary">
@@ -172,6 +185,25 @@ export default function HomePage() {
           </ProductSurfaceCard>
         </section>
       </div>
+      <footer
+        aria-label="Ссылки Astrotype"
+        className="mt-8 border-t border-border-default py-4"
+      >
+        <Button
+          variant="ghost"
+          asChild
+          className="min-h-11 text-text-secondary"
+        >
+          <a
+            href="https://t.me/bezpolisa"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Send aria-hidden="true" className="h-4 w-4" />
+            Канал автора в Telegram
+          </a>
+        </Button>
+      </footer>
       <PublicAnalytics />
     </ProductSurfaceShell>
   );

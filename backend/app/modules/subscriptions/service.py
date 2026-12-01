@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationError
 from app.modules.authorization.service import AccountTierService, EntitlementsService
+from app.modules.billing.checkout import require_checkout_enabled
 from app.modules.catalog.service import CatalogService, SubscriptionPlanDefinition
 from app.modules.payments.service import PaymentsService
 from app.modules.subscriptions.models import Subscription, SubscriptionEvent, SubscriptionPlan
@@ -139,6 +140,7 @@ class SubscriptionsService:
         )
 
     async def create_checkout(self, *, user_id: UUID, plan_code: str, return_url: str) -> CheckoutResult:
+        require_checkout_enabled()
         definition = CatalogService().get_subscription_plan(plan_code)
         plan = await self._ensure_plan(definition)
         subscription = await self.repository.create_subscription(

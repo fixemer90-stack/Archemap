@@ -8,6 +8,11 @@ import { expect, test } from "./support/test";
 
 const longName = "Александра".repeat(10);
 const longPlace = "Константинополь".repeat(8);
+const birthDataRefinement =
+  process.env.PLAYWRIGHT_E24_BIRTH_DATA_REFINEMENT ?? "on";
+if (birthDataRefinement !== "on" && birthDataRefinement !== "off") {
+  throw new Error("PLAYWRIGHT_E24_BIRTH_DATA_REFINEMENT must be on or off");
+}
 
 async function fitsViewport(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -128,52 +133,76 @@ for (const width of [320, 390]) {
       await fitsViewport(page);
     });
 
-    test("birth-data review keeps old and new values readable without spilling", async ({
-      page,
-    }) => {
-      const state = await mockSettingsApi(page);
-      await page.route("**/api/v1/profiles/geocode?*", (route) =>
-        route.fulfill({
-          json: {
-            items: [
-              {
-                display_name: longPlace,
-                latitude: 52.52,
-                longitude: 13.405,
-                city: "Берлин",
-                country: "Германия",
-                timezone: "Europe/Berlin",
-                selection_token: "signed-place",
-              },
-            ],
-          },
-        }),
-      );
-      await page.goto("/settings");
-      await page.getByRole("button", { name: "Уточнить данные" }).click();
-      await page
-        .getByLabel("Начните вводить город и выберите подсказку")
-        .fill("Берлин");
-      await page.getByRole("button", { name: longPlace }).click();
-      await page.getByRole("button", { name: "Проверить изменения" }).click();
-      await expect(page.getByText("Было", { exact: true })).toBeVisible();
-      await expect(page.getByText("Стало", { exact: true })).toBeVisible();
-      const newPlace = page.getByText(longPlace, { exact: true });
-      await fitsText(newPlace);
-      expect((await newPlace.boundingBox())?.width).toBeGreaterThan(width / 2);
-      const oldPlace = await page
-        .getByText("Москва, Россия", { exact: true })
-        .boundingBox();
-      expect((await newPlace.boundingBox())?.y).toBeGreaterThanOrEqual(
-        (oldPlace?.y ?? 0) + (oldPlace?.height ?? 0),
-      );
-      const confirm = page.getByRole("button", {
-        name: "Сохранить и обновить расчёт",
-      });
-      await touchTarget(confirm);
-      await fitsViewport(page);
-      expect(state.refinementWrites).toBe(0);
-    });
+    test(
+      birthDataRefinement === "on"
+        ? "birth-data review keeps old and new values readable without spilling"
+        : "birth-data review is absent when the build flag is off",
+      async ({ page }) => {
+        const state = await mockSettingsApi(page);
+        const edit = page.getByRole("button", { name: "Уточнить данные" });
+        if (birthDataRefinement === "off") {
+          await page.goto("/settings");
+          await expect(page.getByLabel("Имя", { exact: true })).toHaveValue(
+            "Алина",
+          );
+          await expect(
+            page.getByRole("heading", { name: "Данные рождения" }),
+          ).toHaveCount(0);
+          await expect(edit).toHaveCount(0);
+          await fitsViewport(page);
+          expect(state.refinementWrites).toBe(0);
+          return;
+        }
+
+        await page.route("**/api/v1/profiles/geocode?*", (route) =>
+          route.fulfill({
+            json: {
+              items: [
+                {
+                  display_name: longPlace,
+                  latitude: 52.52,
+                  longitude: 13.405,
+                  city: "Берлин",
+                  country: "Германия",
+                  timezone: "Europe/Berlin",
+                  selection_token: "signed-place",
+                },
+              ],
+            },
+          }),
+        );
+        await page.goto("/settings");
+        await expect(
+          edit,
+          "The E24 review fixture needs a build with NEXT_PUBLIC_BIRTH_DATA_REFINEMENT_ENABLED=true",
+        ).toBeVisible();
+        await edit.click();
+        await page
+          .getByLabel("Начните вводить город и выберите подсказку")
+          .fill("Берлин");
+        await page.getByRole("button", { name: longPlace }).click();
+        await page.getByRole("button", { name: "Проверить изменения" }).click();
+        await expect(page.getByText("Было", { exact: true })).toBeVisible();
+        await expect(page.getByText("Стало", { exact: true })).toBeVisible();
+        const newPlace = page.getByText(longPlace, { exact: true });
+        await fitsText(newPlace);
+        expect((await newPlace.boundingBox())?.width).toBeGreaterThan(
+          width / 2,
+        );
+        const oldPlace = await page
+          .getByText("Москва, Россия", { exact: true })
+          .boundingBox();
+        expect((await newPlace.boundingBox())?.y).toBeGreaterThanOrEqual(
+          (oldPlace?.y ?? 0) + (oldPlace?.height ?? 0),
+        );
+        const confirm = page.getByRole("button", {
+          name: "Сохранить и обновить расчёт",
+        });
+        await touchTarget(confirm);
+        await fitsViewport(page);
+        expect(state.refinementWrites).toBe(0);
+      },
+    );
 
     test("billing checkout stays reachable and a paused request does not navigate", async ({
       page,

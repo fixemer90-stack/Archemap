@@ -99,11 +99,10 @@ for (const theme of ["light", "dark"] as const) {
         await expect(page.getByText(/Отчёт поставлен в очередь/)).toBeVisible();
       }
       await expect(page.getByText(/Unhandled mock route/)).toHaveCount(0);
-      if (surface.key.includes("report")) {
-        await page.addStyleTag({
-          content: "nextjs-portal { visibility: hidden !important; }",
-        });
-      }
+      // Next's dev indicator is not part of the application surface.
+      await page.addStyleTag({
+        content: "nextjs-portal { visibility: hidden !important; }",
+      });
       await expect(page).toHaveScreenshot(`${surface.key}-${theme}.png`, {
         animations: "disabled",
         caret: "initial",

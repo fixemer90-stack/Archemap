@@ -4,6 +4,8 @@ Description=Read back Astrotype E23 retention watermark (%i)
 [Service]
 Type=oneshot
 DynamicUser=yes
+RuntimeDirectory=astrotype-e23-check-%i
+RuntimeDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

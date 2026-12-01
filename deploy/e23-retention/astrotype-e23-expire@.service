@@ -4,6 +4,8 @@ Description=Astrotype E23 expiry (%i)
 [Service]
 Type=oneshot
 DynamicUser=yes
+RuntimeDirectory=astrotype-e23-expire-%i
+RuntimeDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -212,7 +212,7 @@ export default function DashboardPage() {
           </>
         }
         lead={
-          primaryProfile ? (
+          loading || primaryProfile ? (
             <>
               Продолжите с последнего личного портрета или откройте другой
               профиль. Кабинет хранит путь от данных рождения к готовому отчёту.
@@ -227,9 +227,34 @@ export default function DashboardPage() {
         aside={
           <ProductSurfaceCard className="space-y-5 border-accent-gold bg-surface-subtle">
             <SurfaceEyebrow>
-              {primaryProfile ? "Последний отчёт" : "Первый шаг"}
+              {loading
+                ? "Мои отчёты"
+                : primaryProfile
+                  ? "Последний отчёт"
+                  : "Первый шаг"}
             </SurfaceEyebrow>
-            {primaryProfile ? (
+            {/* Keep the report card's rows in flow until we know whether a profile exists. */}
+            {loading ? (
+              <>
+                <p
+                  role="status"
+                  className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary"
+                >
+                  Загрузка…
+                </p>
+                <div aria-hidden="true" className="space-y-2">
+                  <div className="h-5 w-32 rounded bg-surface-raised" />
+                  <div className="h-5 w-24 rounded bg-surface-raised" />
+                </div>
+                <Button
+                  disabled
+                  className="h-auto min-h-11 w-full whitespace-normal text-center"
+                >
+                  Открыть отчёт
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </>
+            ) : primaryProfile ? (
               <>
                 <h2 className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary">
                   {primaryProfile.name || "Без имени"}
@@ -278,7 +303,12 @@ export default function DashboardPage() {
         }
       >
         <SurfaceActionRow>
-          {primaryProfile ? (
+          {loading ? (
+            <Button disabled size="lg">
+              Продолжить чтение
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          ) : primaryProfile ? (
             <Button asChild size="lg">
               <Link href={`/report/v2/${primaryProfile.id}`}>
                 Продолжить чтение

@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { observedOverview } from "./support/admin-business-fixtures";
 import { mockCareerApi } from "./support/mock-career";
 import { mockSettingsApi } from "./support/mock-settings";
+import { mockThemeMatrixApi } from "./support/mock-theme";
 import { expect, test } from "./support/test";
 
 const longName = "Александра".repeat(10);
@@ -84,6 +85,46 @@ for (const width of [320, 390]) {
       const action = page.getByRole("link", { name: "Открыть отчёт" });
       await touchTarget(action);
       await expect(action).toHaveAttribute("href", "/report/v2/profile-1");
+      await fitsViewport(page);
+    });
+
+    test("dashboard keeps the hero actions and Plus card in place while the profile loads", async ({
+      page,
+    }) => {
+      await mockThemeMatrixApi(page);
+      let releaseProfile!: () => void;
+      const profilePending = new Promise<void>((resolve) => {
+        releaseProfile = resolve;
+      });
+      await page.route("**/api/v1/profiles", async (route) => {
+        await profilePending;
+        await route.fallback();
+      });
+      const billingAction = page
+        .locator('[data-product-surface="hero"]')
+        .getByRole("link", { name: "Оплата и доступ" });
+      const plus = page.getByRole("region", { name: "Статус Plus" });
+      let pending: (number | undefined)[];
+      try {
+        await page.goto("/dashboard");
+        await expect(
+          page.getByRole("heading", { name: "Plus активен", exact: true }),
+        ).toBeVisible();
+        await expect(billingAction).toBeVisible();
+        pending = [
+          (await billingAction.boundingBox())?.y,
+          (await plus.boundingBox())?.y,
+        ];
+      } finally {
+        releaseProfile();
+      }
+      await expect(
+        page.getByRole("link", { name: "Открыть отчёт" }),
+      ).toHaveAttribute("href", "/report/v2/profile-1");
+      expect([
+        (await billingAction.boundingBox())?.y,
+        (await plus.boundingBox())?.y,
+      ]).toEqual(pending);
       await fitsViewport(page);
     });
 

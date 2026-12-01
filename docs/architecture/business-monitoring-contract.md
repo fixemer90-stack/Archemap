@@ -62,7 +62,7 @@ First-party collector binds to authenticated owner, accepts only UI subset, vali
 | Approved privacy/consent policy/version and publication | Not supplied; external OFF                                                                                                              |
 | Retention and deletion enforcement                      | Internal policy decided; role, schedule, copy inventory and replay acceptance pending. External retention and legal basis are separate. |
 | Business administrator                                  | Existing server-superuser policy; no automatic role assignment                                                                          |
-| Telegram bot/chat and permitted recipients              | Existing Hermes bot and home chat selected; delivery not accepted, outbound OFF, no Hermes secrets on application host.                 |
+| Telegram bot/chat and permitted recipients              | Dedicated private E23 channel via existing Hermes bot; no home-chat fallback. Channel and delivery pending; outbound OFF, no Hermes secrets on application host.                 |
 | Budget, incident thresholds and escalation owner        | Proposed defaults only; no automatic paid retry or service cutoff                                                                       |
 | LIVE merchant/renewal/refund readiness                  | Separate payment acceptance remains open                                                                                                |
 

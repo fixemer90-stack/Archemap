@@ -1,5 +1,32 @@
 import { expect, test } from "@playwright/test";
 
+import { mockThemeMatrixApi } from "./support/mock-theme";
+
+for (const width of [390, 820, 1024]) {
+  test(`billing keeps its full hero heading visible at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1180 });
+    await mockThemeMatrixApi(page);
+    await page.goto("/billing");
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toHaveText(
+      "Статус аккаунта и доступ к специализированным отчётам",
+    );
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const headingFits = await heading.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const bounds = element.getBoundingClientRect();
+      return [...range.getClientRects()].every(
+        (rect) =>
+          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1,
+      );
+    });
+    expect(headingFits).toBe(true);
+  });
+}
+
 for (const width of [
   320, 360, 390, 430, 639, 640, 641, 768, 820, 1023, 1024, 1025, 1440,
 ]) {

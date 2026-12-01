@@ -46,7 +46,7 @@ async function reportReady(page: Page) {
     page.getByRole("heading", { name: "Здравствуйте, Алина", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByText("Ваш внутренний рисунок", { exact: true }),
+    page.getByRole("heading", { name: "Ваш внутренний рисунок", exact: true }),
   ).toBeVisible();
   await expect(
     page.locator('[data-chart-fill="balance"]').first(),

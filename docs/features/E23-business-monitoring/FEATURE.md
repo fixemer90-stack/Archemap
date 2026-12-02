@@ -72,7 +72,7 @@
 | [S07](./S07-aggregation-alerts.md)          | Aggregation, digest и alerts (T07)                       | 🟡 Hermes-цепочка и откат проверены в изоляции; приватный маршрут, развёртывание и получение в чате открыты           |
 | [S08](./S08-yandex-conversion-export.md)    | Gated initial LIVE conversion export (T08)               | 🟡 Проверено с mock HTTP; реальная обработка конверсии Яндексом и review открыты                                      |
 | [S09](./S09-cost-coverage-backfill.md)      | Cost coverage и controlled projection backfill (T09)     | 🟡 Локальные проверки стоимости и backfill прошли; актуальная production-сверка и review открыты                      |
-| [S10](./S10-verification-rollout.md)        | Integrated verification и rollout (T10)                  | 🟡 Отдельная выкладка S05 и ролевой smoke приняты; `e23ret001`, retention, внутренний сбор и итоговая приёмка открыты |
+| [S10](./S10-verification-rollout.md) | Integrated verification и rollout (T10) | 🟡 S05 и проверка доступа приняты; внутренний сбор и итоговая приёмка открыты. Очистка E23-OPT-01 опциональна. |
 
 ## Feature acceptance
 
@@ -83,7 +83,7 @@
 ## What remains before closure
 
 1. **Сверить доменные KPI и их представление.** Live RBAC (`401`/`403`/`200 no-store`) и карточка счётчика приняты. Остаются [сверка с каноническими источниками и нагрузка на целевой схеме](./S04-business-overview-api.md), а также серверная проверка недоступных, устаревших, оценочных и неизвестных значений [в интерфейсе](./S06-business-dashboard.md).
-2. **Accept internal recording independently.** The owner approved retention and named the operator. Rehearse and read back the [retention and restore procedure](./retention-restore-runbook.md) with the actual roles, schedule and backup inventory before running the [recording go/no-go checklist](./S10-verification-rollout.md#internal-recording-gono-go). Start coverage only after capture is verified; report D7 from a complete seven-day window, not from historical guesses or an incomplete cohort.
+2. **Включить и принять внутренний сбор.** Следовать [плану запуска](production-activation.md) и [критериям S10](S10-verification-rollout.md#internal-recording-gono-go). Фиксировать покрытие только от проверенного начала сбора. **Автоматическая очистка — опциональное требование E23-OPT-01**, не условие включения: [регламент](retention-restore-runbook.md). D7 принимается отдельно после созревания когорты.
 3. **Вести внешние интеграции отдельно.** Для Telegram назначение — отдельный закрытый канал алертов E23 через существующего бота Hermes. Канал ещё не создан или не подтверждён; домашний чат не используется. Нужны приватный маршрут, повторная проверка прав на целевой ревизии, отдельное окно для установки, независимый таймер и подтверждённая доставка тревоги и восстановления без дублей. Браузерная Яндекс Метрика отложена по решению сохранить текущие URL; экспорт S08 отдельно не разрешён. Если вернёмся к ним, понадобятся отдельная приёмка, изолированный публичный origin для SDK и подтверждение обработки офлайн-конверсии для S08.
 4. **Закрыть источники и сверку.** Завершить канонические факты продлений, отмен и возвратов в S03. Для S09 подтвердить покрытие расходов на живых данных; не запускать исторический backfill по результатам локального теста.
 

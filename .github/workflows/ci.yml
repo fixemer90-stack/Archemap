@@ -191,13 +191,13 @@ jobs:
         run: >-
           npm run test:e2e --
           --project=chromium-desktop --project=chromium-mobile
-          --grep '\b(?:e24-protected-product-mobile|e24-report-readers|landing-telegram|mobile-shell|mobile-web)\.spec\.ts\b'
+          --grep '\b(?:e24-protected-product-mobile|e24-report-readers|e24-text-accessibility|landing-telegram|mobile-shell|mobile-web)\.spec\.ts\b'
         working-directory: frontend
 
       - name: Run remaining Chromium browser regressions
         run: >-
           npm run test:e2e --
-          --grep-invert '\b(?:e24-protected-product-mobile|e24-report-readers|landing-telegram|mobile-shell|mobile-web)\.spec\.ts\b'
+          --grep-invert '\b(?:e24-protected-product-mobile|e24-report-readers|e24-text-accessibility|landing-telegram|mobile-shell|mobile-web)\.spec\.ts\b'
         working-directory: frontend
 
       - name: Run E23 analytics privacy browser checks

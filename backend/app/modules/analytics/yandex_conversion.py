@@ -380,6 +380,8 @@ async def refresh_upload_status(
         current = _result(row)
         if (
             row.counter_id != config.destination.counter_id
+            or row.target != config.destination.target
+            or row.policy_version != config.policy_version
             or current.upload_id is None
             or current.upload_phase in _TERMINAL_PHASES
         ):

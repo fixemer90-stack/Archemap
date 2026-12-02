@@ -544,6 +544,38 @@ async def test_durable_fence_blocks_concurrent_and_crashed_senders(
         )
 
 
+@pytest.mark.usefixtures("export_env")
+@pytest.mark.parametrize(
+    "setting,new_value",
+    [
+        ("COUNTER_ID", "124"),
+        ("TARGET", "other_goal"),
+        ("POLICY_VERSION", "approved-v2"),
+    ],
+)
+async def test_readback_does_not_contact_provider_for_another_approval(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, setting: str, new_value: str
+) -> None:
+    event_id, _, _ = await _purchase(sessions, monkeypatch)
+    async with sessions.begin() as session:
+        await session.execute(text("SET LOCAL synchronous_commit = on"))
+        session.add(
+            YandexConversionExport(
+                event_id=event_id,
+                status="upload_received",
+                counter_id=123,
+                target="plus_initial_purchase",
+                policy_version="approved-v1",
+                upload_id=1234,
+                upload_phase=UploadPhase.UPLOADED,
+            )
+        )
+    monkeypatch.setenv(f"YANDEX_METRICA_EXPORT_{setting}", new_value)
+    assert await refresh_upload_status(event_id, sessions=sessions, mock_transport=httpx.MockTransport(_no_http)) == (
+        ExportResult("upload_received", upload_id=1234, upload_phase=UploadPhase.UPLOADED)
+    )
+
+
 async def _bind_for_purchase(
     sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, owner: UUID, occurred_at: datetime
 ) -> None:

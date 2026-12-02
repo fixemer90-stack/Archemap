@@ -183,8 +183,21 @@ jobs:
         run: npm test -- --coverage
         working-directory: frontend
 
-      - name: Run Career browser smoke
-        run: npm run test:e2e
+      - name: Run E24 Chromium mobile regressions
+        env:
+          BACKEND_URL: http://127.0.0.1:9
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:9
+          PLAYWRIGHT_E24_BIRTH_DATA_REFINEMENT: "on"
+        run: >-
+          npm run test:e2e --
+          --project=chromium-desktop --project=chromium-mobile
+          --grep '\b(?:e24-protected-product-mobile|e24-report-readers|landing-telegram|mobile-shell|mobile-web)\.spec\.ts\b'
+        working-directory: frontend
+
+      - name: Run remaining Chromium browser regressions
+        run: >-
+          npm run test:e2e --
+          --grep-invert '\b(?:e24-protected-product-mobile|e24-report-readers|landing-telegram|mobile-shell|mobile-web)\.spec\.ts\b'
         working-directory: frontend
 
       - name: Run E23 analytics privacy browser checks

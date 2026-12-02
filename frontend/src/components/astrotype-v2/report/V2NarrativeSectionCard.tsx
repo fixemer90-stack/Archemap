@@ -32,7 +32,7 @@ export function V2NarrativeSectionCard({
         </div>
       </div>
 
-      <div className="grid max-w-[108ch] gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:items-start">
+      <div className="grid max-w-[108ch] gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:items-start xl:max-w-none">
         <div
           className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary`}
         >

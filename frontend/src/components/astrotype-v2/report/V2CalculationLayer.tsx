@@ -29,11 +29,11 @@ export function V2CalculationLayer({ layer }: V2CalculationLayerProps) {
         </h2>
         <V2KeyIndicators indicators={layer.keyIndicators} />
       </header>
-      <div className="grid items-start gap-[18px] 2xl:grid-cols-12">
-        <div className="min-w-0 2xl:col-span-8">
+      <div className="grid items-start gap-[18px] xl:grid-cols-12">
+        <div className="min-w-0 xl:col-span-8">
           <V2PlanetPositionsTable positions={layer.planetPositions} />
         </div>
-        <div className="min-w-0 2xl:col-span-4">
+        <div className="min-w-0 xl:col-span-4">
           <V2BalanceBars balanceBars={layer.balanceBars} />
         </div>
       </div>

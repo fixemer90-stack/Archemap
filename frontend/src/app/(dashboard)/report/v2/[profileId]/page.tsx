@@ -31,7 +31,15 @@ function ReportReturnAction() {
   );
 }
 
-function ReportReady({ report }: { report: AstrotypeV2FullReportResponse }) {
+function ReportReady({
+  report,
+  isFollowingGeneration,
+  refreshFailed,
+}: {
+  report: AstrotypeV2FullReportResponse;
+  isFollowingGeneration: boolean;
+  refreshFailed: boolean;
+}) {
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
@@ -52,6 +60,9 @@ function ReportReady({ report }: { report: AstrotypeV2FullReportResponse }) {
   return (
     <V2ReportReader
       viewModel={viewModel}
+      reportStatus={report.report.status}
+      isFollowingGeneration={isFollowingGeneration}
+      refreshFailed={refreshFailed}
       isDownloadingPdf={isDownloadingPdf}
       onDownloadPdf={handleDownloadPdf}
       pdfError={pdfError}
@@ -65,7 +76,15 @@ export default function AstrotypeV2ReportPage() {
   const generation = useV2ReportGeneration(profileId);
 
   if (generation.report) {
-    return <ReportReady report={generation.report} />;
+    return (
+      <ReportReady
+        report={generation.report}
+        isFollowingGeneration={
+          generation.state === "polling" && Boolean(generation.generationId)
+        }
+        refreshFailed={generation.state === "failed"}
+      />
+    );
   }
 
   return (

@@ -76,7 +76,7 @@ v2 foundation is not:
 | E21    | Cohesive light theme             | ⬜ Target docs ready     | Add a warm, token-driven light theme across every active web surface before restoring the theme selector.          | `docs/features/E21-light-theme/FEATURE.md`                         |
 | E22    | Child Report                     | 🟡 S01–S14 implemented   | Build an age-aware parent-child interaction guide with strict birth-time, privacy and child-safety boundaries.     | `docs/features/E22-child-report/FEATURE.md`                        |
 | E24    | Mobile web optimization          | ⬜ Target docs ready     | Align mobile layouts and improve performance across the public site, dashboard and report readers.                 | [Feature](features/E24-mobile-web-optimization/FEATURE.md)         |
-| E25    | Self report reader improvements  | ⬜ Planned               | Indicate text loading and restore wide desktop layout without changing the mobile layout.                          | [Feature](features/E25-self-report-text-loading/FEATURE.md)        |
+| E25    | Self report reader improvements  | 🟡 Implemented locally   | Indicate text loading and restore wide desktop layout without changing the mobile layout.                          | [Feature](features/E25-self-report-text-loading/FEATURE.md)        |
 
 ---
 

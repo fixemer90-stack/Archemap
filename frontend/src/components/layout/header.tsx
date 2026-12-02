@@ -44,7 +44,7 @@ export function Header() {
         </Button>
         <Link
           href="/dashboard"
-          className="truncate font-[family-name:var(--font-cormorant)] text-xl font-semibold tracking-[0.04em] text-text-primary md:hidden"
+          className="font-[family-name:var(--font-cormorant)] text-xl font-semibold tracking-[0.04em] text-text-primary [overflow-wrap:anywhere] md:hidden"
         >
           Astrotype
         </Link>

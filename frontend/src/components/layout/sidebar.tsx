@@ -249,7 +249,7 @@ function SidebarPanel({
         className={cn(
           "relative flex shrink-0 items-center border-b border-border-default",
           mobile
-            ? "h-16 px-4 pr-16"
+            ? "min-h-16 px-4 py-2 pr-16"
             : "h-[4.75rem] justify-center px-3 xl:justify-start xl:px-5",
         )}
       >
@@ -262,8 +262,19 @@ function SidebarPanel({
             <Sparkles className="h-[18px] w-[18px]" />
           </span>
           {showFullBrand && (
-            <span className={cn("min-w-0", labelClass)}>
-              <span className="block truncate font-[family-name:var(--font-cormorant)] text-xl font-semibold tracking-[0.04em]">
+            <span
+              className={cn(
+                "min-w-0",
+                mobile && "[overflow-wrap:anywhere]",
+                labelClass,
+              )}
+            >
+              <span
+                className={cn(
+                  "block font-[family-name:var(--font-cormorant)] text-xl font-semibold tracking-[0.04em]",
+                  !mobile && "truncate",
+                )}
+              >
                 Astrotype
               </span>
               <span className="block text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-gold/70">
@@ -293,15 +304,31 @@ function SidebarPanel({
               <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-success ring-2 ring-background" />
             )}
           </span>
-          <span className={cn("min-w-0", labelClass)}>
-            <span className="block truncate text-sm font-semibold">
+          <span
+            className={cn(
+              "min-w-0",
+              mobile && "[overflow-wrap:anywhere]",
+              labelClass,
+            )}
+          >
+            <span
+              className={cn(
+                "block text-sm font-semibold",
+                !mobile && "truncate",
+              )}
+            >
               {isLoadingAccess
                 ? "Проверяем Plus"
                 : isPlusActive
                   ? "Plus активен"
                   : "Plus не активен"}
             </span>
-            <span className="block truncate text-[11px] text-text-muted">
+            <span
+              className={cn(
+                "block text-[11px] text-text-muted",
+                !mobile && "truncate",
+              )}
+            >
               {isPlusActive && activeUntil
                 ? `активен до ${activeUntil}`
                 : "Статус аккаунта"}

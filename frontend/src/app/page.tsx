@@ -56,7 +56,7 @@ function ReportPreview() {
         </div>
         <MoonStar className="h-7 w-7 shrink-0 text-accent-gold sm:h-8 sm:w-8" />
       </div>
-      <p className="text-sm leading-6 text-text-secondary">
+      <p className="text-sm leading-[calc(24/14)] text-text-secondary">
         Это демонстрационный фрагмент интерфейса, а не готовый отчёт конкретного
         человека. Он показывает темп: краткая формула, затем объяснение, затем
         практический вывод.
@@ -68,7 +68,7 @@ function ReportPreview() {
         <p className="mt-3 font-[family-name:var(--font-cormorant)] text-2xl leading-tight text-text-primary">
           Сначала понять внутренний ритм, потом выбирать форму действия.
         </p>
-        <p className="mt-4 text-sm leading-6 text-text-secondary">
+        <p className="mt-4 text-sm leading-[calc(24/14)] text-text-secondary">
           Отчёт не навешивает ярлык. Он показывает, какие части карты тянут к
           самостоятельности, где нужна опора на других и как это проявляется в
           обычных решениях.
@@ -91,7 +91,7 @@ function ReportPreview() {
 
 export default function HomePage() {
   return (
-    <ProductSurfaceShell>
+    <ProductSurfaceShell className="[overflow-wrap:anywhere]">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[24px] border border-border-default bg-surface-subtle px-3 py-2 sm:mb-7 sm:rounded-full sm:px-5 sm:py-3 sm:backdrop-blur-xl">
         <Link
           href="/"
@@ -101,7 +101,7 @@ export default function HomePage() {
         </Link>
         <nav
           aria-label="Вход и регистрация"
-          className="flex flex-wrap items-center gap-1 sm:gap-2"
+          className="flex min-w-0 flex-wrap items-center gap-1 max-sm:[&>*]:h-auto max-sm:[&>*]:whitespace-normal sm:gap-2"
         >
           <Button
             variant="ghost"
@@ -151,7 +151,7 @@ export default function HomePage() {
               <h2 className="font-[family-name:var(--font-cormorant)] text-2xl font-semibold text-text-primary">
                 {step.title}
               </h2>
-              <p className="text-sm leading-7 text-text-secondary">
+              <p className="text-sm leading-[2] text-text-secondary">
                 {step.text}
               </p>
             </ProductSurfaceCard>
@@ -164,7 +164,7 @@ export default function HomePage() {
             <h2 className="font-[family-name:var(--font-cormorant)] text-[clamp(1.5rem,7vw,2.25rem)] font-semibold text-text-primary sm:text-4xl">
               Отчёт, к которому можно возвращаться
             </h2>
-            <p className="text-sm leading-7 text-text-secondary">
+            <p className="text-sm leading-[2] text-text-secondary">
               Это не карточка с одним ответом. Внутри — карта, ключевые темы,
               подробные разделы и спокойные вопросы, которые помогают увидеть
               себя точнее.
@@ -179,7 +179,9 @@ export default function HomePage() {
             ].map((item) => (
               <div key={item} className="rounded-2xl bg-surface-subtle p-4">
                 <Sparkles className="mb-3 h-5 w-5 text-accent-gold" />
-                <p className="text-sm leading-6 text-text-secondary">{item}</p>
+                <p className="text-sm leading-[calc(24/14)] text-text-secondary">
+                  {item}
+                </p>
               </div>
             ))}
           </ProductSurfaceCard>
@@ -192,7 +194,7 @@ export default function HomePage() {
         <Button
           variant="ghost"
           asChild
-          className="min-h-11 text-text-secondary"
+          className="h-auto min-h-11 max-w-full whitespace-normal text-text-secondary"
         >
           <a
             href="https://t.me/bezpolisa"

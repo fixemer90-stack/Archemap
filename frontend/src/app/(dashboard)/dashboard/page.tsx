@@ -199,10 +199,9 @@ export default function DashboardPage() {
   return (
     <div
       data-product-surface-page="dashboard"
-      className="mx-auto w-[min(100%,1500px)] space-y-7"
+      className="mx-auto w-[min(100%,1500px)] space-y-7 [overflow-wrap:anywhere]"
     >
       <ProductSurfaceHero
-        className="[overflow-wrap:anywhere]"
         eyebrow="Личный кабинет Astrotype"
         title={
           <>
@@ -336,7 +335,7 @@ export default function DashboardPage() {
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-accent-gold bg-accent-gold-soft text-accent-gold">
                 <Crown className="h-5 w-5" />
               </span>
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <SurfaceEyebrow>{accessStatus.eyebrow}</SurfaceEyebrow>
                 <h2 className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary">
                   {accessStatus.title}
@@ -349,7 +348,7 @@ export default function DashboardPage() {
             <Button
               asChild
               variant={isPlusActive ? "outline" : "default"}
-              className="min-h-11"
+              className="h-auto min-h-11 max-w-full shrink-0 whitespace-normal text-center md:max-w-[45%]"
             >
               <Link href={accessStatus.href}>{accessStatus.cta}</Link>
             </Button>

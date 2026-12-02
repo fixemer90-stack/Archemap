@@ -20,6 +20,7 @@ const overviewSchema = z.object({
     since: instant.nullable(),
     window_complete: z.boolean(),
   }),
+  accounts_created: count.optional(),
   registrations: z.object({ email: count, oauth: count, unknown: count }),
   landing_documents: z
     .object({

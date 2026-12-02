@@ -17,6 +17,60 @@ const metric = (page: Page, label: string) =>
 
 const widthMatrix = [320, 820, 1440];
 
+test("account totals stay independent of event coverage and landing observations", async ({
+  page,
+}, info) => {
+  const currentOverview = {
+    ...unavailableOverview,
+    landing_documents: observedOverview.landing_documents,
+    accounts_created: 8,
+  };
+  let payload: object = currentOverview;
+  await page.route(`**${overviewPath}`, (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: payload });
+  });
+
+  await page.goto(pagePath);
+  const accounts = metric(page, "Создано аккаунтов");
+  await expect(accounts).toHaveText("8");
+  await expect(
+    page.getByText(/по базе аккаунтов.*удалённые не учитываются/i),
+  ).toBeVisible();
+  await expect(metric(page, "Учтённые загрузки")).toHaveText(/1\s234/);
+  for (const label of [
+    "По email",
+    "Через внешний аккаунт",
+    "Способ неизвестен",
+    "Подтверждения email",
+  ]) {
+    await expect(metric(page, label)).toHaveText("Нет данных");
+  }
+  await page.setViewportSize({ width: 320, height: 920 });
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await accounts.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("accounts-created-320.png") });
+
+  payload = { ...currentOverview, accounts_created: 0 };
+  await page.reload();
+  await expect(accounts).toHaveText("0");
+
+  payload = { ...currentOverview, accounts_created: null };
+  await page.reload();
+  await expect(accounts).toHaveText("Нет данных");
+
+  payload = observedOverview;
+  await page.reload();
+  await expect(accounts).toHaveText("Нет данных");
+  await expect(metric(page, "По email")).toHaveText("16");
+});
+
 test("landing documents show observations separately, never an inferred zero", async ({
   page,
 }) => {

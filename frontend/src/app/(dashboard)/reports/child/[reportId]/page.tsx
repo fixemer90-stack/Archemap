@@ -1,3 +1,4 @@
+import styles from "@/components/report/reader-layout.module.css";
 import { ChildReportReader } from "@/components/child-report/child-report-reader";
 
 export default async function ChildReportPage({
@@ -7,7 +8,7 @@ export default async function ChildReportPage({
 }) {
   const { reportId } = await params;
   return (
-    <main className="px-4 sm:px-6">
+    <main className={styles.frame}>
       <ChildReportReader key={reportId} reportId={reportId} />
     </main>
   );

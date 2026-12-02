@@ -40,11 +40,9 @@ export default function ForgotPasswordPage() {
           Если аккаунт с таким email существует, мы отправили ссылку для сброса
           пароля.
         </p>
-        <Link href="/login">
-          <Button variant="outline" className="w-full">
-            Вернуться к входу
-          </Button>
-        </Link>
+        <Button variant="outline" className="w-full" asChild>
+          <Link href="/login">Вернуться к входу</Link>
+        </Button>
       </div>
     );
   }

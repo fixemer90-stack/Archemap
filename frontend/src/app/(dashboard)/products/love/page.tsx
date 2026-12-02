@@ -15,7 +15,7 @@ export default function LoveProductPage() {
         </p>
       </div>
 
-      <div className="glass p-8 text-center space-y-6 max-w-lg mx-auto">
+      <div className="glass p-5 text-center sm:p-8 space-y-6 max-w-lg mx-auto">
         <div className="w-16 h-16 rounded-2xl bg-product-love/15 flex items-center justify-center mx-auto">
           <Heart className="h-8 w-8 text-product-love" />
         </div>
@@ -54,7 +54,7 @@ export default function LoveProductPage() {
           </ul>
         </div>
 
-        <Button variant="outline" asChild>
+        <Button variant="outline" className="min-h-11" asChild>
           <Link href="/dashboard">
             <ArrowLeft className="h-4 w-4 mr-1" />
             Назад

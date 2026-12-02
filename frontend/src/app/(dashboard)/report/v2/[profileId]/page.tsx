@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 
 import { V2ReportReader } from "@/components/astrotype-v2/report/V2ReportReader";
+import styles from "@/components/report/reader-layout.module.css";
 import {
   Card,
   CardContent,
@@ -22,7 +23,7 @@ import { useV2ReportGeneration } from "@/lib/astrotype-v2/use-v2-report-generati
 
 function ReportReturnAction() {
   return (
-    <div className="flex justify-start">
+    <div className={`${styles.actions} flex justify-start`}>
       <Button variant="outline" asChild>
         <Link href="/dashboard">В кабинет</Link>
       </Button>
@@ -68,7 +69,7 @@ export default function AstrotypeV2ReportPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 py-6">
+    <main className={`${styles.frame} ${styles.stack} mx-auto max-w-3xl py-6`}>
       <ReportReturnAction />
       <Card>
         <CardHeader>
@@ -89,6 +90,6 @@ export default function AstrotypeV2ReportPage() {
           ) : null}
         </CardContent>
       </Card>
-    </div>
+    </main>
   );
 }

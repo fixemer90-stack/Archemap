@@ -73,6 +73,7 @@ function RegisterForm() {
   const [placeLoading, setPlaceLoading] = useState(false);
   const [showPlaceDropdown, setShowPlaceDropdown] = useState(false);
   const placeDebounceRef = useRef<NodeJS.Timeout>(undefined);
+  const placeInputRef = useRef<HTMLInputElement>(null);
 
   // ── Geocoding search ──────────────────────────────────────────────
   const searchPlace = useCallback(async (query: string) => {
@@ -361,13 +362,13 @@ function RegisterForm() {
         />
       </div>
 
-      <div className="space-y-2">
-        <label className="text-sm font-medium">Время рождения</label>
+      <fieldset className="min-w-0 space-y-2">
+        <legend className="text-sm font-medium">Время рождения</legend>
         <div className="flex flex-col gap-2">
           {(["exact", "approximate", "unknown"] as const).map((accuracy) => (
             <label
               key={accuracy}
-              className="flex items-center gap-2 cursor-pointer"
+              className="flex cursor-pointer items-center gap-2 max-sm:min-h-11"
             >
               <input
                 type="radio"
@@ -389,6 +390,7 @@ function RegisterForm() {
         {birthTimeAccuracy !== "unknown" && (
           <Input
             type="time"
+            aria-label="Время рождения"
             value={birthTime}
             onChange={(e) => setBirthTime(e.target.value)}
             required
@@ -400,36 +402,50 @@ function RegisterForm() {
             Будет использовано 12:00 как приблизительное время
           </p>
         )}
-      </div>
+      </fieldset>
 
-      <div className="space-y-2 relative">
+      <div
+        className="relative space-y-2"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setShowPlaceDropdown(false);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && showPlaceDropdown) {
+            placeInputRef.current?.focus();
+            setShowPlaceDropdown(false);
+          }
+        }}
+      >
         <label htmlFor="birthPlace" className="text-sm font-medium">
           Место рождения
         </label>
         <Input
           id="birthPlace"
+          ref={placeInputRef}
           type="text"
           placeholder="Начните вводить город..."
           value={placeQuery}
           onChange={(e) => handlePlaceChange(e.target.value)}
           onFocus={() => placeResults.length > 0 && setShowPlaceDropdown(true)}
-          onBlur={() => setTimeout(() => setShowPlaceDropdown(false), 200)}
           required
         />
         {placeLoading && (
           <p className="text-xs text-muted-foreground">Поиск...</p>
         )}
         {showPlaceDropdown && placeResults.length > 0 && (
-          <div
-            className="absolute z-10 w-full mt-1 bg-background border rounded-md shadow-lg max-h-60 overflow-auto"
-            onMouseDown={(e) => e.preventDefault()} // Prevent input blur when clicking dropdown
-          >
+          <div className="z-10 mt-1 max-h-60 w-full overflow-auto overscroll-contain rounded-md border bg-background shadow-lg sm:absolute">
             {placeResults.map((result, i) => (
               <button
                 key={i}
                 type="button"
-                className="w-full px-3 py-2 text-left text-sm hover:bg-muted cursor-pointer"
-                onClick={() => selectPlace(result)}
+                className="w-full cursor-pointer px-3 py-2 text-left text-sm hover:bg-muted max-sm:min-h-11"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  placeInputRef.current?.focus();
+                  selectPlace(result);
+                }}
               >
                 <div className="font-medium">{result.city}</div>
                 <div className="text-xs text-muted-foreground">
@@ -461,7 +477,7 @@ function RegisterForm() {
       <div className="rounded-lg border p-4 space-y-3">
         <h3 className="font-medium">Проверьте данные</h3>
 
-        <div className="grid grid-cols-2 gap-2 text-sm">
+        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 text-sm wrap-anywhere">
           <div className="text-muted-foreground">Имя:</div>
           <div>{name}</div>
 
@@ -493,11 +509,11 @@ function RegisterForm() {
         персональный отчёт.
       </p>
 
-      <div className="flex gap-2">
-        <Button variant="outline" onClick={prevStep} className="flex-1">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
+        <Button variant="outline" onClick={prevStep}>
           Назад
         </Button>
-        <Button onClick={handleSubmit} className="flex-1" disabled={loading}>
+        <Button onClick={handleSubmit} disabled={loading}>
           {loading ? "Регистрация..." : "Зарегистрироваться"}
         </Button>
       </div>

@@ -1,5 +1,6 @@
 import type { V2PlanetPositionViewModel } from "@/lib/astrotype-v2/report-view-model";
 import { orderPlanetPositions } from "@/lib/astrology/planet-display-order";
+import { V2TableScroller } from "./V2TableScroller";
 import { formatValue } from "./format";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
@@ -23,7 +24,7 @@ export function V2PlanetPositionsTable({
       <h3 className="mb-4 text-[21px] font-semibold text-text-primary">
         Положения планет
       </h3>
-      <div className="overflow-x-auto">
+      <V2TableScroller label="Положения планет">
         <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="text-text-secondary">
             <tr>
@@ -71,7 +72,7 @@ export function V2PlanetPositionsTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </V2TableScroller>
     </section>
   );
 }

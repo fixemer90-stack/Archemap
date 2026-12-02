@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import styles from "@/components/report/reader-layout.module.css";
+import { ReaderContents } from "@/components/report/reader-navigation";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -139,10 +141,10 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
   }
   return (
     <article
-      className="child-surface"
+      className={`child-surface ${styles.childReader}`}
       aria-label="Отчёт о взаимодействии с ребёнком"
     >
-      <div className="child-actions child-no-print">
+      <div className={`child-actions child-no-print ${styles.actions}`}>
         <Link className="child-secondary" href="/products/child">
           К списку детей
         </Link>
@@ -224,19 +226,16 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
               </button>
             </div>
           )}
-          <details className="child-no-print">
-            <summary>Содержание отчёта</summary>
-            <nav aria-label="Разделы отчёта" className="child-report-nav">
-              {content.sections.map((section, index) => (
-                <a key={section.key} href={`#child-section-${section.key}`}>
-                  {index + 1}. {section.title}
-                </a>
-              ))}
-            </nav>
-          </details>
+          <ReaderContents
+            sections={content.sections.map((section, index) => ({
+              id: `child-section-${section.key}`,
+              title: `${index + 1}. ${section.title}`,
+            }))}
+          />
           {content.sections.map((section, index) => (
             <section
-              className="child-panel child-report-section"
+              className={`child-panel ${styles.anchor} ${styles.childPanel}`}
+              tabIndex={-1}
               data-child-section={section.key}
               id={`child-section-${section.key}`}
               key={section.key}
@@ -277,7 +276,9 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
                 </div>
               )}
               {section.body ? (
-                <p className="child-report-body">{section.body}</p>
+                <p className={`child-report-body ${styles.prose}`}>
+                  {section.body}
+                </p>
               ) : (
                 <p className="child-muted">
                   {section.status === "not_applicable"
@@ -289,7 +290,7 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
               {section.actions.length > 0 && (
                 <div>
                   <h3>Что можно попробовать</h3>
-                  <ul className="list-disc space-y-2 pl-5">
+                  <ul className={`${styles.prose} list-disc space-y-2 pl-5`}>
                     {section.actions.map((action, i) => (
                       <li key={i}>{action}</li>
                     ))}
@@ -302,7 +303,7 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
               </details>
             </section>
           ))}
-          <section className="child-panel">
+          <section className={`child-panel ${styles.childPanel}`}>
             <details>
               <summary>Основания и ограничения</summary>
               <div className="child-stack">

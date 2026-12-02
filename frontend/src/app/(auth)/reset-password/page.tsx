@@ -73,9 +73,9 @@ function ResetPasswordForm() {
         <p className="text-sm text-muted-foreground">
           Теперь вы можете войти с новым паролем.
         </p>
-        <Link href="/login">
-          <Button className="w-full">Войти</Button>
-        </Link>
+        <Button className="w-full" asChild>
+          <Link href="/login">Войти</Link>
+        </Button>
       </div>
     );
   }

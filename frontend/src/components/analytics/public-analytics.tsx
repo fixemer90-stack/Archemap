@@ -176,12 +176,17 @@ export function PublicAnalytics() {
       )}
       <div className="flex flex-wrap gap-3">
         {policyVersion !== null && !consent && !retry && (
-          <Button disabled={!hydrated || revoking} onClick={accept}>
+          <Button
+            className="h-auto min-h-10 max-w-full whitespace-normal"
+            disabled={!hydrated || revoking}
+            onClick={accept}
+          >
             Разрешить аналитику
           </Button>
         )}
         <Button
           variant="ghost"
+          className="h-auto min-h-10 max-w-full whitespace-normal"
           disabled={!hydrated || revoking}
           onClick={() => void revoke()}
         >

@@ -22,6 +22,7 @@
 | report_partial              | durable partial terminal result                | immutable partial/version UUID               |
 | report_failed               | persisted failed operation, not raw exception  | operation/attempt UUID                       |
 | report_opened               | ownership-checked first-party observed reader  | view/dedup identity; never inferred from GET |
+| report_interaction          | ownership-checked first-party reader gesture   | one `toc_click` per opaque delivery nonce    |
 | provider_usage_observed     | actual attempt accounting                      | attempt UUID with provenance/coverage        |
 
 Typed common metadata: schema_version=1; canonical UUID entity identity and optional subject; UTC-aware occurrence and recorded timestamps; mode in unknown/test/live; product in self/career/child/plus or absent; bounded numeric/enum details only. No free-text key/payload or automatic ORM serialization. A random event_id per retry is not semantic dedup. Persist original occurrence time; replays cannot drift the financial/source fact.
@@ -30,8 +31,14 @@ Unknown/naive/nonfinite/coerced-bool counts/extra keys are invalid. Details use 
 
 ## Browser/public registry
 
-Only landing_view, signup_cta_click and plus_interest_click are public marketing goals. Only allowlisted public routes/placements/campaign codes after opt-in. Private report_opened is first-party only and never includes prose/birth data. Browser cannot authorize money, account verification or report readiness.
+Only landing_view, signup_cta_click and plus_interest_click are public marketing goals. Only allowlisted public routes/placements/campaign codes after opt-in. Private `report_opened` and `report_interaction` are first-party only and never include prose, birth data, URLs or TOC targets. Browser cannot authorize money, account verification or report readiness.
 
 ## Delivery versioning
 
 S02 initially supports internal_projection destination only. Yandex conversion export needs S08 and explicit gates, not reuse of an internal claim retry as external exactly-once proof. New event kinds/fields/destinations require registry + schema + tests updated together. Retention/anonymization must preserve unrelated billing/report history and never use aggregate cleanup as permission to delete business source rows.
+
+### S11 reader engagement
+
+- Browser collection is off unless `NEXT_PUBLIC_REPORT_ENGAGEMENT_ENABLED=true` is set **at frontend build time**. No SDK, new cookie, storage, retry queue, auth refresh call, or third-party request is needed. Leave the build flag off until activation is approved. Rebuild with it off to stop browser observations; this does not change existing collector clients.
+- Both events use the same-origin `POST /api/v1/analytics/events`. `report_opened` keeps its existing request and owner/report deduplication. The S11 sender observes only visible ready readers (`complete` for Self, `ready` for Career and non-limited Child). Opening the TOC itself is not a recorded interaction; following an actual link in it is. Glossary and other actions are out of scope.
+- `report_interaction` additionally requires backend `REPORT_INTERACTION_ENABLED=true` and the existing `BUSINESS_MONITORING_ENABLED` gate. Disable the former to reject new interactions without affecting `report_opened`. The API authorizes the owner and readiness; the browser supplies the report UUID and a fresh UUID per gesture. Replay under the same owner/product/report is one fact. Only a derived entity UUID, authenticated owner, product, server time and the fixed `toc_click` code enter the existing erasure/retention-scoped business journal. No report ID, nonce or payload is stored raw. Drops count as unobserved, not as evidence that no engagement occurred.

@@ -1,4 +1,5 @@
 import {
+  recordReportTocClick,
   useReportOpened,
   type ReportObservation,
 } from "@/lib/report-engagement";
@@ -19,7 +20,18 @@ export function ReaderContents({
       <summary className={styles.summary}>Содержание отчёта</summary>
       <nav aria-label="Разделы отчёта">
         {sections.map((section) => (
-          <a key={section.id} href={`#${encodeURIComponent(section.id)}`}>
+          <a
+            key={section.id}
+            href={`#${encodeURIComponent(section.id)}`}
+            onClick={
+              observation
+                ? (event) => {
+                    if (event.nativeEvent.isTrusted)
+                      recordReportTocClick(observation);
+                  }
+                : undefined
+            }
+          >
             {section.title}
           </a>
         ))}

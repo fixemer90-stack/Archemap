@@ -170,5 +170,6 @@ def test_registry_is_closed_and_full() -> None:
         "report_partial",
         "report_failed",
         "report_opened",
+        "report_interaction",
         "provider_usage_observed",
     }

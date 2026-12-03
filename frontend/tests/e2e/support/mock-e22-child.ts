@@ -114,6 +114,7 @@ export async function mockE22Child(
   options: {
     access?: number;
     readerStatus?: string;
+    readerReportId?: string;
     readerQuality?: "ready" | "limited";
     poll?: boolean;
     ageFailure?: boolean;
@@ -307,14 +308,15 @@ export async function mockE22Child(
         poll_after_ms: 100,
       });
     }
-    if (path === "/api/v1/child/reports/report-a") {
+    const readerReportId = options.readerReportId ?? "report-a";
+    if (path === `/api/v1/child/reports/${readerReportId}`) {
       state.reportReads++;
       const status =
         options.poll && state.generationReads < 2
           ? "deterministic_ready"
           : (options.readerStatus ?? "narrative_failed");
       return respond(route, {
-        report_id: "report-a",
+        report_id: readerReportId,
         child_id: "child-a",
         generation_id: "generation-a",
         status,

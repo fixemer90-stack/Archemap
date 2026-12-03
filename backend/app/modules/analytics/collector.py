@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import AwareDatetime, Field, ValidationError, field_validator
+from pydantic import AwareDatetime, BeforeValidator, Field, ValidationError, field_validator
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
@@ -30,8 +30,8 @@ from app.modules.analytics.attribution_settings import (
     POLICY_PATTERN,
     approved_attribution_policy,
 )
-from app.modules.analytics.collector_events import ReaderProduct, observe_owned_report
-from app.modules.analytics.schemas import StrictModel
+from app.modules.analytics.collector_events import ReaderProduct, observe_owned_report, observe_report_interaction
+from app.modules.analytics.schemas import ReaderAction, StrictModel
 
 _MAX_BODY = 1024
 _HEADERS = {"Cache-Control": "private, no-store"}
@@ -45,17 +45,27 @@ SourceCounterID = Annotated[str, Field(pattern=rf"^{COUNTER_ID_PATTERN}$")]
 ClientID = Annotated[str, Field(pattern=rf"^{CLIENT_ID_PATTERN}$")]
 
 
+def _canonical_uuid(value: object) -> UUID:
+    if not isinstance(value, str) or len(value) != 36 or str(parsed := UUID(value)) != value:
+        raise ValueError("canonical identity required")
+    return parsed
+
+
+CanonicalUUID = Annotated[UUID, BeforeValidator(_canonical_uuid)]
+
+
 class ReportOpened(StrictModel):
     event: Literal["report_opened"]
     product: ReaderProduct
-    report_id: UUID
+    report_id: CanonicalUUID
 
-    @field_validator("report_id", mode="before")
-    @classmethod
-    def canonical_report_id(cls, value: object) -> UUID:
-        if not isinstance(value, str) or len(value) != 36 or str(parsed := UUID(value)) != value:
-            raise ValueError("canonical report identity required")
-        return parsed
+
+class ReportInteraction(StrictModel):
+    event: Literal["report_interaction"]
+    product: ReaderProduct
+    report_id: CanonicalUUID
+    action: ReaderAction
+    interaction_id: CanonicalUUID
 
 
 class Capture(StrictModel):
@@ -129,8 +139,14 @@ class CollectorRoute(APIRoute):
                         raise HTTPException(413)
                     data.extend(chunk)
                 request.state.analytics_body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_pairs)
-                route_model = _MODELS[path.rsplit("/", 1)[1]]
-                request.state.analytics_body = route_model.model_validate(request.state.analytics_body)
+                name = path.rsplit("/", 1)[1]
+                body = request.state.analytics_body
+                route_model = _MODELS[name]
+                if name == "events" and isinstance(body, dict) and body.get("event") == "report_interaction":
+                    if not settings.REPORT_INTERACTION_ENABLED:
+                        raise HTTPException(404)
+                    route_model = ReportInteraction
+                request.state.analytics_body = route_model.model_validate(body)
                 response = await original(request)
             except (ValidationError, ValueError, RecursionError):
                 response = JSONResponse({"detail": "Invalid analytics request"}, status_code=422)
@@ -173,16 +189,30 @@ def _client_address(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _request_schema(model: type[StrictModel]) -> dict[str, Any]:
-    # Manual bounded streaming is intentional; still publish the exact DTO.
-    return {"requestBody": {"required": True, "content": {"application/json": {"schema": model.model_json_schema()}}}}
+def _request_schema(*models: type[StrictModel]) -> dict[str, Any]:
+    # Manual bounded streaming is intentional; still publish the exact DTOs.
+    schemas = [model.model_json_schema() for model in models]
+    schema = schemas[0] if len(schemas) == 1 else {"oneOf": schemas}
+    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
 
 
-@router.post("/events", status_code=204, openapi_extra=_request_schema(ReportOpened))
+@router.post("/events", status_code=204, openapi_extra=_request_schema(ReportOpened, ReportInteraction))
 async def collect_event(request: Request, owner: Owner, db: DB, cache: Cache) -> Response:
-    body: ReportOpened = request.state.analytics_body
-    await _limit(cache, "event", str(owner), 30)
-    if not await observe_owned_report(db, owner_id=owner, product=body.product, report_id=body.report_id):
+    body: ReportOpened | ReportInteraction = request.state.analytics_body
+    if isinstance(body, ReportInteraction):
+        await _limit(cache, "interaction", str(owner), 30)
+        accepted = await observe_report_interaction(
+            db,
+            owner_id=owner,
+            product=body.product,
+            report_id=body.report_id,
+            action=body.action,
+            interaction_id=body.interaction_id,
+        )
+    else:
+        await _limit(cache, "event", str(owner), 30)
+        accepted = await observe_owned_report(db, owner_id=owner, product=body.product, report_id=body.report_id)
+    if not accepted:
         raise HTTPException(404)
     return Response(status_code=204)
 

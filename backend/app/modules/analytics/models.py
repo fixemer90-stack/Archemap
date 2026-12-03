@@ -24,8 +24,14 @@ class BusinessEvent(BaseModel):
             "event_type IN ('registration_completed', 'account_verified', 'basic_report_ready', "
             "'checkout_created', 'payment_confirmed', 'refund_confirmed', 'subscription_period_started', "
             "'renewal_confirmed', 'renewal_canceled', 'report_requested', 'report_ready', 'report_partial', "
-            "'report_failed', 'report_opened', 'provider_usage_observed')",
+            "'report_failed', 'report_opened', 'provider_usage_observed', 'report_interaction')",
             name="ck_business_events_type",
+        ),
+        CheckConstraint(
+            "event_type <> 'report_interaction' OR ((subject_id IS NOT NULL AND source_id IS NULL "
+            "AND mode = 'unknown' AND product IN ('self', 'career', 'child') "
+            'AND details = \'{"reader_action": "toc_click"}\'::jsonb) IS TRUE)',
+            name="ck_business_events_reader_action",
         ),
         Index("ix_business_events_type_occurred", "event_type", "occurred_at"),
     )

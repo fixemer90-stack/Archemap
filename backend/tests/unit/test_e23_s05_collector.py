@@ -126,9 +126,13 @@ def test_runtime_openapi_exposes_only_registered_event() -> None:
 
     route = app.openapi()["paths"]["/api/v1/analytics/events"]["post"]
     schema = route["requestBody"]["content"]["application/json"]["schema"]
-    assert schema["additionalProperties"] is False
-    assert schema["properties"]["event"]["const"] == "report_opened"
-    assert set(schema["properties"]) == {"event", "report_id", "product"}
+    opened, interaction = schema["oneOf"]
+    assert opened["additionalProperties"] is interaction["additionalProperties"] is False
+    assert opened["properties"]["event"]["const"] == "report_opened"
+    assert set(opened["properties"]) == {"event", "report_id", "product"}
+    assert interaction["properties"]["event"]["const"] == "report_interaction"
+    assert interaction["properties"]["action"]["const"] == "toc_click"
+    assert set(interaction["properties"]) == {"event", "report_id", "product", "action", "interaction_id"}
 
 
 async def test_expired_receipt_timestamp_returns_404_even_if_redis_has_it(

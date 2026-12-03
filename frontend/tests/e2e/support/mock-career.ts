@@ -23,6 +23,7 @@ export async function mockCareerApi(
   page: Page,
   options: {
     currentGeneration?: CareerGenerationStatus | null;
+    readerReportId?: string;
     reportStatus?: "ready" | "deterministic_ready" | "narrative_failed";
   } = {},
 ): Promise<CareerMockState> {
@@ -153,8 +154,10 @@ export async function mockCareerApi(
         sections: [],
       });
     }
-    if (path === "/api/v1/career/reports/report-1") {
+    const readerReportId = options.readerReportId ?? "report-1";
+    if (path === `/api/v1/career/reports/${readerReportId}`) {
       const report: {
+        report_id: string;
         status: string;
         sections: Array<Record<string, unknown>>;
         section_states: Array<{
@@ -162,7 +165,7 @@ export async function mockCareerApi(
           status: string;
           error: string | null;
         }>;
-      } = structuredClone(reportPayload);
+      } = { ...structuredClone(reportPayload), report_id: readerReportId };
       if (options.reportStatus === "deterministic_ready") {
         report.status = "deterministic_ready";
         report.sections = [];

@@ -21,6 +21,17 @@ const overviewSchema = z.object({
     window_complete: z.boolean(),
   }),
   accounts_created: count.optional(),
+  product_funnel: z
+    .object({
+      unique_visitors: count.optional(),
+      visitor_unit: z.literal("browser").nullish(),
+      registrations: count.optional(),
+      charts_created: count.optional(),
+      reports_ready: count.optional(),
+      reports_opened: count.optional(),
+      report_interactions: count.optional(),
+    })
+    .optional(),
   registrations: z.object({ email: count, oauth: count, unknown: count }),
   landing_documents: z
     .object({

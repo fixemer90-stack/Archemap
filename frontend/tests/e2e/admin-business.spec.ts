@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import type { AdminBusinessOverview } from "../../src/lib/api/admin-business";
 import {
   incompleteWindowOverview,
   observedOverview,
@@ -16,6 +17,118 @@ const metric = (page: Page, label: string) =>
   page.getByText(label, { exact: true }).locator("..").locator("dd");
 
 const widthMatrix = [320, 820, 1440];
+
+const productOverview = {
+  ...observedOverview,
+  accounts_created: 31,
+  product_funnel: {
+    unique_visitors: 1280,
+    visitor_unit: "browser",
+    registrations: 23,
+    charts_created: 19,
+    reports_ready: 7,
+    reports_opened: 4,
+    report_interactions: 11,
+  },
+} satisfies AdminBusinessOverview;
+
+const productMetrics = [
+  "Уникальные браузеры",
+  "Успешные регистрации",
+  "Созданные натальные карты",
+  "Полностью сформированные отчёты",
+  "Первые открытия отчётов",
+  "Действия в отчётах",
+];
+
+test("product funnel shows independent totals with separate report opens and interactions", async ({
+  page,
+}) => {
+  await page.route(`**${overviewPath}`, (route) =>
+    route.fulfill({ json: productOverview }),
+  );
+  await page.goto(pagePath);
+  const funnel = page.locator("section").filter({
+    has: page.getByRole("heading", {
+      name: "Продуктовая воронка",
+      exact: true,
+    }),
+  });
+  await expect(funnel.locator("dt")).toHaveText(productMetrics);
+  await expect(funnel.locator("dd")).toHaveText([
+    /1\s280/,
+    "23",
+    "19",
+    "7",
+    "4",
+    "11",
+  ]);
+  await expect(funnel.getByText(/не число людей/i)).toBeVisible();
+  await expect(funnel.getByText(/не одна когорта/i)).toBeVisible();
+  await expect(funnel.locator("dd").filter({ hasText: /%/ })).toHaveCount(0);
+  await expect(metric(page, "Создано аккаунтов")).toHaveText("31");
+  await expect(metric(page, "По email")).toHaveText("16");
+  await expect(metric(page, "Учтённые загрузки")).toHaveText(/1\s234/);
+  await expect(metric(page, "Доля активации")).toHaveText(/37,5\s*%/);
+  await expect(metric(page, "Готовые отчёты")).toHaveText("8");
+});
+
+test("product funnel distinguishes an older response, missing fields, nulls and zero", async ({
+  page,
+}) => {
+  let payload: object = observedOverview;
+  await page.route(`**${overviewPath}`, (route) =>
+    route.fulfill({ json: payload }),
+  );
+  const heading = page.getByRole("heading", { name: "Продуктовая воронка" });
+  const funnel = page.locator("section").filter({ has: heading });
+
+  await page.goto(pagePath);
+  await expect(metric(page, "По email")).toHaveText("16");
+  await expect(heading).toHaveCount(0);
+
+  payload = {
+    ...observedOverview,
+    product_funnel: {
+      unique_visitors: null,
+      visitor_unit: null,
+      registrations: 0,
+      charts_created: null,
+      reports_ready: 0,
+      reports_opened: null,
+    },
+  };
+  await page.reload();
+  await expect(funnel.locator("dd")).toHaveText([
+    "Нет данных",
+    "0",
+    "Нет данных",
+    "0",
+    "Нет данных",
+    "Не передано",
+  ]);
+
+  payload = {
+    ...observedOverview,
+    product_funnel: {
+      unique_visitors: 0,
+      registrations: null,
+      charts_created: 0,
+      reports_ready: null,
+      reports_opened: 0,
+      report_interactions: 0,
+    },
+  };
+  await page.reload();
+  await expect(funnel.locator("dd")).toHaveText([
+    "0",
+    "Нет данных",
+    "0",
+    "Нет данных",
+    "0",
+    "0",
+  ]);
+});
 
 test("account totals stay independent of event coverage and landing observations", async ({
   page,
@@ -144,7 +257,7 @@ for (const theme of ["light", "dark"] as const) {
       const request = route.request();
       expect(request.method()).toBe("GET");
       expect(new URL(request.url()).pathname).toBe(overviewPath);
-      await route.fulfill({ json: observedOverview });
+      await route.fulfill({ json: productOverview });
     });
     await page.goto(pagePath);
     await expect(page.locator("html")).toHaveClass(
@@ -153,6 +266,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       page.getByText("Данные наблюдаются", { exact: true }),
     ).toBeVisible();
+    await expect(metric(page, "Первые открытия отчётов")).toHaveText("4");
     await expect(metric(page, "Доля активации")).toHaveText(/37,5\s*%/);
     await expect(metric(page, "Способ неизвестен")).toHaveText("0");
     await expect(metric(page, "Тестовые платежи")).toHaveText("2");

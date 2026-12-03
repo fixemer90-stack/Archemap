@@ -92,6 +92,30 @@ function MetricGroup({
   );
 }
 
+function ProductFunnel({
+  funnel,
+}: {
+  funnel: NonNullable<AdminBusinessOverview["product_funnel"]>;
+}) {
+  const total = (value: number | null | undefined) =>
+    value === undefined ? "Не передано" : count(value);
+
+  return (
+    <MetricGroup
+      title="Продуктовая воронка"
+      note="Независимые итоги за выбранный период, не одна когорта. Посещаемость — это наблюдаемые браузеры на публичных страницах, не число людей. Первые открытия готовых отчётов и действия в них считаются отдельно. Без покрытия показатель недоступен."
+      metrics={[
+        ["Уникальные браузеры", total(funnel.unique_visitors)],
+        ["Успешные регистрации", total(funnel.registrations)],
+        ["Созданные натальные карты", total(funnel.charts_created)],
+        ["Полностью сформированные отчёты", total(funnel.reports_ready)],
+        ["Первые открытия отчётов", total(funnel.reports_opened)],
+        ["Действия в отчётах", total(funnel.report_interactions)],
+      ]}
+    />
+  );
+}
+
 function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
   const {
     timezone,
@@ -170,6 +194,9 @@ function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
       </section>
       <div className={styles.grid}>
         <div className={styles.column}>
+          {overview.product_funnel && (
+            <ProductFunnel funnel={overview.product_funnel} />
+          )}
           <MetricGroup
             title="Загрузки главной"
             note="Только учтённые HTML-ответы сервера на открытие astrotype.ru. Открытия из кеша браузера без запроса к серверу не учитываются. Покрытие не подтверждено; это не число посетителей."

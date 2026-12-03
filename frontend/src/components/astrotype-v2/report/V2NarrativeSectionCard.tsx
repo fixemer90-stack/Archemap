@@ -18,43 +18,45 @@ export function V2NarrativeSectionCard({
       data-v2-paragraph-count={section.paragraphCount}
       className={`${styles.anchor} rounded-[22px] border border-border-default bg-[var(--hero-background)] p-[var(--reader-card-padding)] text-text-primary shadow-elevated`}
     >
-      <div className="mb-[14px] flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <div className="space-y-2">
-          <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-accent-gold">
-            {section.eyebrow}
+      <div className="xl:mx-auto xl:max-w-[calc(84ch+23.5rem)]">
+        <div className="mb-[14px] flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+          <div className="space-y-2">
+            <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-accent-gold">
+              {section.eyebrow}
+            </div>
+            <h2 className="text-[21px] leading-tight font-semibold text-text-primary md:text-[28px]">
+              {section.title}
+            </h2>
           </div>
-          <h2 className="text-[21px] leading-tight font-semibold text-text-primary md:text-[28px]">
-            {section.title}
-          </h2>
+          <div className="rounded-full border border-border-default bg-surface-subtle px-3 py-1 text-[12px] uppercase tracking-[0.08em] text-text-secondary">
+            {section.subtitle}
+          </div>
         </div>
-        <div className="rounded-full border border-border-default bg-surface-subtle px-3 py-1 text-[12px] uppercase tracking-[0.08em] text-text-secondary">
-          {section.subtitle}
-        </div>
-      </div>
 
-      <div className="grid max-w-[108ch] gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:items-start xl:max-w-none">
-        <div
-          className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary`}
-        >
-          {section.paragraphs.map((paragraph, index) => (
-            <p key={`${section.id}-${index}`}>
-              <V2GlossaryText text={paragraph} />
-            </p>
-          ))}
-        </div>
-        <aside className="h-fit rounded-[16px] border border-border-default bg-surface-subtle p-4">
-          <h3 className="mb-3 text-[13px] font-semibold uppercase tracking-[0.08em] text-accent-gold">
-            {section.asideTitle}
-          </h3>
-          <ul className="space-y-2 text-[13px] leading-[1.5] text-text-secondary">
-            {section.asideBullets.map((bullet) => (
-              <li key={bullet} className="flex gap-2">
-                <span aria-hidden="true">·</span>
-                <span>{bullet}</span>
-              </li>
+        <div className="grid max-w-[108ch] gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:items-start xl:max-w-none xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:gap-6">
+          <div
+            className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary xl:[--reader-measure:84ch]`}
+          >
+            {section.paragraphs.map((paragraph, index) => (
+              <p key={`${section.id}-${index}`}>
+                <V2GlossaryText text={paragraph} />
+              </p>
             ))}
-          </ul>
-        </aside>
+          </div>
+          <aside className="h-fit rounded-[16px] border border-border-default bg-surface-subtle p-4">
+            <h3 className="mb-3 text-[13px] font-semibold uppercase tracking-[0.08em] text-accent-gold">
+              {section.asideTitle}
+            </h3>
+            <ul className="space-y-2 text-[13px] leading-[1.5] text-text-secondary">
+              {section.asideBullets.map((bullet) => (
+                <li key={bullet} className="flex gap-2">
+                  <span aria-hidden="true">·</span>
+                  <span>{bullet}</span>
+                </li>
+              ))}
+            </ul>
+          </aside>
+        </div>
       </div>
     </article>
   );

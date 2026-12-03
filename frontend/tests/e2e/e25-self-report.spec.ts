@@ -170,6 +170,33 @@ test("Self uses two columns on desktop and keeps its mobile width", async ({
     });
   await expect.poll(columnsAligned).toBe(true);
   await expect(page.locator("[data-self-narrative-status]")).toHaveCount(0);
+  const firstSection = page
+    .locator('[data-v2-reader-block="narrative-section"]')
+    .first();
+  for (const width of [1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await firstSection.evaluate((section) => {
+      const card = section.getBoundingClientRect();
+      const paragraph = section.querySelector("p")!.getBoundingClientRect();
+      const aside = section.querySelector("aside")!.getBoundingClientRect();
+      return {
+        prose: paragraph.width,
+        gap: aside.left - paragraph.right,
+        centered: Math.abs(
+          paragraph.left - card.left - (card.right - aside.right),
+        ),
+      };
+    });
+    expect(geometry.prose).toBeGreaterThan(800);
+    expect(geometry.prose).toBeLessThan(900);
+    expect(geometry.gap).toBeGreaterThanOrEqual(18);
+    expect(geometry.gap).toBeLessThanOrEqual(32);
+    expect(geometry.centered).toBeLessThan(2);
+  }
+  for (const width of [1199, 1200, 1201]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(columnsAligned).toBe(width >= 1200);
+  }
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 820 });
     await expect.poll(columnsAligned).toBe(false);

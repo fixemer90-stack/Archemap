@@ -22,7 +22,17 @@ Status: implementation in progress. [Feature](../features/E23-business-monitorin
 - Attribution/conversion: never divide all backend registrations by only consented Metrica visits as an exact rate. Unknown attribution is not organic. CAC/ROAS need real spend and comparable attribution windows.
 - Report delivery: distinguish new/reused/resumed/retried generation, ready/partial/failure, and total acceptance-to-durable-result duration.
 - Cost: validated observed provider usage versus estimate versus unknown. Include failed/retried calls. No rates/FX/usage means unknown with coverage, not free generation. Display USD and RUB separately without a dated FX contract.
-- Retention cohorts require mature observation windows. Zero denominator is null/unavailable. No low-traffic rate alert from one event.
+- Return-retention cohorts (D1/D7/D30) and referrals are deferred from E23; this does not change current D7 activation. Zero denominator is null/unavailable. No low-traffic rate alert from one event.
+
+### Обязательные метрики воронки E23
+
+- **Acquisition — уникальные посетители публичного сайта.** Один наблюдаемый посетитель в выбранном интервале по утверждённому способу дедупликации. До реализации определить единицу (например, браузер, если используем браузерный идентификатор), публичные маршруты, правила согласия и срок хранения. Не называть браузеры уникальными людьми, не выдавать покрытие части аудитории за весь трафик. Проверить повторные визиты в разные дни выбранного периода, другой браузер и исключение частных маршрутов. Не использовать fingerprinting или внешний SDK без отдельного согласования; счётчик загрузок остаётся отдельным.
+- **Registration — успешные регистрации.** Канонический факт создания нового аккаунта после commit, один на аккаунт. Проверить e-mail и OAuth, повтор запроса, возвратный вход и rollback. Подтверждение e-mail и число существующих строк аккаунтов — отдельные значения.
+- **Activation — создание натальной карты.** Отдельный счётчик по сохранённому результату расчёта, пригодному к отображению. Проверить успешное первое сохранение, rollback/ошибку, повтор запроса и повторное открытие уже рассчитанной карты. Не выводить это число из `basic_report_ready` без подтверждения соответствия источника; активация Self D7 сохраняет определение ниже.
+- **Value — успешное формирование персонального отчёта.** Считать завершённую генерацию по сохранённому полному результату (`report_ready`), отдельно от частичных, ошибок и запросов. Повторная доставка задачи и открытие сохранённого отчёта не создают новый успех. Проверить сверку по типам отчёта с каноническими финальными состояниями.
+- **Engagement — просмотры и взаимодействия.** Просмотр подтверждает открытие готового отчёта в интерфейсе с проверкой доступа, а не HTTP-запрос или prefetch. Проверить дедупликацию первого открытия по владельцу и отчёту; не подписывать этот показатель как число всех повторных просмотров. Взаимодействия считать отдельно по заранее утверждённому перечню явных действий (например, переход по оглавлению или открытие пояснения). Проверить реальный браузер, отрицательные случаи отсутствия доступа и отсутствие текста, данных рождения, произвольных описаний и внешней отправки.
+
+Для каждого показателя приёмка требует источника, единицы, интервала, границы подтверждённого покрытия, тестов дедупликации или иных релевантных отрицательных случаев и сверки фактического значения в защищённой админке. Не строить конверсию из чисел с несовместимым покрытием. Referral и возвратный Retention D1/D7/D30 не входят в этот выпуск.
 
 ### Deterministic D7 activation contract
 

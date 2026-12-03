@@ -148,6 +148,41 @@ async def test_requires_full_attested_elapsed_window(acquisition_redis: Redis) -
     assert await store.count_distinct(epoch, start.replace(tzinfo=None), end, covered_through=end) is None
 
 
+async def test_dashboard_reader_uses_only_dedicated_attested_store(
+    acquisition_redis: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.config import settings
+    from app.modules.analytics.funnel_acquisition import read_unique_browsers
+
+    store = AcquisitionStore(acquisition_redis, enabled=True)
+    epoch = await store.begin_epoch()
+    assert epoch is not None
+    empty_end = await _now(acquisition_redis)
+    assert await store.observe(epoch, str(uuid4()), admitted=True)
+    end = await _now(acquisition_redis)
+    endpoint = acquisition_redis.connection_pool.connection_kwargs["path"]
+    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_READ_ENABLED", False)
+    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_REDIS_URL", f"unix://{endpoint}")
+    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_EPOCH_TOKEN", epoch.token)
+    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_EPOCH_STARTED_AT", epoch.started_at)
+    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_COVERED_THROUGH", end)
+    try:
+        assert await read_unique_browsers(epoch.started_at, end) is None
+        monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_READ_ENABLED", True)
+        monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_REDIS_URL", None)
+        assert await read_unique_browsers(epoch.started_at, end) is None
+        monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_REDIS_URL", f"unix://{endpoint}")
+        assert await read_unique_browsers(epoch.started_at, empty_end) == 0
+        assert await read_unique_browsers(epoch.started_at, end) == 1
+        assert await read_unique_browsers(epoch.started_at, end + timedelta(microseconds=1)) is None
+        assert await store.invalidate_epoch(epoch)
+        assert await read_unique_browsers(epoch.started_at, end) is None
+    finally:
+        pool = funnel_acquisition._read_client(f"unix://{endpoint}")
+        await pool.aclose()
+        funnel_acquisition._read_client.cache_clear()
+
+
 async def test_missing_bucket_fails_closed_instead_of_recreating_it(acquisition_redis: Redis) -> None:
     store = AcquisitionStore(acquisition_redis, enabled=True)
     epoch = await store.begin_epoch()

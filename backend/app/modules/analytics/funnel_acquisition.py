@@ -16,11 +16,16 @@ import asyncio
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from hashlib import sha256
 from uuid import uuid4
 
 from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
+
+from app.config import settings
 
 MAX_LOOKBACK = timedelta(days=30)
 MAX_OBSERVATIONS = 10_000  # Per write bucket and per query, not unique browsers.
@@ -162,11 +167,13 @@ class AcquisitionStore:
         self._client = client
         self._enabled = enabled is True
 
-    async def _eval(self, script: str, *args: str | int) -> int | None:
+    async def _eval(self, script: str, *args: str | int, read_only: bool = False) -> int | None:
         try:
             async with asyncio.timeout(_TIMEOUT):
                 # redis-py 6.4 shares sync eval annotations; the async command is untyped.
-                result = await self._client.execute_command("EVAL", script, 1, _META, *args)  # type: ignore[no-untyped-call]
+                result = await self._client.execute_command(  # type: ignore[no-untyped-call]
+                    "EVAL_RO" if read_only else "EVAL", script, 1, _META, *args
+                )
         except (RedisError, OSError, TimeoutError):
             return None
         return result if type(result) is int else None
@@ -220,4 +227,36 @@ class AcquisitionStore:
             return None
         if hi - lo > MAX_LOOKBACK // _US:
             return None
-        return await self._eval(_COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, lo, hi)
+        return await self._eval(
+            _COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, lo, hi, read_only=True
+        )
+
+
+@cache
+def _read_client(url: str) -> Redis:
+    return Redis.from_url(url, max_connections=8, retry=Retry(NoBackoff(), 0))
+
+
+async def read_unique_browsers(start: datetime, end: datetime) -> int | None:
+    """Overview adapter; never opens an epoch or writes observations."""
+    url = settings.BUSINESS_ACQUISITION_REDIS_URL
+    token = settings.BUSINESS_ACQUISITION_EPOCH_TOKEN
+    epoch_start = settings.BUSINESS_ACQUISITION_EPOCH_STARTED_AT
+    covered_through = settings.BUSINESS_ACQUISITION_COVERED_THROUGH
+    if (
+        not settings.BUSINESS_ACQUISITION_READ_ENABLED
+        or not url
+        or url in (settings.REDIS_URL, settings.LANDING_DOCUMENT_REDIS_URL)
+        or token is None
+        or not re.fullmatch(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", token)
+        or epoch_start is None
+        or covered_through is None
+    ):
+        return None
+    try:
+        client = _read_client(url)
+    except (ValueError, RedisError):
+        return None
+    return await AcquisitionStore(client, enabled=True).count_distinct(
+        AcquisitionEpoch(token, epoch_start), start, end, covered_through=covered_through
+    )

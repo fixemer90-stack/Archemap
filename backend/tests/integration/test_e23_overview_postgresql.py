@@ -838,15 +838,31 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
     monkeypatch.setattr(dependencies, "_decode_valid_access_token", authenticate)
     monkeypatch.setitem(app.dependency_overrides, dependencies.get_db, use_test_db)
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", False)
+    visitor_windows: list[tuple[datetime, datetime]] = []
+
+    async def read_browsers(start: datetime, end: datetime) -> int:
+        visitor_windows.append((start, end))
+        return 0
+
+    monkeypatch.setattr(admin, "read_unique_browsers", read_browsers)
     url = "/api/v1/admin/business/overview"
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         assert (await client.get(url)).status_code == 401
         assert (await client.get(url, headers={"Authorization": f"Bearer {ordinary.id}"})).status_code == 403
+        assert not visitor_windows
         headers = {"Authorization": f"Bearer {operator.id}"}
         response = await client.get(url, headers=headers)
         assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
         assert response.json()["coverage"]["status"] == "unavailable"
         assert response.json()["payments"]["live"] is None
+        assert response.json()["product_funnel"]["unique_visitors"] == 0
+        assert response.json()["product_funnel"]["visitor_unit"] == "browser"
+        assert visitor_windows == [
+            (
+                datetime.fromisoformat(response.json()["window_from"]),
+                datetime.fromisoformat(response.json()["window_to"]),
+            )
+        ]
         assert (await client.get(url, headers=headers, params={"from_date": "2026-01-01"})).status_code == 422
         invalid = await client.get(url, headers=headers, params={"from_date": "0001-01-01", "to_date": "0001-01-02"})
         assert invalid.status_code == 422

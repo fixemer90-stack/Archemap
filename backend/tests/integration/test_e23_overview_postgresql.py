@@ -269,6 +269,73 @@ async def test_mature_d7_does_not_infer_first_visibility_from_the_fact(scenario:
 
 
 @pytest.mark.usefixtures("overview_tables")
+async def test_s11_registration_and_value_require_full_coverage() -> None:
+    start = datetime(2026, 2, 1, tzinfo=UTC)
+    signup = start + timedelta(hours=1)
+    stop = start + timedelta(days=1)
+    account = uuid4()
+    async with sessions.begin() as db:
+        db.add(User(id=account, email="funnel@example.com", hashed_password=NO_LOGIN_HASH, created_at=signup))
+        db.add(
+            fact(
+                BusinessEventInput(
+                    event_type=EventType.REGISTRATION_COMPLETED,
+                    entity_id=account,
+                    subject_id=account,
+                    occurred_at=signup,
+                    details=EventDetails(registration_method="oauth"),
+                )
+            )
+        )
+        for kind, at in [
+            (EventType.REPORT_READY, signup),
+            (EventType.REPORT_PARTIAL, signup),
+            (EventType.REPORT_READY, stop),
+        ]:
+            db.add(
+                fact(
+                    BusinessEventInput(
+                        event_type=kind,
+                        entity_id=uuid4(),
+                        subject_id=account,
+                        occurred_at=at,
+                        product=Product.SELF,
+                    )
+                )
+            )
+    async with sessions() as db:
+        for enabled, since, expected in (
+            (False, start, (None, None)),
+            (True, signup, (None, None)),
+            (True, start, (1, 1)),
+        ):
+            result = await build_overview(
+                db,
+                as_of=stop + timedelta(hours=1),
+                from_date=start.date(),
+                to_date=stop.date(),
+                timezone="UTC",
+                enabled=enabled,
+                coverage_since=since,
+            )
+            assert (result.product_funnel.registrations, result.product_funnel.reports_ready) == expected
+            assert result.accounts_created == 1
+            assert result.product_funnel.unique_visitors is None
+            assert result.product_funnel.reports_opened is None
+        empty = await build_overview(
+            db,
+            as_of=start + timedelta(days=3),
+            from_date=(stop + timedelta(days=1)).date(),
+            to_date=(stop + timedelta(days=2)).date(),
+            timezone="UTC",
+            enabled=True,
+            coverage_since=start,
+        )
+        assert (empty.product_funnel.registrations, empty.product_funnel.reports_ready) == (0, 0)
+        assert empty.accounts_created == 0
+
+
+@pytest.mark.usefixtures("overview_tables")
 async def test_overview_cohort_boundaries_and_financial_truth() -> None:
     start = datetime(2026, 1, 1, 21, tzinfo=UTC)  # Jan 2 00:00 in Moscow
     signup = start + timedelta(hours=23, minutes=59)

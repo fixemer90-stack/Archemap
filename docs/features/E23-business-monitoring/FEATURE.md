@@ -87,7 +87,7 @@ Referral (приглашения) и Retention (возвращения D1/D7/D30
 | [S08](./S08-yandex-conversion-export.md)    | Gated initial LIVE conversion export (T08)               | 🟡 Проверено с mock HTTP; реальная обработка конверсии Яндексом и review открыты                                      |
 | [S09](./S09-cost-coverage-backfill.md)      | Cost coverage и controlled projection backfill (T09)     | 🟡 Локальные проверки стоимости и backfill прошли; актуальная production-сверка и review открыты                      |
 | [S10](./S10-verification-rollout.md) | Integrated verification и rollout (T10) | 🟡 S05 и проверка доступа приняты; внутренний сбор и итоговая приёмка открыты. Очистка E23-OPT-01 опциональна. |
-| [S11](./S11-product-funnel.md) | Пять показателей продуктовой воронки | ⬜ Запланировано; сквозная приёмка пяти показателей открыта. |
+| [S11](./S11-product-funnel.md) | Пять показателей продуктовой воронки | 🟡 В работе; сквозная приёмка пяти показателей открыта. |
 
 ## Feature acceptance
 

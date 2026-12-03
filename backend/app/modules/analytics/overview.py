@@ -70,12 +70,23 @@ class Reports(BaseModel):
     failed: int | None = None
 
 
+class ProductFunnel(BaseModel):
+    unique_visitors: int | None = None
+    visitor_unit: Literal["browser"] | None = None
+    registrations: int | None = None
+    charts_created: int | None = None
+    reports_ready: int | None = None
+    reports_opened: int | None = None
+    report_interactions: int | None = None
+
+
 class BusinessOverview(BaseModel):
     as_of: datetime
     window_from: datetime
     window_to: datetime
     timezone: BusinessTimezone
     coverage: Coverage = Coverage()
+    accounts_created: int | None = None
     registrations: Registrations = Registrations()
     landing_documents: LandingDocuments | None = None
     verified: int | None = None
@@ -87,10 +98,18 @@ class BusinessOverview(BaseModel):
     live_refunds: None = None  # no authoritative refund ledger
     paid_plus: PaidPlus = PaidPlus()
     reports: Reports = Reports()
+    product_funnel: ProductFunnel = ProductFunnel()
 
 
 def _query(sql: str, *datetimes: str) -> TextClause:
     return text(sql).bindparams(*(bindparam(name, type_=DateTime(timezone=True)) for name in datetimes))
+
+
+_ACCOUNTS_CREATED = _query(
+    "SELECT count(*) FROM users WHERE created_at >= :window_from AND created_at < :window_to",
+    "window_from",
+    "window_to",
+)
 
 
 _EVENT_COUNTS = _query(
@@ -315,6 +334,9 @@ async def build_overview(
         window_from=window_from,
         window_to=window_to,
         timezone=timezone,
+        accounts_created=(
+            await db.execute(_ACCOUNTS_CREATED, {"window_from": window_from, "window_to": window_to})
+        ).scalar_one(),
         activation_d7=Activation(cohort_from=cohort_start, cohort_to=cohort_end),
     )
     if not enabled or coverage_since is None or coverage_since.utcoffset() is None or coverage_since >= as_of:
@@ -380,6 +402,8 @@ async def build_overview(
     by_type: dict[str, int] = {}
     for row in counts:
         by_type[row.event_type] = by_type.get(row.event_type, 0) + row.n
+    result.product_funnel.registrations = by_type.get("registration_completed", 0)
+    result.product_funnel.reports_ready = by_type.get("report_ready", 0)
     result.verified = by_type.get("account_verified", 0)
     result.checkouts = by_type.get("checkout_created", 0)
     outcomes = {row.status: row.n for row in (await db.execute(_CHECKOUT_OUTCOMES, params)).all()}

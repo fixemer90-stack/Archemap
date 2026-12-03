@@ -64,6 +64,8 @@ async def observe_owned_report(
     """
     if not await _can_observe_report(session, owner_id=owner_id, product=product, report_id=report_id):
         return False
+    if not await _report_is_ready(session, product=product, report_id=report_id):
+        return False
     view_id = uuid5(_VIEW_NAMESPACE, f"{product}:{owner_id}:{report_id}")
     # Preserve the original time across retries, including simultaneous requests.
     await session.execute(
@@ -84,6 +86,22 @@ async def observe_owned_report(
     return True
 
 
+async def _report_is_ready(session: AsyncSession, *, product: ReaderProduct, report_id: UUID) -> bool:
+    if product == "self":
+        ready = select(NatalReport.id).where(NatalReport.id == report_id, NatalReport.status == "complete")
+    elif product == "career":
+        ready = select(CareerReport.id).where(CareerReport.id == report_id, CareerReport.status == "ready")
+    else:
+        # Child's immutable report root stays deterministic_ready; the reader
+        # uses its published ready assembly, including a successful retry.
+        ready = (
+            select(ChildReportAssembly.id)
+            .where(ChildReportAssembly.report_id == report_id, ChildReportAssembly.status == "ready")
+            .limit(1)
+        )
+    return await session.scalar(ready) is not None
+
+
 _INTERACTION_NAMESPACE = UUID("cf1dbe29-6da4-4c33-855a-d1ebbcaaae9c")
 
 
@@ -98,19 +116,7 @@ async def observe_report_interaction(
 ) -> bool:
     if not await _can_observe_report(session, owner_id=owner_id, product=product, report_id=report_id):
         return False
-    if product == "self":
-        ready = select(NatalReport.id).where(NatalReport.id == report_id, NatalReport.status == "complete")
-    elif product == "career":
-        ready = select(CareerReport.id).where(CareerReport.id == report_id, CareerReport.status == "ready")
-    else:
-        # Child's immutable report root stays deterministic_ready; the reader
-        # uses its published ready assembly, including a successful retry.
-        ready = (
-            select(ChildReportAssembly.id)
-            .where(ChildReportAssembly.report_id == report_id, ChildReportAssembly.status == "ready")
-            .limit(1)
-        )
-    if await session.scalar(ready) is None:
+    if not await _report_is_ready(session, product=product, report_id=report_id):
         return False
 
     # The nonce identifies one explicit gesture, not a browser/session. Never persist it raw.

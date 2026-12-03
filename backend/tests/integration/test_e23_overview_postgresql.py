@@ -336,6 +336,69 @@ async def test_s11_registration_and_value_require_full_coverage() -> None:
 
 
 @pytest.mark.usefixtures("overview_tables")
+async def test_s11_chart_opens_and_interactions_have_independent_coverage() -> None:
+    start = datetime(2026, 2, 1, tzinfo=UTC)
+    stop = start + timedelta(days=1)
+    observed = start + timedelta(hours=1)
+    owner = uuid4()
+    async with sessions.begin() as db:
+        for kind, at in (
+            (EventType.NATAL_CHART_CREATED, observed),
+            (EventType.REPORT_OPENED, observed),
+            (EventType.REPORT_INTERACTION, observed),
+            (EventType.REPORT_INTERACTION, stop),
+        ):
+            db.add(
+                fact(
+                    BusinessEventInput(
+                        event_type=kind,
+                        entity_id=uuid4(),
+                        subject_id=owner,
+                        occurred_at=at,
+                        product=Product.SELF,
+                        details=EventDetails(reader_action="toc_click")
+                        if kind is EventType.REPORT_INTERACTION
+                        else EventDetails(),
+                    )
+                )
+            )
+    async with sessions() as db:
+        for chart, opens, interactions, expected in (
+            (None, None, None, (None, None, None)),
+            (observed, start, None, (None, 1, None)),
+            (start, start, start, (1, 1, 1)),
+        ):
+            overview = await build_overview(
+                db,
+                as_of=stop + timedelta(hours=1),
+                from_date=start.date(),
+                to_date=stop.date(),
+                timezone="UTC",
+                enabled=True,
+                coverage_since=start,
+                chart_since=chart,
+                opens_since=opens,
+                interactions_since=interactions,
+            )
+            funnel = overview.product_funnel
+            assert (funnel.charts_created, funnel.reports_opened, funnel.report_interactions) == expected
+        empty = await build_overview(
+            db,
+            as_of=stop + timedelta(days=2),
+            from_date=(stop + timedelta(days=1)).date(),
+            to_date=(stop + timedelta(days=2)).date(),
+            timezone="UTC",
+            enabled=True,
+            coverage_since=start,
+            chart_since=start,
+            opens_since=start,
+            interactions_since=start,
+        )
+        funnel = empty.product_funnel
+        assert (funnel.charts_created, funnel.reports_opened, funnel.report_interactions) == (0, 0, 0)
+
+
+@pytest.mark.usefixtures("overview_tables")
 async def test_overview_cohort_boundaries_and_financial_truth() -> None:
     start = datetime(2026, 1, 1, 21, tzinfo=UTC)  # Jan 2 00:00 in Moscow
     signup = start + timedelta(hours=23, minutes=59)

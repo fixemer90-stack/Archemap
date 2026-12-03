@@ -50,6 +50,13 @@ async def get_business_overview(
             timezone=timezone,
             enabled=settings.BUSINESS_MONITORING_ENABLED,
             coverage_since=settings.BUSINESS_MONITORING_COVERAGE_SINCE,
+            chart_since=(
+                settings.BUSINESS_NATAL_CHART_COVERAGE_SINCE if settings.BUSINESS_NATAL_CHART_CAPTURE_ENABLED else None
+            ),
+            opens_since=settings.BUSINESS_REPORT_OPENS_COVERAGE_SINCE,
+            interactions_since=(
+                settings.BUSINESS_REPORT_INTERACTION_COVERAGE_SINCE if settings.REPORT_INTERACTION_ENABLED else None
+            ),
         )
     except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail="Invalid business date range") from exc

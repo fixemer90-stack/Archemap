@@ -121,6 +121,12 @@ async def test_mounted_owner_consent_and_collector(monkeypatch: pytest.MonkeyPat
         missing = await client.post(f"{API}/events", headers=outsider_headers, json={**body, "report_id": str(uuid4())})
         foreign = await client.post(f"{API}/events", headers=outsider_headers, json=body)
         assert missing.status_code == foreign.status_code == 404 and missing.json() == foreign.json()
+        assert (await client.post(f"{API}/events", headers=owner_headers, json=body)).status_code == 404
+        async with async_session_factory() as session:
+            record = await session.get(NatalReport, report)
+            assert record is not None
+            record.status = "complete"
+            await session.commit()
         first, second = await asyncio.gather(
             client.post(f"{API}/events", headers=owner_headers, json=body),
             client.post(f"{API}/events", headers=owner_headers, json=body),
@@ -134,7 +140,7 @@ async def test_mounted_owner_consent_and_collector(monkeypatch: pytest.MonkeyPat
                 await session.scalars(select(BusinessEventOutbox).where(BusinessEventOutbox.event_id == event.id))
             ).one()
             assert outbox.destination == "internal_projection"
-        for size in (8, 8, 8, 4):
+        for size in (8, 8, 8, 3):
             batch = await asyncio.gather(
                 *(client.post(f"{API}/events", headers=owner_headers, json=body) for _ in range(size))
             )

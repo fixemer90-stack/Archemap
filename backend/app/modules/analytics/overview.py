@@ -119,7 +119,8 @@ _EVENT_COUNTS = _query(
      WHERE occurred_at >= :window_from AND occurred_at < :window_to AND created_at <= :as_of
        AND semantic_key = 'v1:' || event_type || ':' || entity_id::text || ':-'
        AND event_type IN ('registration_completed', 'account_verified', 'checkout_created',
-                          'report_requested', 'report_ready', 'report_partial', 'report_failed')
+                          'report_requested', 'report_ready', 'report_partial', 'report_failed',
+                          'natal_chart_created', 'report_opened', 'report_interaction')
      GROUP BY event_type, method
     """,
     "window_from",
@@ -306,6 +307,9 @@ async def build_overview(
     timezone: BusinessTimezone,
     enabled: bool,
     coverage_since: datetime | None,
+    chart_since: datetime | None = None,
+    opens_since: datetime | None = None,
+    interactions_since: datetime | None = None,
 ) -> BusinessOverview:
     """Caller supplies a fresh read-only repeatable-read session."""
     if as_of.utcoffset() is None:
@@ -404,6 +408,16 @@ async def build_overview(
         by_type[row.event_type] = by_type.get(row.event_type, 0) + row.n
     result.product_funnel.registrations = by_type.get("registration_completed", 0)
     result.product_funnel.reports_ready = by_type.get("report_ready", 0)
+    if chart_since is not None and chart_since.utcoffset() is not None and chart_since <= window_from:
+        result.product_funnel.charts_created = by_type.get("natal_chart_created", 0)
+    if opens_since is not None and opens_since.utcoffset() is not None and opens_since <= window_from:
+        result.product_funnel.reports_opened = by_type.get("report_opened", 0)
+    if (
+        interactions_since is not None
+        and interactions_since.utcoffset() is not None
+        and interactions_since <= window_from
+    ):
+        result.product_funnel.report_interactions = by_type.get("report_interaction", 0)
     result.verified = by_type.get("account_verified", 0)
     result.checkouts = by_type.get("checkout_created", 0)
     outcomes = {row.status: row.n for row in (await db.execute(_CHECKOUT_OUTCOMES, params)).all()}

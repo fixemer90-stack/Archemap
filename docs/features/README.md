@@ -84,7 +84,7 @@ Product report features:
 - `E19` — [Astrotype Career Report](./E19-career-report/FEATURE.md) ([design](../design/astrotype_career_report.md), [UI sample](../design/astrotype-career-report-sample.html), [SRS](../SRS/SRS-E19-career-report.md))
 - `E20` — [Safe retirement of legacy Career v1](./E20-legacy-career-retirement/FEATURE.md) ([workflow](./E20-legacy-career-retirement/WORKFLOW.md), [SRS](../SRS/SRS-E20-legacy-career-retirement.md))
 - `E22` — [Astrotype Child Report](./E22-child-report/FEATURE.md) ([design](../design/astrotype_child_report_workflow%20%281%29.md), [workflow](./E22-child-report/WORKFLOW.md), [API](./E22-child-report/API.md), [SRS](../SRS/SRS-E22-child-report.md))
-- `E25` — [«Ромашка» загрузки и широкая вёрстка базового отчёта](./E25-self-report-text-loading/FEATURE.md); реализовано, выкладка не подтверждена.
+- `E25` — [«Ромашка» загрузки и широкая вёрстка базового отчёта](./E25-self-report-text-loading/FEATURE.md); выложено и проверено на проде.
 
 Cross-cutting frontend features:
 

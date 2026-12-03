@@ -61,6 +61,7 @@ function ReportReady({
     <V2ReportReader
       viewModel={viewModel}
       reportStatus={report.report.status}
+      reportId={report.report.id}
       isFollowingGeneration={isFollowingGeneration}
       refreshFailed={refreshFailed}
       isDownloadingPdf={isDownloadingPdf}

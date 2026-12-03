@@ -214,6 +214,11 @@ function CareerReport() {
       </header>
 
       <ReaderContents
+        observation={
+          payload.status === "ready" && payload.report_id === reportId
+            ? { product: "career", reportId }
+            : undefined
+        }
         sections={report.sections.map((section, index) => ({
           id: section.key,
           title: `${index + 1}. ${section.title}`,

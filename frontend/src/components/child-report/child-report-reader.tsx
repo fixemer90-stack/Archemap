@@ -227,6 +227,14 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
             </div>
           )}
           <ReaderContents
+            observation={
+              error == null &&
+              report.status === "ready" &&
+              report.report_id === reportId &&
+              content.quality?.status !== "limited"
+                ? { product: "child", reportId }
+                : undefined
+            }
             sections={content.sections.map((section, index) => ({
               id: `child-section-${section.key}`,
               title: `${index + 1}. ${section.title}`,

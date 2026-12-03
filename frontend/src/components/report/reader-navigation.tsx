@@ -1,10 +1,17 @@
+import {
+  useReportOpened,
+  type ReportObservation,
+} from "@/lib/report-engagement";
 import styles from "./reader-layout.module.css";
 
 export function ReaderContents({
   sections,
+  observation,
 }: {
   sections: ReadonlyArray<{ id: string; title: string }>;
+  observation?: ReportObservation;
 }) {
+  useReportOpened(sections.length ? observation : undefined);
   if (!sections.length) return null;
 
   return (

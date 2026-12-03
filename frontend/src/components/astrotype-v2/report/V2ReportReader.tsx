@@ -13,6 +13,7 @@ import { V2ReportHero } from "./V2ReportHero";
 interface V2ReportReaderProps {
   viewModel: V2ReportReaderViewModel;
   reportStatus: string;
+  reportId: string;
   isFollowingGeneration: boolean;
   refreshFailed: boolean;
   isDownloadingPdf: boolean;
@@ -23,6 +24,7 @@ interface V2ReportReaderProps {
 export function V2ReportReader({
   viewModel,
   reportStatus,
+  reportId,
   isFollowingGeneration,
   refreshFailed,
   isDownloadingPdf,
@@ -72,6 +74,11 @@ export function V2ReportReader({
           )}
 
           <ReaderContents
+            observation={
+              reportStatus === "complete"
+                ? { product: "self", reportId }
+                : undefined
+            }
             sections={[
               ...viewModel.sections.map(({ id, title }) => ({
                 id: `self-section-${id}`,

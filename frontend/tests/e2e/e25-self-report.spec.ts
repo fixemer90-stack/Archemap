@@ -173,7 +173,7 @@ test("Self uses two columns on desktop and keeps its mobile width", async ({
   const firstSection = page
     .locator('[data-v2-reader-block="narrative-section"]')
     .first();
-  for (const width of [1440, 1920]) {
+  for (const width of [1366, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     const geometry = await firstSection.evaluate((section) => {
       const card = section.getBoundingClientRect();
@@ -187,8 +187,8 @@ test("Self uses two columns on desktop and keeps its mobile width", async ({
         ),
       };
     });
-    expect(geometry.prose).toBeGreaterThan(800);
-    expect(geometry.prose).toBeLessThan(900);
+    expect(geometry.prose / width).toBeGreaterThanOrEqual(0.6);
+    expect(geometry.prose / width).toBeLessThanOrEqual(0.7);
     expect(geometry.gap).toBeGreaterThanOrEqual(18);
     expect(geometry.gap).toBeLessThanOrEqual(32);
     expect(geometry.centered).toBeLessThan(2);

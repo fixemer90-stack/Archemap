@@ -18,7 +18,7 @@ export function V2NarrativeSectionCard({
       data-v2-paragraph-count={section.paragraphCount}
       className={`${styles.anchor} rounded-[22px] border border-border-default bg-[var(--hero-background)] p-[var(--reader-card-padding)] text-text-primary shadow-elevated`}
     >
-      <div className="xl:mx-auto xl:max-w-[calc(84ch+23.5rem)]">
+      <div className="xl:mx-auto xl:w-[calc(66%+23.5rem)]">
         <div className="mb-[14px] flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div className="space-y-2">
             <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-accent-gold">
@@ -35,7 +35,7 @@ export function V2NarrativeSectionCard({
 
         <div className="grid max-w-[108ch] gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:items-start xl:max-w-none xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:gap-6">
           <div
-            className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary xl:[--reader-measure:84ch]`}
+            className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary xl:text-lg xl:leading-relaxed xl:[--reader-measure:none]`}
           >
             {section.paragraphs.map((paragraph, index) => (
               <p key={`${section.id}-${index}`}>

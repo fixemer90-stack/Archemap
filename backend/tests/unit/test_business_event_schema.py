@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from app.modules.analytics.schemas import BusinessEventInput, EventDetails, EventType, Mode
+from app.modules.analytics.schemas import BusinessEventInput, EventDetails, EventType, Mode, Product
 
 
 @pytest.mark.asyncio
@@ -70,6 +70,34 @@ def test_minimal_event_has_derived_identity_and_unknown_mode() -> None:
     assert event.product is None
     assert event.semantic_key == f"v1:registration_completed:{entity}:-"
     assert event.details.model_dump(exclude_none=True) == {}
+
+
+def test_natal_chart_identity_is_the_local_artifact_not_the_owner() -> None:
+    chart_id, owner = UUID(int=1), UUID(int=2)
+    chart = BusinessEventInput.model_validate(
+        payload(event_type=EventType.NATAL_CHART_CREATED, product=Product.SELF, subject_id=owner)
+    )
+    assert chart.semantic_key == f"v1:natal_chart_created:{chart_id}:-"
+    assert chart.details.model_dump(exclude_none=True) == {}
+    assert BusinessEventInput.model_validate(chart.model_copy(update={"subject_id": UUID(int=3)})).semantic_key == (
+        chart.semantic_key
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"subject_id": None},
+        {"product": None},
+        {"product": Product.CHILD},
+        {"mode": Mode.TEST},
+        {"details": EventDetails(input_tokens=42)},
+    ],
+)
+def test_natal_chart_rejects_missing_owner_nonself_and_private_details(changes: dict[str, object]) -> None:
+    values = payload(event_type=EventType.NATAL_CHART_CREATED, product=Product.SELF, subject_id=UUID(int=2))
+    with pytest.raises(ValidationError):
+        BusinessEventInput.model_validate({**values, **changes})
 
 
 def payload(**changes: object) -> dict[str, object]:
@@ -159,6 +187,7 @@ def test_registry_is_closed_and_full() -> None:
         "registration_completed",
         "account_verified",
         "basic_report_ready",
+        "natal_chart_created",
         "checkout_created",
         "payment_confirmed",
         "refund_confirmed",

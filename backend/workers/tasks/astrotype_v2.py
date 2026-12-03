@@ -1019,6 +1019,20 @@ async def _get_or_create_chart(
         ),
     )
     await persist_natal_chart_rows(repository, rows)
+    if settings.BUSINESS_MONITORING_ENABLED and settings.BUSINESS_NATAL_CHART_CAPTURE_ENABLED:
+        # A cache hit returns above: neither report regeneration nor later enablement
+        # retroactively creates this fact. The caller commits the normalized chart,
+        # its report/infographic foundation and this fact/outbox before narrative.
+        await emit_business_event(
+            repository.session,
+            BusinessEventInput(
+                event_type=EventType.NATAL_CHART_CREATED,
+                entity_id=rows.chart.id,
+                subject_id=rows.chart.user_id,
+                product=Product.SELF,
+                occurred_at=datetime.now(UTC),
+            ),
+        )
     return rows.chart
 
 

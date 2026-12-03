@@ -24,7 +24,7 @@ class BusinessEvent(BaseModel):
             "event_type IN ('registration_completed', 'account_verified', 'basic_report_ready', "
             "'checkout_created', 'payment_confirmed', 'refund_confirmed', 'subscription_period_started', "
             "'renewal_confirmed', 'renewal_canceled', 'report_requested', 'report_ready', 'report_partial', "
-            "'report_failed', 'report_opened', 'provider_usage_observed', 'report_interaction')",
+            "'report_failed', 'report_opened', 'provider_usage_observed', 'report_interaction', 'natal_chart_created')",
             name="ck_business_events_type",
         ),
         CheckConstraint(
@@ -32,6 +32,12 @@ class BusinessEvent(BaseModel):
             "AND mode = 'unknown' AND product IN ('self', 'career', 'child') "
             'AND details = \'{"reader_action": "toc_click"}\'::jsonb) IS TRUE)',
             name="ck_business_events_reader_action",
+        ),
+        CheckConstraint(
+            "event_type <> 'natal_chart_created' OR (subject_id IS NOT NULL AND source_id IS NULL "
+            "AND product IS NOT DISTINCT FROM 'self' AND mode = 'unknown' AND details = '{}'::jsonb "
+            "AND semantic_key = 'v1:natal_chart_created:' || entity_id::text || ':-')",
+            name="ck_business_events_natal_chart_created",
         ),
         Index("ix_business_events_type_occurred", "event_type", "occurred_at"),
     )

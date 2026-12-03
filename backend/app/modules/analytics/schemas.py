@@ -12,6 +12,7 @@ class EventType(StrEnum):
     REGISTRATION_COMPLETED = "registration_completed"
     ACCOUNT_VERIFIED = "account_verified"
     BASIC_REPORT_READY = "basic_report_ready"
+    NATAL_CHART_CREATED = "natal_chart_created"
     CHECKOUT_CREATED = "checkout_created"
     PAYMENT_CONFIRMED = "payment_confirmed"
     REFUND_CONFIRMED = "refund_confirmed"
@@ -120,6 +121,10 @@ class BusinessEventInput(StrictModel):
             and self.source_id is not None
         ):
             raise ValueError("event identity uses only the canonical entity UUID")
+        if self.event_type is EventType.NATAL_CHART_CREATED and (
+            self.subject_id is None or self.product is not Product.SELF or self.mode is not Mode.UNKNOWN
+        ):
+            raise ValueError("natal chart creation requires a Self owner and unknown payment mode")
         keys = self.details.model_dump(exclude_none=True).keys()
         if self.event_type is EventType.REGISTRATION_COMPLETED:
             if keys - {"registration_method"}:

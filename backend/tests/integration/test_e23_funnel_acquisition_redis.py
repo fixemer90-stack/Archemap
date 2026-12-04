@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -64,6 +66,55 @@ async def acquisition_redis() -> AsyncIterator[Redis]:
 async def _now(client: Redis) -> datetime:
     seconds, micros = await client.time()
     return datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=micros)
+
+
+async def test_acquisition_consent_route(acquisition_redis: Redis, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import settings
+    from app.modules.analytics import collector
+
+    app = FastAPI()
+    app.include_router(collector.router, prefix="/api/v1")
+    store = AcquisitionStore(acquisition_redis, enabled=True)
+    epoch = await store.begin_epoch()
+    assert epoch is not None
+    monkeypatch.setattr(collector, "configured_acquisition", lambda: (store, epoch))
+    origin = "https://test.example"
+    monkeypatch.setattr(settings, "ALLOWED_ORIGINS", [origin])
+    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_CAPTURE_ENABLED", False)
+    path = "/api/v1/analytics/acquisition"
+    headers = {"origin": origin, "x-analytics-request": "1", "sec-fetch-site": "same-origin"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=origin, headers=headers) as client:
+        assert (await client.post(path, json={"action": "grant"})).status_code == 404
+        monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_CAPTURE_ENABLED", True)
+        assert (
+            await client.post(path, json={"action": "grant"}, headers={"origin": "https://other.example"})
+        ).status_code == 403
+        assert (await client.post(path, json={"action": "grant", "browser_id": "overridden"})).status_code == 422
+        assert (await client.post(path, json={"action": "observe"})).status_code == 404
+        grant = await client.post(path, json={"action": "grant"})
+        assert grant.status_code == 204 and grant.headers["cache-control"] == "private, no-store"
+        cookie = grant.headers["set-cookie"]
+        assert all(
+            part in cookie for part in ("HttpOnly", "Secure", "SameSite=strict", "Max-Age=2592000", f"Path={path}")
+        )
+        assert "Domain=" not in cookie
+        browser_id = grant.cookies[collector._ACQUISITION_COOKIE]
+        empty_end = await _now(acquisition_redis)
+        assert await store.count_distinct(epoch, epoch.started_at, empty_end, covered_through=empty_end) == 0
+        for _ in range(2):
+            observed = await client.post(path, json={"action": "observe"})
+            assert observed.status_code == 204 and "set-cookie" not in observed.headers
+        end = await _now(acquisition_redis)
+        assert await store.count_distinct(epoch, epoch.started_at, end, covered_through=end) == 1
+        monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_CAPTURE_ENABLED", False)
+        revoked = await client.post(path, json={"action": "revoke"})
+        assert revoked.status_code == 204 and "Max-Age=0" in revoked.headers["set-cookie"]
+        monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_CAPTURE_ENABLED", True)
+        replay = await client.post(
+            path, json={"action": "observe"}, headers={"cookie": f"{collector._ACQUISITION_COOKIE}={browser_id}"}
+        )
+        assert replay.status_code == 404
+        assert await store.count_distinct(epoch, epoch.started_at, end, covered_through=end) == 1
 
 
 async def _seed_hash(client: Redis, key: str, field: str, value: str | int) -> None:

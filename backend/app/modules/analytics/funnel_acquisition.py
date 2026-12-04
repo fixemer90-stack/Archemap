@@ -98,6 +98,7 @@ _OBSERVE = (
     + _BUCKET
     + """
 if now >= tonumber(ARGV[6]) then return nil end
+if ARGV[7] and redis.call('EXISTS', prefix .. 'consent:' .. ARGV[5]) == 0 then return 0 end
 local day = math.floor(now / day_us)
 local key, slot, count = check_bucket(day)
 if not key then return nil end
@@ -203,6 +204,33 @@ class AcquisitionStore:
         result = await self._eval(_OBSERVE, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, digest, deadline)
         return result == 1
 
+    async def observe_consented(self, epoch: AcquisitionEpoch, browser_id: str) -> int | None:
+        if not self._enabled or not valid_browser_id(browser_id):
+            return 0
+        digest = _browser_digest(epoch.token, browser_id)
+        deadline = _timestamp(datetime.now(UTC) + timedelta(seconds=_TIMEOUT))
+        return await self._eval(
+            _OBSERVE, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, digest, deadline, 1
+        )
+
+    async def grant_browser(self, epoch: AcquisitionEpoch, browser_id: str) -> bool:
+        script = (
+            _EPOCH
+            + """
+local bucket = ARGV[4] .. math.floor(now / 60000000)
+local requests = redis.call('INCR', bucket)
+if requests == 1 then redis.call('EXPIRE', bucket, 120) end
+if requests > 20 then return 0 end
+return redis.call('SET', ARGV[2], '1', 'NX', 'EX', ARGV[3]) and 1 or 0
+"""
+        )
+        key = _PREFIX + "consent:" + _browser_digest(epoch.token, browser_id)
+        return await self._eval(script, epoch.token, key, int(MAX_LOOKBACK.total_seconds()), _PREFIX + "grant:") == 1
+
+    async def revoke_browser(self, epoch: AcquisitionEpoch, browser_id: str) -> bool:
+        key = _PREFIX + "consent:" + _browser_digest(epoch.token, browser_id)
+        return await self._eval("return redis.call('DEL', ARGV[1])", key) in (0, 1)
+
     async def count_distinct(
         self,
         epoch: AcquisitionEpoch,
@@ -235,6 +263,28 @@ class AcquisitionStore:
 @cache
 def _read_client(url: str) -> Redis:
     return Redis.from_url(url, max_connections=8, retry=Retry(NoBackoff(), 0))
+
+
+def valid_browser_id(value: str) -> bool:
+    return len(value) == 36 and _BROWSER_ID.fullmatch(value) is not None
+
+
+def _browser_digest(token: str, browser_id: str) -> str:
+    return sha256(f"{token}:{browser_id}".encode("ascii")).hexdigest()
+
+
+def configured_acquisition() -> tuple[AcquisitionStore, AcquisitionEpoch] | None:
+    url = settings.BUSINESS_ACQUISITION_REDIS_URL
+    token = settings.BUSINESS_ACQUISITION_EPOCH_TOKEN
+    start = settings.BUSINESS_ACQUISITION_EPOCH_STARTED_AT
+    if not url or url in (settings.REDIS_URL, settings.LANDING_DOCUMENT_REDIS_URL) or start is None:
+        return None
+    if token is None or not re.fullmatch(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", token):
+        return None
+    try:
+        return AcquisitionStore(_read_client(url), enabled=True), AcquisitionEpoch(token, start)
+    except (ValueError, RedisError):
+        return None
 
 
 async def read_unique_browsers(start: datetime, end: datetime) -> int | None:

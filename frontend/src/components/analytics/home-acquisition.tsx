@@ -123,22 +123,23 @@ export function HomeAcquisition() {
   return (
     <section
       aria-label="Подсчёт посещений"
-      className="mt-3 text-sm text-text-secondary"
+      className="space-y-2 border-b border-border-default pb-3 text-sm text-text-secondary"
     >
-      <p>
-        По вашему разрешению мы считаем посещения главной. Случайный номер
-        браузера действует до 30 дней и не связывается с аккаунтом.
-      </p>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="font-medium text-text-primary">Подсчёт посещений</h2>
+        <span>{value === "granted" ? "Включён" : "Выключен"}</span>
+      </div>
+      <p>Только на главной, без связи с аккаунтом. Срок — до 30 дней.</p>
       <button
-        className="mt-2 underline underline-offset-4"
         type="button"
+        className="min-h-11 rounded-sm text-left text-text-primary underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
         disabled={busy}
         onClick={() => void change(value ? "revoke" : "grant")}
       >
         {value === "revoking"
           ? "Повторить отзыв разрешения"
           : value
-            ? "Отозвать разрешение"
+            ? "Выключить подсчёт посещений"
             : "Разрешить подсчёт посещений"}
       </button>
       {notice && <p role="status">{notice}</p>}

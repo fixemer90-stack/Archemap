@@ -8,7 +8,15 @@ const receipt = "r".repeat(43);
 const attribution = "**/api/v1/analytics/attribution/";
 const vendorUrl = "https://mc.yandex.ru/metrika/tag.js";
 const allow = "Разрешить аналитику";
-const revoke = "Отозвать согласие";
+const revoke = "Отозвать согласие на аналитику";
+
+async function openPrivacy(page: import("@playwright/test").Page) {
+  const entry = page.getByText("Настройки приватности", { exact: true });
+  await expect(entry).toBeVisible();
+  if (!(await entry.evaluate((el) => el.closest("details")?.open))) {
+    await entry.click();
+  }
+}
 const owner = {
   id: "synthetic",
   name: "Fixture",
@@ -128,6 +136,7 @@ test("storage sentinels stay intact and vendor code cannot load even with opt-in
     localStorage.setItem("astrotype-auth", auth);
     sessionStorage.setItem("report-storage-sentinel", "PRIVATE_REPORT_ID");
   }, auth);
+  await openPrivacy(page);
   await expect(page.getByRole("button", { name: allow })).toBeEnabled();
   expect(attempts).toEqual([]);
   expect(captures).toEqual([]);
@@ -164,6 +173,7 @@ test("dirty original URL and private referrer do not allow even first-party capt
     await route.fulfill({ status: 201, json: { receipt } });
   });
   await page.goto("/?token=PRIVATE_SENTINEL#DOB_SENTINEL");
+  await openPrivacy(page);
   await page.getByRole("button", { name: allow }).click();
   await expect(page.getByRole("button", { name: allow })).toHaveCount(0);
   await page.evaluate(() => history.replaceState(history.state, "", "/"));
@@ -239,12 +249,16 @@ test("account revoke is reachable without SDK, a current policy or a local conse
     await route.fulfill({ status: ++revoked === 1 ? 401 : 204 });
   });
   await page.goto("/");
+  await openPrivacy(page);
   await page.getByRole("button", { name: revoke }).click();
   await expect(page.getByRole("status")).toContainText(
     "войдите и повторите отзыв",
   );
   await page.reload();
-  await page.getByRole("button", { name: "Повторить отзыв" }).click();
+  await openPrivacy(page);
+  await page
+    .getByRole("button", { name: "Повторить отзыв согласия на аналитику" })
+    .click();
   await expect(page.getByRole("status")).toContainText(
     "отозвано в браузере и в аккаунте",
   );
@@ -277,6 +291,7 @@ test("revoke discards an in-flight capture without attaching a late receipt", as
     route.fulfill({ status: 204 }),
   );
   await page.goto("/");
+  await openPrivacy(page);
   const capture = page.waitForRequest((req) =>
     req.url().endsWith("/attribution/capture"),
   );
@@ -295,6 +310,7 @@ test("revoke discards an in-flight capture without attaching a late receipt", as
   await page.getByRole("link", { name: "Регистрация", exact: true }).click();
   await expect(page).toHaveURL(/\/register$/);
   await page.goBack();
+  await openPrivacy(page);
   await expect(page.getByRole("button", { name: allow })).toBeEnabled();
   expect(attached).toEqual([]);
 });
@@ -321,6 +337,7 @@ test("persisted-page restore discards the pending receipt if consent was removed
     await route.fulfill({ status: 204 });
   });
   await page.goto("/");
+  await openPrivacy(page);
   await page.getByRole("button", { name: allow }).click();
   await expect
     .poll(() =>

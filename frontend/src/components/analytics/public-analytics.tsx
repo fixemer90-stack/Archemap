@@ -155,10 +155,16 @@ export function PublicAnalytics() {
 
   const retry = revokePending || notice === "retry";
   return (
-    <aside
-      aria-label="Необязательная аналитика"
-      className="mt-7 space-y-3 text-sm text-text-secondary"
+    <section
+      aria-label="Согласие на аналитику"
+      className="space-y-2 text-sm text-text-secondary"
     >
+      <h2 className="font-medium text-text-primary">
+        {policyVersion === null ? "Прежнее согласие на аналитику" : "Аналитика"}
+      </h2>
+      {policyVersion === null && (
+        <p>Если давали это согласие раньше, его можно отозвать здесь.</p>
+      )}
       {policyVersion !== null && (
         <p>
           Необязательная аналитика: при входе согласие может быть привязано к
@@ -190,9 +196,11 @@ export function PublicAnalytics() {
           disabled={!hydrated || revoking}
           onClick={() => void revoke()}
         >
-          {retry && !revoking ? "Повторить отзыв" : "Отозвать согласие"}
+          {retry && !revoking
+            ? "Повторить отзыв согласия на аналитику"
+            : "Отозвать согласие на аналитику"}
         </Button>
       </div>
-    </aside>
+    </section>
   );
 }

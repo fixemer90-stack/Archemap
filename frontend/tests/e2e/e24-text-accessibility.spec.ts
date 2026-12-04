@@ -149,8 +149,11 @@ for (const width of [320, 390]) {
     const heading = page.getByRole("heading", { level: 1 });
     await expect(heading).toHaveText(/Не гороскоп/);
     const cta = page.getByRole("link", { name: "Построить свой отчёт" });
+    const privacy = page.getByText("Настройки приватности", { exact: true });
+    await privacy.focus();
+    await page.keyboard.press("Enter");
     const revokeConsent = page.getByRole("button", {
-      name: "Отозвать согласие",
+      name: "Отозвать согласие на аналитику",
     });
     await expect(revokeConsent).toBeEnabled();
     await doubleText(page, [heading, cta]);
@@ -171,6 +174,8 @@ for (const width of [320, 390]) {
       page.getByRole("link", { name: "Канал автора в Telegram" }),
     );
     await expectReadable(revokeConsent);
+    await expectReadable(privacy);
+    await expectTouchTarget(privacy, width);
     // Chromium touch emulation is not a native device test.
     if (test.info().project.use.hasTouch) await cta.tap();
     else {

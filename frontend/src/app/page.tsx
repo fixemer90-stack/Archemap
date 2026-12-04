@@ -4,6 +4,7 @@ import { HomeAcquisition } from "@/components/analytics/home-acquisition";
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   MoonStar,
   Send,
   Sparkles,
@@ -206,9 +207,20 @@ export default function HomePage() {
             Канал автора в Telegram
           </a>
         </Button>
+        <details className="group/privacy mt-1">
+          <summary className="flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-3 text-sm text-text-secondary hover:text-text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+            Настройки приватности
+            <ChevronDown
+              aria-hidden="true"
+              className="size-4 shrink-0 group-open/privacy:rotate-180"
+            />
+          </summary>
+          <div className="mt-2 max-w-xl space-y-4 rounded-xl border border-border-default bg-surface-subtle p-4">
+            <HomeAcquisition />
+            <PublicAnalytics />
+          </div>
+        </details>
       </footer>
-      <PublicAnalytics />
-      <HomeAcquisition />
     </ProductSurfaceShell>
   );
 }

@@ -2,13 +2,14 @@
 
 import asyncio
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from celery.contrib.testing.worker import start_worker
 from fastapi import HTTPException
 from sqlalchemy import Connection, event, func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -39,6 +40,7 @@ from app.modules.profiles.refinement import BirthDataRevisionRepository, BirthDa
 from app.modules.users.models import User
 from tests.conftest import test_engine
 from tests.conftest import test_session_factory as session_factory
+from workers.celery_app import app as celery_app
 from workers.tasks import astrotype_v2 as self_worker
 
 pytestmark = pytest.mark.skipif(
@@ -90,6 +92,165 @@ async def self_report_tables(registration_tables: None) -> AsyncGenerator[None, 
     finally:
         async with test_engine.begin() as conn:
             await conn.run_sync(metadata.drop_all, tables=tables)
+
+
+@pytest.mark.usefixtures("self_report_tables")
+@pytest.mark.parametrize("first_run", ["record", "chart-off", "monitoring-off", "rollback", "broker"])
+async def test_natal_chart_creation_is_atomic_and_never_backfilled_on_reuse(
+    monkeypatch: pytest.MonkeyPatch, first_run: str
+) -> None:
+    if first_run == "broker" and not all(
+        value.startswith("redis+socket://") for value in (settings.CELERY_BROKER_URL, settings.CELERY_RESULT_BACKEND)
+    ):
+        pytest.skip("broker case requires disposable Unix-socket Redis from the E23 release runner")
+    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", first_run != "monitoring-off")
+    monkeypatch.setattr(settings, "BUSINESS_NATAL_CHART_CAPTURE_ENABLED", first_run != "chart-off")
+    monkeypatch.setattr(settings, "LLM_ENABLED", False)
+    monkeypatch.setattr(self_worker, "async_session_factory", session_factory)
+    owner, profile, generation, forced = (UUID(int=i) for i in range(51, 55))
+    async with session_factory.begin() as db:
+        db.add(User(id=owner, email="chart-owner@example.invalid", hashed_password="", is_verified=True))
+        await db.flush()
+        db.add(
+            PersonProfile(
+                id=profile,
+                user_id=owner,
+                name="Fixture",
+                birth_date=date(1990, 1, 1),
+                birth_time=time(12),
+                birth_time_accuracy="exact",
+                birth_place="Moscow",
+                latitude=55.75,
+                longitude=37.61,
+                timezone="Europe/Moscow",
+            )
+        )
+        await db.flush()
+        db.add_all(
+            self_models.NatalReportGeneration(generation_id=job, user_id=owner, profile_id=profile)
+            for job in (generation, forced)
+        )
+        if first_run == "rollback":
+            await db.execute(
+                text("""
+                CREATE FUNCTION reject_chart_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM business_events WHERE id = NEW.event_id
+                               AND event_type = 'natal_chart_created') THEN
+                        RAISE EXCEPTION 'refuse chart outbox' USING ERRCODE = '23514';
+                    END IF;
+                    RETURN NEW;
+                END $$
+            """)
+            )
+            await db.execute(
+                text("""
+                CREATE TRIGGER reject_chart_outbox BEFORE INSERT ON business_event_outbox
+                FOR EACH ROW EXECUTE FUNCTION reject_chart_outbox()
+            """)
+            )
+
+    async def run(job: UUID) -> dict[str, object]:
+        return await self_worker._generate_natal_report_v2_async(
+            user_id=str(owner), profile_id=str(profile), generation_id=str(job), force=True
+        )
+
+    def run_broker_replay() -> tuple[dict[str, object], dict[str, object]]:
+        task_name = "astrotype_v2.generate_natal_report"
+        queue = "e23-chart-proof"
+        assert task_name in celery_app.tasks
+        with start_worker(celery_app, queues=[queue], perform_ping_check=False):
+            kwargs = {
+                "user_id": str(owner),
+                "profile_id": str(profile),
+                "generation_id": str(generation),
+                "force": True,
+            }
+            first = celery_app.send_task(task_name, kwargs=kwargs, queue=queue)
+            replay = celery_app.send_task(task_name, kwargs=kwargs, queue=queue)
+            return first.get(timeout=20), replay.get(timeout=20)
+
+    observed: list[tuple[UUID, UUID, int, bool]] = []
+
+    async def stop_narrative(*, chart_id: UUID, **_: object) -> list[self_models.ReportSegmentGeneration]:
+        async with session_factory() as fresh:
+            artifact = await fresh.get(self_models.NatalChart, chart_id)
+            assert artifact is not None
+            ready = await fresh.scalar(
+                select(self_models.NatalInfographicData).where(self_models.NatalInfographicData.chart_id == chart_id)
+            )
+            rows = (
+                await fresh.execute(
+                    select(BusinessEvent, BusinessEventOutbox)
+                    .join(BusinessEventOutbox, BusinessEventOutbox.event_id == BusinessEvent.id)
+                    .where(BusinessEvent.event_type == "natal_chart_created", BusinessEvent.entity_id == chart_id)
+                )
+            ).all()
+            for fact, _outbox in rows:
+                assert (fact.entity_id, fact.subject_id) == (chart_id, artifact.user_id)
+                assert (fact.product, fact.mode, fact.details, fact.source_id) == ("self", "unknown", {}, None)
+                assert fact.semantic_key == f"v1:natal_chart_created:{chart_id}:-"
+                assert artifact.created_at <= fact.occurred_at <= fact.created_at
+            observed.append(
+                (chart_id, artifact.user_id, len(rows), ready is not None and bool(ready.calculation_layer))
+            )
+        return []
+
+    monkeypatch.setattr(self_worker, "_ensure_ready_segments", stop_narrative)
+    if first_run == "rollback":
+        with pytest.raises(IntegrityError, match="refuse chart outbox"):
+            await run(generation)
+        async with session_factory.begin() as fresh:
+            for model in (self_models.NatalChart, self_models.NatalReport):
+                assert await fresh.scalar(select(func.count()).select_from(model)) == 0
+            assert (await fresh.scalars(select(BusinessEvent.event_type))).all() == ["report_failed"]
+            assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
+            await fresh.execute(text("DROP FUNCTION reject_chart_outbox() CASCADE"))
+        assert not observed
+        return
+
+    if first_run == "broker":
+        first, replay = await asyncio.to_thread(run_broker_replay)
+    else:
+        first, replay = await asyncio.gather(run(generation), run(generation))
+    assert first["report_id"] == replay["report_id"]
+    expected = int(first_run in {"record", "broker"})
+    assert len(observed) == 1
+    chart_id = observed[0][0]
+    assert observed == [(chart_id, owner, expected, True)]
+
+    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
+    monkeypatch.setattr(settings, "BUSINESS_NATAL_CHART_CAPTURE_ENABLED", True)
+    second = await run(forced)
+    assert second["report_id"] != first["report_id"]
+    assert observed == [(chart_id, owner, expected, True)] * 2
+    async with session_factory() as fresh:
+        assert await fresh.scalar(select(func.count()).select_from(self_models.NatalChart)) == 1
+        assert (
+            await fresh.scalar(
+                select(func.count()).select_from(BusinessEvent).where(BusinessEvent.event_type == "natal_chart_created")
+            )
+            == expected
+        )
+
+    if first_run == "record":
+        corrected = UUID(int=55)
+        async with session_factory.begin() as db:
+            profile_row = await db.get(PersonProfile, profile)
+            assert profile_row is not None
+            profile_row.birth_time = time(14)
+            db.add(self_models.NatalReportGeneration(generation_id=corrected, user_id=owner, profile_id=profile))
+        await run(corrected)
+        corrected_chart_id = observed[-1][0]
+        assert corrected_chart_id != chart_id
+        assert observed[-1] == (corrected_chart_id, owner, 1, True)
+        async with session_factory() as fresh:
+            distinct = await fresh.execute(
+                select(
+                    func.count(BusinessEvent.entity_id.distinct()), func.count(BusinessEvent.subject_id.distinct())
+                ).where(BusinessEvent.event_type == "natal_chart_created")
+            )
+            assert tuple(distinct.one()) == (2, 1)
 
 
 @pytest.mark.usefixtures("self_report_tables")
@@ -999,7 +1160,7 @@ async def test_event_outbox_and_caller_mutation_rollback_together(db_session: As
     await db_session.commit()
     await db_session.execute(text("INSERT INTO t02_caller_mutation VALUES (1)"))
     event = await emit_business_event(db_session, fact(), recorded_at=NOW)
-    assert event.id is not None
+    assert event is not None and event.id is not None
     assert await db_session.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
     await db_session.rollback()
     async with session_factory() as fresh:
@@ -1015,6 +1176,7 @@ async def test_committing_sessions_deduplicate_and_conflict_without_changing_his
     async def emit() -> tuple[UUID, datetime]:
         async with session_factory() as session:
             event = await emit_business_event(session, fact(), recorded_at=NOW)
+            assert event is not None
             result = (event.id, event.created_at)
             await session.commit()
             return result
@@ -1023,6 +1185,7 @@ async def test_committing_sessions_deduplicate_and_conflict_without_changing_his
     assert results[0] == results[1]
     async with session_factory() as session:
         replay = await emit_business_event(session, fact(), recorded_at=NOW + timedelta(days=1))
+        assert replay is not None
         assert (replay.id, replay.created_at) == results[0]
         await session.execute(text("CREATE TABLE t02_conflicting_caller_mutation (id integer PRIMARY KEY)"))
         changed = fact().model_copy(update={"mode": Mode.LIVE})
@@ -1058,6 +1221,7 @@ async def test_every_business_fact_is_immutable_on_catch_and_commit(change: dict
     )
     async with session_factory() as session:
         first = await emit_business_event(session, original, recorded_at=NOW)
+        assert first is not None
         event_id = first.id
         await session.commit()
     async with session_factory() as session:
@@ -1171,6 +1335,7 @@ async def test_payment_binding_mismatch_aborts_caller_write() -> None:
     )
     async with session_factory() as session:
         receipt = await emit_business_event(session, payment, recorded_at=NOW)
+        assert receipt is not None
         await session.commit()
         assert await emit_business_event(session, payment, recorded_at=NOW) == receipt
         await session.execute(text("CREATE TABLE t02_payment_conflict_caller (id integer PRIMARY KEY)"))
@@ -1273,20 +1438,39 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
     migration_sessions: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from sqlalchemy import Connection, MetaData, Table, inspect
+    from sqlalchemy import CheckConstraint, Connection, MetaData, Table, inspect
 
     session_factory = migration_sessions
 
-    code, output = await migration("upgrade", "head")
+    code, output = await migration("upgrade", "e23d7b001")
     assert code == 0, output
 
-    def parity(connection: Connection) -> None:
+    def parity(connection: Connection, *, include_chart_fact: bool = False) -> None:
         connection.execute(text("CREATE SCHEMA t02_expected"))
         expected = MetaData(schema="t02_expected")
         for model in (BusinessEvent, BusinessEventOutbox, SelfReadinessEvidence):
             table = model.__table__
             assert isinstance(table, Table)
-            table.to_metadata(expected, schema="t02_expected")
+            reference_table = table.to_metadata(expected, schema="t02_expected")
+            if model is BusinessEvent and not include_chart_fact:
+                for constraint in tuple(reference_table.constraints):
+                    if not isinstance(constraint, CheckConstraint):
+                        continue
+                    if constraint.name in {
+                        "ck_business_events_natal_chart_created",
+                        "ck_business_events_reader_action",
+                    }:
+                        reference_table.constraints.remove(constraint)
+                    if constraint.name == "ck_business_events_type":
+                        reference_table.constraints.remove(constraint)
+                        reference_table.append_constraint(
+                            CheckConstraint(
+                                str(constraint.sqltext)
+                                .replace(", 'natal_chart_created'", "")
+                                .replace(", 'report_interaction'", ""),
+                                name=constraint.name,
+                            )
+                        )
         expected.create_all(connection)
         inspector = inspect(connection)
         for model in (BusinessEvent, BusinessEventOutbox, SelfReadinessEvidence):
@@ -1317,13 +1501,23 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
                 (name, definition) for name, definition in actual_constraints
             ]
             assert {column["name"] for column in inspector.get_columns(table.name)} == set(table.columns.keys())
+            retention_indexes = (
+                {
+                    BusinessEvent: {"e23_events_subject_idx", "e23_events_account_entity_idx"},
+                    SelfReadinessEvidence: {"e23_self_readiness_owner_idx"},
+                }.get(model, set())
+                if include_chart_fact
+                else set()
+            )
             assert {
                 (index["name"], tuple(index["column_names"]), index["unique"])
                 for index in inspector.get_indexes(table.name)
-                if not index.get("duplicates_constraint")
+                if not index.get("duplicates_constraint") and index["name"] not in retention_indexes
             } == {(index.name, tuple(column.name for column in index.columns), index.unique) for index in table.indexes}
             assert {item["name"] for item in inspector.get_check_constraints(table.name)} == {
-                item.name for item in table.constraints if item.__class__.__name__ == "CheckConstraint"
+                item.name
+                for item in expected.tables[f"t02_expected.{table.name}"].constraints
+                if isinstance(item, CheckConstraint)
             }
             assert {item["name"] for item in inspector.get_unique_constraints(table.name)} == {
                 item.name for item in table.constraints if item.__class__.__name__ == "UniqueConstraint"
@@ -1355,11 +1549,12 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
             ),
             recorded_at=NOW,
         )
-    code, output = await migration("upgrade", "head")
+    code, output = await migration("upgrade", "e23d7b001")
     assert code == 0, output
     async with session_factory.begin() as session:
         await (await session.connection()).run_sync(parity)
         assert await session.scalar(select(func.count()).select_from(SelfReadinessEvidence)) == 0
+        assert legacy is not None
         stored_legacy = await session.get(BusinessEvent, legacy.id)
         assert stored_legacy is not None and stored_legacy.event_type == "basic_report_ready"
         assert (stored_legacy.entity_id, stored_legacy.subject_id, stored_legacy.product) == (
@@ -1385,13 +1580,111 @@ async def test_migration_roundtrip_live_schema_parity_and_nonempty_guard(
         assert await session.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
         assert await session.scalar(text("SELECT id FROM t02_migration_sentinel")) == 42
 
+    # Keep the parity checks at the historical D7 revision, but run the current
+    # overview on the current schema, which includes the expiry boundary view.
+    code, output = await migration("upgrade", "e23ret001")
+    assert code == 0, output
     await _assert_migrated_d7_history(session_factory, monkeypatch)
+    code, output = await migration("downgrade", "e23d7b001")
+    assert code == 0, output
     code, output = await migration("downgrade", "e23s08b001")
     assert code != 0
     assert "keep retained Self readiness evidence" in output
     async with session_factory() as session:
         assert await session.scalar(text("SELECT version_num FROM alembic_version")) == "e23d7b001"
         assert await session.scalar(select(func.count()).select_from(SelfReadinessEvidence)) == 1
+    code, output = await migration("upgrade", "e23ret001")
+    assert code == 0, output
+    await _assert_migrated_chart_creation(session_factory, legacy.id, parity)
+
+
+async def _assert_migrated_chart_creation(
+    sessions: async_sessionmaker[AsyncSession], legacy_id: UUID, parity: Callable[..., None]
+) -> None:
+    async with sessions() as db:
+        existing_events = set((await db.scalars(select(BusinessEvent.id))).all())
+        existing_outbox = set((await db.scalars(select(BusinessEventOutbox.event_id))).all())
+        assert legacy_id in existing_events and legacy_id in existing_outbox
+    for action, target in (("upgrade", "e23s11a001"), ("downgrade", "e23ret001"), ("upgrade", "e23s11a001")):
+        code, output = await migration(action, target)
+        assert code == 0, output
+        async with sessions() as db:
+            assert set((await db.scalars(select(BusinessEvent.id))).all()) == existing_events
+            assert set((await db.scalars(select(BusinessEventOutbox.event_id))).all()) == existing_outbox
+
+    async with sessions.begin() as db:
+        await (await db.connection()).run_sync(parity, include_chart_fact=True)
+        owner = UUID(int=60)
+        expiry_owner = UUID(int=63)
+        db.add_all(
+            User(id=uid, email=f"chart-retention-{uid.int}@example.invalid", hashed_password=NO_LOGIN_HASH)
+            for uid in (owner, expiry_owner)
+        )
+        await db.flush()
+        chart = BusinessEventInput(
+            event_type=EventType.NATAL_CHART_CREATED,
+            entity_id=UUID(int=61),
+            subject_id=owner,
+            product=Product.SELF,
+            occurred_at=datetime.now(UTC),
+        )
+        receipt = await emit_business_event(db, chart)
+        assert receipt is not None
+        expired = await emit_business_event(
+            db,
+            chart.model_copy(
+                update={
+                    "entity_id": UUID(int=62),
+                    "subject_id": expiry_owner,
+                    "occurred_at": NOW,
+                }
+            ),
+        )
+        assert expired is not None
+
+    invalid_chart_id = UUID(int=64)
+    canonical_key = f"v1:natal_chart_created:{invalid_chart_id}:-"
+    for subject, product, details, key in (
+        (None, "self", "{}", canonical_key),
+        (owner, None, "{}", canonical_key),
+        (owner, "self", '{"private":true}', canonical_key),
+        (owner, "self", "{}", "wrong-key"),
+    ):
+        async with sessions() as db:
+            with pytest.raises(IntegrityError, match="ck_business_events_natal_chart_created"):
+                await db.execute(
+                    text("""
+                        INSERT INTO business_events (id, schema_version, event_type, semantic_key, entity_id,
+                                                     subject_id, occurred_at, mode, product, details)
+                        SELECT :id, 1, event_type, :key, :id, :subject, occurred_at, mode, :product,
+                               CAST(:details AS jsonb)
+                          FROM business_events WHERE id = :source
+                    """),
+                    {
+                        "id": invalid_chart_id,
+                        "source": receipt.id,
+                        "subject": subject,
+                        "product": product,
+                        "details": details,
+                        "key": key,
+                    },
+                )
+
+    code, output = await migration("downgrade", "e23ret001")
+    assert code != 0 and "keep retained natal-chart creation facts" in output
+    async with sessions.begin() as db:
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "e23s11a001"
+        assert await db.get(BusinessEvent, receipt.id) is not None
+        await db.execute(text("SELECT public.e23_erase_analytics(:owner)"), {"owner": owner})
+    async with sessions.begin() as db:
+        assert await emit_business_event(db, chart) is None  # restore/replay fence uses subject_id
+        await db.execute(text("SELECT public.e23_expire_analytics()"))
+    async with sessions() as db:
+        for event_id in (receipt.id, expired.id):
+            assert await db.get(BusinessEvent, event_id) is None
+            assert (
+                await db.scalar(select(BusinessEventOutbox.id).where(BusinessEventOutbox.event_id == event_id)) is None
+            )
 
 
 async def _assert_migrated_d7_history(

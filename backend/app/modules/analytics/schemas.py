@@ -12,6 +12,7 @@ class EventType(StrEnum):
     REGISTRATION_COMPLETED = "registration_completed"
     ACCOUNT_VERIFIED = "account_verified"
     BASIC_REPORT_READY = "basic_report_ready"
+    NATAL_CHART_CREATED = "natal_chart_created"
     CHECKOUT_CREATED = "checkout_created"
     PAYMENT_CONFIRMED = "payment_confirmed"
     REFUND_CONFIRMED = "refund_confirmed"
@@ -23,6 +24,7 @@ class EventType(StrEnum):
     REPORT_PARTIAL = "report_partial"
     REPORT_FAILED = "report_failed"
     REPORT_OPENED = "report_opened"
+    REPORT_INTERACTION = "report_interaction"
     PROVIDER_USAGE_OBSERVED = "provider_usage_observed"
 
 
@@ -56,6 +58,9 @@ class CostBasis(StrEnum):
     ESTIMATED = "estimated"
 
 
+ReaderAction = Literal["toc_click"]
+
+
 class EventDetails(StrictModel):
     """Bounded per-event details; absent cost means unknown, never zero.
 
@@ -70,6 +75,7 @@ class EventDetails(StrictModel):
     cost_currency: Currency | None = None
     cost_basis: CostBasis | None = None
     registration_method: Literal["email", "oauth"] | None = None
+    reader_action: ReaderAction | None = None
 
     @model_validator(mode="after")
     def complete_cost(self) -> Self:
@@ -115,12 +121,26 @@ class BusinessEventInput(StrictModel):
             and self.source_id is not None
         ):
             raise ValueError("event identity uses only the canonical entity UUID")
+        if self.event_type is EventType.NATAL_CHART_CREATED and (
+            self.subject_id is None or self.product is not Product.SELF or self.mode is not Mode.UNKNOWN
+        ):
+            raise ValueError("natal chart creation requires a Self owner and unknown payment mode")
         keys = self.details.model_dump(exclude_none=True).keys()
         if self.event_type is EventType.REGISTRATION_COMPLETED:
             if keys - {"registration_method"}:
                 raise ValueError("details not registered for event type")
-        elif self.details.registration_method is not None or (
-            self.event_type is not EventType.PROVIDER_USAGE_OBSERVED and keys
+        elif self.event_type is EventType.REPORT_INTERACTION:
+            if (
+                keys != {"reader_action"}
+                or self.subject_id is None
+                or self.product not in (Product.SELF, Product.CAREER, Product.CHILD)
+                or self.mode is not Mode.UNKNOWN
+            ):
+                raise ValueError("interaction requires an owner, reader product and registered action")
+        elif (
+            self.details.registration_method is not None
+            or self.details.reader_action is not None
+            or (self.event_type is not EventType.PROVIDER_USAGE_OBSERVED and keys)
         ):
             raise ValueError("details not registered for event type")
         return self

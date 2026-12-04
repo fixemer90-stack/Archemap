@@ -17,6 +17,7 @@ from app.dependencies import get_current_superuser, get_db
 from app.infrastructure.database import async_session_factory
 from app.modules.admin.schemas import SubscriptionReconcileRequest, SubscriptionSupportResponse
 from app.modules.admin.service import AdminService
+from app.modules.analytics.funnel_acquisition import read_unique_browsers
 from app.modules.analytics.landing_documents import read_landing_documents
 from app.modules.analytics.overview import BusinessOverview, BusinessTimezone, build_overview
 
@@ -50,10 +51,21 @@ async def get_business_overview(
             timezone=timezone,
             enabled=settings.BUSINESS_MONITORING_ENABLED,
             coverage_since=settings.BUSINESS_MONITORING_COVERAGE_SINCE,
+            chart_since=(
+                settings.BUSINESS_NATAL_CHART_COVERAGE_SINCE if settings.BUSINESS_NATAL_CHART_CAPTURE_ENABLED else None
+            ),
+            opens_since=settings.BUSINESS_REPORT_OPENS_COVERAGE_SINCE,
+            interactions_since=(
+                settings.BUSINESS_REPORT_INTERACTION_COVERAGE_SINCE if settings.REPORT_INTERACTION_ENABLED else None
+            ),
         )
     except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail="Invalid business date range") from exc
     overview.landing_documents = await read_landing_documents(datetime.now(UTC))
+    unique_browsers = await read_unique_browsers(overview.window_from, overview.window_to)
+    if unique_browsers is not None:
+        overview.product_funnel.unique_visitors = unique_browsers
+        overview.product_funnel.visitor_unit = "browser"
     return overview
 
 

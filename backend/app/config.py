@@ -68,9 +68,20 @@ class Settings(BaseSettings):
 
     # ── Business monitoring / outbound analytics ───────────────────────
     BUSINESS_MONITORING_ENABLED: bool = False
+    REPORT_INTERACTION_ENABLED: bool = False
+    BUSINESS_NATAL_CHART_CAPTURE_ENABLED: bool = False
     LANDING_DOCUMENT_COUNTER_ENABLED: bool = False
     LANDING_DOCUMENT_REDIS_URL: str | None = None
     BUSINESS_MONITORING_COVERAGE_SINCE: AwareDatetime | None = None
+    BUSINESS_ACQUISITION_READ_ENABLED: bool = False
+    BUSINESS_ACQUISITION_CAPTURE_ENABLED: bool = False
+    BUSINESS_ACQUISITION_REDIS_URL: str | None = None
+    BUSINESS_ACQUISITION_EPOCH_TOKEN: str | None = None
+    BUSINESS_ACQUISITION_EPOCH_STARTED_AT: AwareDatetime | None = None
+    BUSINESS_ACQUISITION_COVERED_THROUGH: AwareDatetime | None = None
+    BUSINESS_NATAL_CHART_COVERAGE_SINCE: AwareDatetime | None = None
+    BUSINESS_REPORT_OPENS_COVERAGE_SINCE: AwareDatetime | None = None
+    BUSINESS_REPORT_INTERACTION_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_ALERTS_ENABLED: bool = False
     YANDEX_METRICA_EXPORT_ENABLED: bool = False
 

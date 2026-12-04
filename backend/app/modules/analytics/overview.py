@@ -5,7 +5,7 @@ from decimal import Context, Decimal, localcontext
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy import DateTime, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import TextClause
@@ -70,15 +70,23 @@ class Reports(BaseModel):
     failed: int | None = None
 
 
+class ProductFunnel(BaseModel):
+    unique_visitors: int | None = None
+    visitor_unit: Literal["browser"] | None = None
+    registrations: int | None = None
+    charts_created: int | None = None
+    reports_ready: int | None = None
+    reports_opened: int | None = None
+    report_interactions: int | None = None
+
+
 class BusinessOverview(BaseModel):
     as_of: datetime
     window_from: datetime
     window_to: datetime
     timezone: BusinessTimezone
     coverage: Coverage = Coverage()
-    accounts_created: int | None = Field(
-        default=None, ge=0, description="Current account rows created in the window; excludes deleted accounts."
-    )
+    accounts_created: int | None = None
     registrations: Registrations = Registrations()
     landing_documents: LandingDocuments | None = None
     verified: int | None = None
@@ -90,6 +98,7 @@ class BusinessOverview(BaseModel):
     live_refunds: None = None  # no authoritative refund ledger
     paid_plus: PaidPlus = PaidPlus()
     reports: Reports = Reports()
+    product_funnel: ProductFunnel = ProductFunnel()
 
 
 def _query(sql: str, *datetimes: str) -> TextClause:
@@ -110,7 +119,8 @@ _EVENT_COUNTS = _query(
      WHERE occurred_at >= :window_from AND occurred_at < :window_to AND created_at <= :as_of
        AND semantic_key = 'v1:' || event_type || ':' || entity_id::text || ':-'
        AND event_type IN ('registration_completed', 'account_verified', 'checkout_created',
-                          'report_requested', 'report_ready', 'report_partial', 'report_failed')
+                          'report_requested', 'report_ready', 'report_partial', 'report_failed',
+                          'natal_chart_created', 'report_opened', 'report_interaction')
      GROUP BY event_type, method
     """,
     "window_from",
@@ -274,7 +284,15 @@ _ACTIVE_PLUS = _query(
 )
 
 _WATERMARK = _query(
-    "SELECT max(created_at) FROM business_events WHERE created_at >= :since AND created_at <= :as_of",
+    """
+    SELECT retained.since, retained.d7_affected_before, (
+        SELECT max(created_at) FROM business_events WHERE created_at >= retained.since AND created_at <= :as_of
+    ) AS latest
+      FROM (
+        SELECT greatest(:since, expired_through + interval '1 microsecond') AS since, d7_affected_before
+          FROM public.e23_retention_coverage
+      ) retained
+    """,
     "since",
     "as_of",
 )
@@ -289,6 +307,9 @@ async def build_overview(
     timezone: BusinessTimezone,
     enabled: bool,
     coverage_since: datetime | None,
+    chart_since: datetime | None = None,
+    opens_since: datetime | None = None,
+    interactions_since: datetime | None = None,
 ) -> BusinessOverview:
     """Caller supplies a fresh read-only repeatable-read session."""
     if as_of.utcoffset() is None:
@@ -324,20 +345,25 @@ async def build_overview(
     )
     if not enabled or coverage_since is None or coverage_since.utcoffset() is None or coverage_since >= as_of:
         return result
-    since = coverage_since.astimezone(UTC)
-    latest = await db.scalar(_WATERMARK, {"since": since, "as_of": as_of})
+    # Expiry deletes through the cutoff inclusively. Read its committed boundary
+    # from the same snapshot as the facts, even for a logically earlier as_of.
+    retained = (await db.execute(_WATERMARK, {"since": coverage_since.astimezone(UTC), "as_of": as_of})).one()
+    since, latest = retained.since, retained.latest
+    if since >= as_of:
+        return result
     result.coverage = Coverage(
         status="observed" if latest and latest >= as_of - timedelta(minutes=10) else "stale",
         latest_recorded_at=latest,
         since=since,
         window_complete=since <= window_from,
     )
-    if since <= midnight(cohort_start):
+    cohort_from = midnight(cohort_start)
+    if since <= cohort_from and (retained.d7_affected_before is None or cohort_from >= retained.d7_affected_before):
         activation = (
             await db.execute(
                 _D7,
                 {
-                    "cohort_from": midnight(cohort_start),
+                    "cohort_from": cohort_from,
                     "cohort_to": midnight(cohort_end),
                     "as_of": as_of,
                 },
@@ -365,9 +391,11 @@ async def build_overview(
         proven_active=active.active,
         status="partial" if active.unproven else "observed",
     )
-    if since >= window_to:
+    # Window totals are not observed subtotals: do not turn missing history into
+    # zero or label a retained suffix as the requested full period.
+    if not result.coverage.window_complete:
         return result
-    params = {"window_from": max(since, window_from), "window_to": window_to, "as_of": as_of}
+    params = {"window_from": window_from, "window_to": window_to, "as_of": as_of}
     counts = (await db.execute(_EVENT_COUNTS, params)).all()
     methods = {row.method: row.n for row in counts if row.event_type == "registration_completed"}
     result.registrations = Registrations(
@@ -378,6 +406,18 @@ async def build_overview(
     by_type: dict[str, int] = {}
     for row in counts:
         by_type[row.event_type] = by_type.get(row.event_type, 0) + row.n
+    result.product_funnel.registrations = by_type.get("registration_completed", 0)
+    result.product_funnel.reports_ready = by_type.get("report_ready", 0)
+    if chart_since is not None and chart_since.utcoffset() is not None and chart_since <= window_from:
+        result.product_funnel.charts_created = by_type.get("natal_chart_created", 0)
+    if opens_since is not None and opens_since.utcoffset() is not None and opens_since <= window_from:
+        result.product_funnel.reports_opened = by_type.get("report_opened", 0)
+    if (
+        interactions_since is not None
+        and interactions_since.utcoffset() is not None
+        and interactions_since <= window_from
+    ):
+        result.product_funnel.report_interactions = by_type.get("report_interaction", 0)
     result.verified = by_type.get("account_verified", 0)
     result.checkouts = by_type.get("checkout_created", 0)
     outcomes = {row.status: row.n for row in (await db.execute(_CHECKOUT_OUTCOMES, params)).all()}
@@ -397,6 +437,6 @@ async def build_overview(
             else:
                 cash.append(Money(currency=row.currency, amount=row.amount))
     result.payments = Payments(**payment_totals)
-    if cash_complete and result.coverage.window_complete and not payment_totals["unknown"]:
+    if cash_complete and not payment_totals["unknown"]:
         result.live_cash_received = sorted(cash, key=lambda item: item.currency)
     return result

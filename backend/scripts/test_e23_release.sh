@@ -24,14 +24,36 @@ done
 redis-cli -s "$scratch/redis.sock" ping
 "$pg/createdb" -h "$scratch" -U e23_ci e23_tests
 "$pg/createdb" -h "$scratch" -U e23_ci e23_migration
+"$pg/createdb" -h "$scratch" -U e23_ci e23_retention_tests
+"$pg/createdb" -h "$scratch" -U e23_ci e23_s05_tests
 export TEST_DATABASE_URL="postgresql+asyncpg://e23_ci@/e23_tests?host=$scratch" DATABASE_URL="postgresql+asyncpg://e23_ci@/e23_tests?host=$scratch"
 export BUSINESS_EVENT_MIGRATION_DATABASE_URL="postgresql+asyncpg://e23_ci@/e23_migration?host=$scratch"
 export REDIS_URL="unix://$scratch/redis.sock?db=0" CELERY_BROKER_URL="redis+socket://$scratch/redis.sock?virtual_host=1" CELERY_RESULT_BACKEND="redis+socket://$scratch/redis.sock?virtual_host=2"
 export E23_DISPOSABLE_TEST_DATABASES=1 LLM_ENABLED=false LLM_PROVIDER=mock CAREER_LLM_PROVIDER=mock CHILD_LLM_PROVIDER=mock
+export TEST_E23_RETENTION_DATABASE_URL="postgresql+asyncpg://e23_ci@/e23_retention_tests?host=$scratch"
 export BUSINESS_ALERTS_ENABLED=false YANDEX_METRICA_EXPORT_ENABLED=false
-"$python" -m pytest -q --tb=short \
+run_collector() (
+    export E23_S05_DISPOSABLE=1
+    export DATABASE_URL="postgresql+asyncpg://e23_ci@/e23_s05_tests?host=$scratch"
+    "$python" -m alembic upgrade head
+    "$python" -m pytest -q --tb=short --basetemp "$scratch/collector-pytest" \
+        tests/integration/test_e23_s05_collector_runtime.py "$@"
+)
+if [[ "${E23_S05_ONLY:-0}" == 1 ]]; then
+    run_collector "$@"
+    exit
+fi
+DATABASE_URL="$TEST_E23_RETENTION_DATABASE_URL" "$python" -m alembic upgrade e23ret001 >"$scratch/retention-alembic.log" 2>&1 || {
+    cat "$scratch/retention-alembic.log" >&2
+    exit 1
+}
+"$python" -m pytest -q --tb=short --basetemp "$scratch/pytest" \
     tests/unit/test_business_cohorts.py tests/unit/test_business_event_schema.py \
     tests/unit/test_e23_overview_route.py tests/unit/test_e23_s05_collector.py tests/unit/test_landing_document_counter.py \
+    tests/integration/test_e23_retention_postgresql.py \
     tests/integration/test_e23_overview_postgresql.py tests/integration/test_business_event_outbox.py \
+    tests/integration/test_e23_funnel_acquisition_redis.py \
     tests/integration/test_e23_self_d7_commit.py \
+    tests/integration/test_billing_business_events.py tests/integration/test_business_usage_evidence.py \
     tests/integration/test_career_report_requested.py tests/integration/test_child_business_events.py "$@"
+if [[ "$#" == 0 ]]; then run_collector; fi

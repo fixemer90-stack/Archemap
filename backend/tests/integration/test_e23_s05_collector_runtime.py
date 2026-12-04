@@ -2,16 +2,19 @@
 
 import asyncio
 import os
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import insert, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.core.security import create_access_token
-from app.infrastructure.database import async_session_factory
+from app.infrastructure import redis as app_redis
+from app.infrastructure.database import async_session_factory, engine
 from app.main import app
 from app.modules.analytics.attribution import purge_expired_attribution, read_active_attribution
 from app.modules.analytics.attribution_models import AnalyticsAttribution
@@ -26,6 +29,15 @@ pytestmark = pytest.mark.skipif(
 ORIGIN = "http://localhost:3000"
 API = "/api/v1/analytics"
 POLICY = "synthetic-test-v1"
+
+
+@pytest.fixture(autouse=True)
+async def close_runtime_connections(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    monkeypatch.setattr(app_redis, "_client", None)
+    yield
+    await engine.dispose()
+    if app_redis._client is not None:
+        await app_redis._client.aclose()
 
 
 async def _seed(owner: UUID, outsider: UUID) -> UUID:
@@ -109,6 +121,12 @@ async def test_mounted_owner_consent_and_collector(monkeypatch: pytest.MonkeyPat
         missing = await client.post(f"{API}/events", headers=outsider_headers, json={**body, "report_id": str(uuid4())})
         foreign = await client.post(f"{API}/events", headers=outsider_headers, json=body)
         assert missing.status_code == foreign.status_code == 404 and missing.json() == foreign.json()
+        assert (await client.post(f"{API}/events", headers=owner_headers, json=body)).status_code == 404
+        async with async_session_factory() as session:
+            record = await session.get(NatalReport, report)
+            assert record is not None
+            record.status = "complete"
+            await session.commit()
         first, second = await asyncio.gather(
             client.post(f"{API}/events", headers=owner_headers, json=body),
             client.post(f"{API}/events", headers=owner_headers, json=body),
@@ -122,7 +140,7 @@ async def test_mounted_owner_consent_and_collector(monkeypatch: pytest.MonkeyPat
                 await session.scalars(select(BusinessEventOutbox).where(BusinessEventOutbox.event_id == event.id))
             ).one()
             assert outbox.destination == "internal_projection"
-        for size in (8, 8, 8, 4):
+        for size in (8, 8, 8, 3):
             batch = await asyncio.gather(
                 *(client.post(f"{API}/events", headers=owner_headers, json=body) for _ in range(size))
             )
@@ -235,3 +253,81 @@ async def test_mounted_owner_consent_and_collector(monkeypatch: pytest.MonkeyPat
         assert await session.get(AnalyticsAttribution, owner) is None
         assert await session.get(NatalReport, report) is not None
         assert await session.get(User, owner) is not None
+
+
+async def test_report_interactions_are_bounded_and_deduplicated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ALLOWED_ORIGINS", [ORIGIN])
+    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
+    monkeypatch.setattr(settings, "REPORT_INTERACTION_ENABLED", True)
+    owner, outsider = uuid4(), uuid4()
+    report = await _seed(owner, outsider)
+    token, _ = create_access_token(str(owner))
+    outsider_token, _ = create_access_token(str(outsider))
+    headers = {"origin": ORIGIN, "x-analytics-request": "1", "sec-fetch-site": "same-origin"}
+    auth = {"authorization": f"Bearer {token}"}
+    body = {
+        "event": "report_interaction",
+        "product": "self",
+        "report_id": str(report),
+        "action": "toc_click",
+        "interaction_id": str(uuid4()),
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN, headers=headers) as client:
+
+        async def submit(payload: dict[str, str], credentials: dict[str, str] = auth) -> int:
+            return (await client.post(f"{API}/events", json=payload, headers=credentials)).status_code
+
+        assert await submit(body) == 404  # Deterministic-only report.
+        async with async_session_factory() as session:
+            record = await session.get(NatalReport, report)
+            assert record is not None
+            record.status = "complete"
+            await session.commit()
+        monkeypatch.setattr(settings, "REPORT_INTERACTION_ENABLED", False)
+        assert await submit(body) == 404
+        monkeypatch.setattr(settings, "REPORT_INTERACTION_ENABLED", True)
+        one, replay = await asyncio.gather(submit(body), submit(body))
+        assert one == replay == 204
+        assert await submit({**body, "interaction_id": str(uuid4())}) == 204
+        assert await submit(body, {}) == 401
+        assert await submit(body, {"authorization": f"Bearer {outsider_token}"}) == 404
+        assert await submit({**body, "report_id": str(uuid4())}) == 404
+        assert await submit({**body, "action": "arbitrary"}) == 422
+        assert await submit({**body, "url": "PRIVATE_URL"}) == 422
+        assert await submit({**body, "interaction_id": body["interaction_id"].upper()}) == 422
+
+    async with async_session_factory() as session:
+        rows = (await session.scalars(select(BusinessEvent).where(BusinessEvent.subject_id == owner))).all()
+        assert len(rows) == 2
+        for row in rows:
+            assert (row.event_type, row.product, row.details, row.source_id) == (
+                "report_interaction",
+                "self",
+                {"reader_action": "toc_click"},
+                None,
+            )
+            assert row.entity_id not in (report, UUID(body["interaction_id"]))
+        outbox = (
+            await session.scalars(
+                select(BusinessEventOutbox).where(BusinessEventOutbox.event_id.in_([row.id for row in rows]))
+            )
+        ).all()
+        assert len(outbox) == 2 and all(row.destination == "internal_projection" for row in outbox)
+
+    async with async_session_factory() as session:
+        event_id = uuid4()
+        with pytest.raises(IntegrityError, match="ck_business_events_reader_action"):
+            await session.execute(
+                insert(BusinessEvent).values(
+                    schema_version=1,
+                    event_type="report_interaction",
+                    semantic_key=f"v1:report_interaction:{event_id}:-",
+                    entity_id=event_id,
+                    subject_id=owner,
+                    product="self",
+                    mode="unknown",
+                    occurred_at=datetime.now(UTC),
+                    details={"reader_action": "toc_click", "url": "PRIVATE_URL"},
+                )
+            )
+        await session.rollback()

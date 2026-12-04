@@ -736,14 +736,15 @@ async def _generate_natal_report_v2_async(
                         occurred_at=report.created_at,
                     ),
                 )
-                readiness_event_id = readiness.id
-                await stage_self_readiness(
-                    db,
-                    event_id=readiness_event_id,
-                    report_id=report_id,
-                    owner_id=user_uuid,
-                    generation_id=generation_uuid,
-                )
+                if readiness is not None:
+                    readiness_event_id = readiness.id
+                    await stage_self_readiness(
+                        db,
+                        event_id=readiness_event_id,
+                        report_id=report_id,
+                        owner_id=user_uuid,
+                        generation_id=generation_uuid,
+                    )
             await db.commit()
             if readiness_event_id is not None:
                 await observe_self_readiness(async_session_factory, event_id=readiness_event_id)
@@ -1018,6 +1019,20 @@ async def _get_or_create_chart(
         ),
     )
     await persist_natal_chart_rows(repository, rows)
+    if settings.BUSINESS_MONITORING_ENABLED and settings.BUSINESS_NATAL_CHART_CAPTURE_ENABLED:
+        # A cache hit returns above: neither report regeneration nor later enablement
+        # retroactively creates this fact. The caller commits the normalized chart,
+        # its report/infographic foundation and this fact/outbox before narrative.
+        await emit_business_event(
+            repository.session,
+            BusinessEventInput(
+                event_type=EventType.NATAL_CHART_CREATED,
+                entity_id=rows.chart.id,
+                subject_id=rows.chart.user_id,
+                product=Product.SELF,
+                occurred_at=datetime.now(UTC),
+            ),
+        )
     return rows.chart
 
 

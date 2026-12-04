@@ -156,9 +156,17 @@ for (const width of [320, 390]) {
       name: "Отозвать согласие на аналитику",
     });
     await expect(revokeConsent).toBeEnabled();
-    await doubleText(page, [heading, cta]);
+    const process = page.getByRole("region", { name: "Как это работает" });
+    const steps = process.getByRole("heading", { level: 3 });
+    await expect(steps).toHaveText([
+      "Введите данные рождения",
+      "Мы рассчитаем карту",
+      "Вы получите личный отчёт",
+    ]);
+    await doubleText(page, [heading, cta, steps.first()]);
     await expectNoOverflow(page, width);
     await expectReadable(heading);
+    for (const step of await steps.all()) await expectReadable(step);
     for (const action of [
       cta,
       page.getByRole("link", { name: "Регистрация", exact: true }),

@@ -21,16 +21,16 @@ import { Button } from "@/components/ui/button";
 
 const steps = [
   {
-    title: "Данные рождения",
-    text: "Вы вводите дату, время и место рождения. Если точного времени нет, интерфейс покажет, где точность будет ниже.",
+    title: "Введите данные рождения",
+    text: "Укажите дату, место и время, если знаете его.",
   },
   {
-    title: "Расчёт карты",
-    text: "Система строит положения планет, домов, аспектов и балансы — сначала фактический слой, потом смысловая сборка.",
+    title: "Мы рассчитаем карту",
+    text: "Покажем карту рождения и объясним её главные особенности.",
   },
   {
-    title: "Личный отчёт",
-    text: "Вы получаете связный портрет: как устроены ваши реакции, энергия, фокус внимания и зрелый способ опираться на себя.",
+    title: "Вы получите личный отчёт",
+    text: "Разберитесь в своих реакциях, сильных сторонах и выборе.",
   },
 ];
 
@@ -144,20 +144,40 @@ export default function HomePage() {
           </SurfaceActionRow>
         </ProductSurfaceHero>
 
-        <section className="grid gap-5 lg:grid-cols-3" id="report-structure">
-          {steps.map((step, index) => (
-            <ProductSurfaceCard key={step.title} className="space-y-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--hero-background)] text-sm font-semibold text-text-primary">
-                {index + 1}
-              </div>
-              <h2 className="font-[family-name:var(--font-cormorant)] text-2xl font-semibold text-text-primary">
-                {step.title}
-              </h2>
-              <p className="text-sm leading-[2] text-text-secondary">
-                {step.text}
-              </p>
-            </ProductSurfaceCard>
-          ))}
+        <section
+          id="report-structure"
+          aria-labelledby="report-structure-heading"
+          className="border-y border-border-default py-6 sm:py-8"
+        >
+          <h2
+            id="report-structure-heading"
+            className="mb-6 font-[family-name:var(--font-cormorant)] text-[clamp(1.75rem,4vw,2.5rem)] leading-tight font-semibold text-text-primary"
+          >
+            Как это работает
+          </h2>
+          <ol role="list" className="grid lg:grid-cols-3">
+            {steps.map((step, index) => (
+              <li
+                key={step.title}
+                className="relative grid min-w-0 grid-cols-[2.5rem_minmax(0,1fr)] items-start gap-x-4 pb-6 after:pointer-events-none after:absolute after:start-5 after:top-10 after:bottom-0 after:border-s after:border-border-default after:content-[''] last:pb-0 last:after:hidden lg:grid-cols-1 lg:grid-rows-[2.5rem_auto] lg:gap-y-4 lg:pb-0 lg:pe-8 lg:after:start-10 lg:after:end-0 lg:after:top-5 lg:after:bottom-auto lg:after:border-s-0 lg:after:border-t lg:last:pe-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className="grid size-10 place-items-center rounded-full border border-accent-gold/40 bg-accent-gold-soft text-base leading-none font-semibold text-accent-gold"
+                >
+                  {index + 1}
+                </span>
+                <div className="min-w-0 pt-1.5 lg:pt-0">
+                  <h3 className="text-lg leading-snug font-semibold text-text-primary">
+                    {step.title}
+                  </h3>
+                  <p className="mt-1.5 max-w-[34ch] text-base leading-relaxed text-text-secondary">
+                    {step.text}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section className="grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">

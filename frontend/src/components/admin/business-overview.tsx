@@ -7,6 +7,7 @@ import { ApiError } from "@/lib/api-client";
 import {
   getAdminBusinessOverview,
   type AdminBusinessOverview,
+  type BusinessDateRange,
 } from "@/lib/api/admin-business";
 import styles from "./business-overview.module.css";
 
@@ -17,6 +18,22 @@ type OverviewState =
 type Money = AdminBusinessOverview["live_cash_received"];
 
 const number = new Intl.NumberFormat("ru-RU");
+const moscowDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Moscow",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function dateRange(from: string, through: string): BusinessDateRange | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(through))
+    return null;
+  const end = new Date(`${through}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 1);
+  const days = (end.getTime() - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+  if (!(days >= 1 && days <= 90)) return null;
+  return { from, toExclusive: end.toISOString().slice(0, 10) };
+}
 const percent = new Intl.NumberFormat("ru-RU", {
   style: "percent",
   maximumFractionDigits: 2,
@@ -321,7 +338,13 @@ function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
 
 export function BusinessOverview() {
   const [state, setState] = useState<OverviewState>({ kind: "loading" });
-  const [request, setRequest] = useState(0);
+  const [request, setRequest] = useState<{
+    attempt: number;
+    range?: BusinessDateRange;
+  }>({ attempt: 0 });
+  const [latestDay, setLatestDay] = useState("");
+  const [invalidRange, setInvalidRange] = useState(false);
+  const filterForm = useRef<HTMLFormElement>(null);
   const inFlight = useRef<{
     attempt: number;
     result: Promise<AdminBusinessOverview>;
@@ -329,15 +352,18 @@ export function BusinessOverview() {
 
   useEffect(() => {
     let current = true;
-    if (inFlight.current?.attempt !== request) {
+    if (inFlight.current?.attempt !== request.attempt) {
       inFlight.current = {
-        attempt: request,
-        result: getAdminBusinessOverview(),
+        attempt: request.attempt,
+        result: getAdminBusinessOverview(request.range),
       };
     }
     inFlight.current.result.then(
       (overview) => {
-        if (current) setState({ kind: "ready", overview });
+        if (current) {
+          setLatestDay(moscowDate.format(new Date(overview.as_of)));
+          setState({ kind: "ready", overview });
+        }
       },
       (error: unknown) => {
         if (!current) return;
@@ -357,7 +383,16 @@ export function BusinessOverview() {
 
   const busy = state.kind === "loading";
   const canReload =
-    state.kind === "error" || state.kind === "ready" || (busy && request > 0);
+    state.kind === "error" ||
+    state.kind === "ready" ||
+    (busy && request.attempt > 0);
+
+  function load(range?: BusinessDateRange) {
+    if (busy) return;
+    setInvalidRange(false);
+    setState({ kind: "loading" });
+    setRequest((previous) => ({ attempt: previous.attempt + 1, range }));
+  }
 
   return (
     <div className={styles.shell}>
@@ -378,11 +413,7 @@ export function BusinessOverview() {
               type="button"
               className={styles.button}
               aria-disabled={busy}
-              onClick={() => {
-                if (busy) return;
-                setState({ kind: "loading" });
-                setRequest((previous) => previous + 1);
-              }}
+              onClick={() => load(request.range)}
             >
               {busy
                 ? "Загружаем…"
@@ -392,6 +423,71 @@ export function BusinessOverview() {
             </button>
           )}
         </header>
+        {latestDay &&
+          state.kind !== "unauthenticated" &&
+          state.kind !== "denied" && (
+            <form
+              ref={filterForm}
+              className="mb-4 flex flex-wrap items-end gap-3"
+              aria-label="Выбор периода по Москве"
+              onChange={() => setInvalidRange(false)}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (busy) return;
+                const fields = new FormData(event.currentTarget);
+                const through = String(fields.get("through"));
+                const range = dateRange(String(fields.get("from")), through);
+                if (!range || through > latestDay) setInvalidRange(true);
+                else load(range);
+              }}
+            >
+              {[
+                ["from", "С даты"],
+                ["through", "По дату включительно"],
+              ].map(([name, label]) => (
+                <label
+                  key={name}
+                  className="grid min-w-0 gap-1 text-text-secondary"
+                >
+                  {label}
+                  <input
+                    type="date"
+                    name={name}
+                    max={latestDay}
+                    required
+                    className="min-h-11 max-w-full rounded-lg border border-border-default bg-surface-elevated px-2 text-text-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  />
+                </label>
+              ))}
+              <button
+                type="submit"
+                className={styles.button}
+                aria-disabled={busy}
+              >
+                Показать период
+              </button>
+              {request.range && (
+                <button
+                  type="button"
+                  className={styles.button}
+                  aria-disabled={busy}
+                  onClick={() => {
+                    if (busy) return;
+                    filterForm.current?.reset();
+                    load();
+                  }}
+                >
+                  Последние 30 дней
+                </button>
+              )}
+              {invalidRange && (
+                <p role="alert" className="basis-full">
+                  Выберите период от 1 до 90 дней, не позднее сегодняшней даты
+                  по Москве.
+                </p>
+              )}
+            </form>
+          )}
         {busy && (
           <p role="status" className={styles.notice}>
             Загружаем бизнес-показатели…

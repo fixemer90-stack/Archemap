@@ -41,6 +41,54 @@ const productMetrics = [
   "Действия в отчётах",
 ];
 
+test("business overview filters by Moscow calendar dates and refreshes the same window", async ({
+  page,
+}) => {
+  const queries: string[] = [];
+  await page.route(/\/api\/v1\/admin\/business\/overview(?:\?|$)/, (route) => {
+    const url = new URL(route.request().url());
+    queries.push(url.search);
+    return route.fulfill({
+      json: url.search
+        ? {
+            ...productOverview,
+            product_funnel: {
+              ...productOverview.product_funnel,
+              unique_visitors: 0,
+            },
+          }
+        : productOverview,
+    });
+  });
+  await page.goto(pagePath);
+  await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
+  await page.getByLabel("С даты", { exact: true }).fill("2026-11-20");
+  await page
+    .getByLabel("По дату включительно", { exact: true })
+    .fill("2026-11-19");
+  await page.getByRole("button", { name: "Показать период" }).click();
+  await expect(
+    page
+      .getByRole("form", { name: "Выбор периода по Москве" })
+      .getByRole("alert"),
+  ).toContainText("от 1 до 90 дней");
+  expect(queries).toEqual([""]);
+  await page
+    .getByLabel("По дату включительно", { exact: true })
+    .fill("2026-11-20");
+  await page.getByRole("button", { name: "Показать период" }).click();
+  await expect(metric(page, "Уникальные браузеры")).toHaveText("0");
+  const filter =
+    "?from_date=2026-11-20&to_date=2026-11-21&timezone=Europe%2FMoscow";
+  expect(queries).toEqual(["", filter]);
+  await page.getByRole("button", { name: "Обновить данные" }).click();
+  await expect(metric(page, "Уникальные браузеры")).toHaveText("0");
+  expect(queries).toEqual(["", filter, filter]);
+  await page.getByRole("button", { name: "Последние 30 дней" }).click();
+  await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
+  expect(queries).toEqual(["", filter, filter, ""]);
+});
+
 test("product funnel shows independent totals with separate report opens and interactions", async ({
   page,
 }) => {

@@ -84,7 +84,16 @@ const overviewSchema = z.object({
 
 export type AdminBusinessOverview = z.infer<typeof overviewSchema>;
 
-export async function getAdminBusinessOverview(): Promise<AdminBusinessOverview> {
-  const payload = await apiClient<unknown>("/api/v1/admin/business/overview");
+export type BusinessDateRange = { from: string; toExclusive: string };
+
+export async function getAdminBusinessOverview(
+  range?: BusinessDateRange,
+): Promise<AdminBusinessOverview> {
+  const query = range
+    ? `?${new URLSearchParams({ from_date: range.from, to_date: range.toExclusive, timezone: "Europe/Moscow" })}`
+    : "";
+  const payload = await apiClient<unknown>(
+    `/api/v1/admin/business/overview${query}`,
+  );
   return overviewSchema.parse(payload);
 }

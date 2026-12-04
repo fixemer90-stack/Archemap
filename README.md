@@ -1,6 +1,6 @@
 <div align="center">
   <h1>Astrotype</h1>
-  <p><strong>Платформа персональных астрологических отчётов: Self v2, Career, monthly Plus и безопасное уточнение данных рождения.</strong></p>
+  <p><strong>Платформа персональных астрологических отчётов: Self, Career и Child.</strong></p>
 
   <p>
     <a href="https://github.com/fixemer90-stack/Archemap/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/fixemer90-stack/Archemap/ci.yml?branch=main&label=CI&style=for-the-badge"></a>
@@ -24,9 +24,9 @@
 
 ## ✨ Что такое Astrotype
 
-Astrotype — full‑stack SaaS для персональных отчётов. В production работают базовый Self v2, специализированный Career Report, месячная Plus‑подписка и уточнение времени/места рождения с безопасным пересчётом отчёта.
+Astrotype — веб-платформа персональных астрологических отчётов. Self показывает натальную карту и пояснения, Career помогает исследовать профессиональные направления, а Child подсказывает взрослому, как выстраивать взаимодействие с ребёнком.
 
-Базовый Self доступен каждому авторизованному пользователю. Career доступен при активном Plus или сохранённом grandfathered Career entitlement. Love и Child пока не выпущены.
+Базовый Self доступен каждому авторизованному пользователю. Career и Child доступны по правилам Plus; сохранённое право на Career проверяется отдельно. Love не выпущен. [Правила доступа](docs/architecture/account-levels-report-access-policy.md).
 
 Ключевой принцип проекта: расчёты остаются проверяемыми и объяснимыми. LLM не рассчитывает натальную карту, scores или доступ пользователя — она пишет нарратив только поверх сохранённых deterministic/evidence‑backed данных.
 
@@ -40,20 +40,23 @@ birth/profile data → deterministic_ready foundation → async DeepSeek LLM seg
 
 ## 🧭 Продукт
 
-| Вертикаль                  | Что получает пользователь                                                                                       | Статус                                                 |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| **Astrotype Self v2**      | Натальная карта, deterministic foundation, responsive reader и evidence‑backed LLM‑нарратив без соционики       | ✅ Работает в production                               |
-| **Astrotype Career**       | Questionnaire, 12 deterministic Career Dimensions, роли/траектории, async narrative, responsive reader и PDF    | ✅ Работает в production для Plus/grandfathered access |
-| **Monthly Plus**           | Месячный период доступа, renewal, cancel/resume, expiry/past-due состояния и управляемый billing UI             | ✅ Работает в production                               |
-| **Birth-data refinement**  | Уточнение времени и места рождения, revision history, cooldown и безопасное переключение на пересчитанный отчёт | ✅ Включено в production                               |
-| **Legacy compatibility**   | Исторические generic Self/Career артефакты и маршруты до контролируемого retirement                             | 🟡 E20 retirement ещё не выполнен                      |
-| **Astrotype Love / Child** | Совместимость и профиль ребёнка                                                                                 | ⬜ Не выпущены                                         |
+| Вертикаль                     | Что получает пользователь                                                                                    | Статус                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| **Astrotype Self v2**         | Натальная карта, deterministic foundation, responsive reader и evidence‑backed LLM‑нарратив без соционики    | ✅ Работает в production                                                |
+| **Astrotype Career**          | Questionnaire, 12 deterministic Career Dimensions, роли/траектории, async narrative, responsive reader и PDF | ✅ Работает в production для Plus/grandfathered access                  |
+| **Monthly Plus**              | Месячный период доступа, renewal, cancel/resume, expiry/past-due состояния и управляемый billing UI          | ✅ Работает в production                                                |
+| **Astrotype Child**           | Профиль взаимодействия взрослого с ребёнком, возрастные подсказки и PDF                                      | Часть сценариев принята на проде; полный операционный допуск E22 открыт |
+| **Уточнение данных рождения** | Уточнение времени и места рождения, история версий и пересчёт                                                | Реализовано; отключено на проде                                         |
+| **Legacy compatibility**      | Исторические generic Self/Career артефакты и маршруты до контролируемого retirement                          | 🟡 E20 retirement ещё не выполнен                                       |
+| **Astrotype Love**            | Отчёт о совместимости                                                                                        | Не выпущен                                                              |
 
 ### Текущее production-состояние
 
 - Публичный web/API: `https://astrotype.ru`.
-- Production работает в проверенной тёмной теме; light theme пока не является выпущенной возможностью.
-- Birth-data refinement включён в backend и frontend production runtime.
+- Светлая, тёмная и системная темы выпущены; доработка расчётных графиков ведётся в [E21](docs/features/E21-light-theme/FEATURE.md).
+- Адаптивный веб-интерфейс [E24](docs/features/E24-mobile-web-optimization/FEATURE.md) и индикатор текста с широкой раскладкой Self [E25](docs/features/E25-self-report-text-loading/FEATURE.md) выпущены. Приёмка E24 не покрывала iOS Safari.
+- Уточнение данных рождения отключено на проде. Наличие кода в `main` не означает, что флаг включён.
+- Внутренняя сводка `/admin/business` защищена серверной проверкой доступа. Счётчик загрузок главной работает отдельно. Код продуктовой воронки [E23.S11](docs/features/E23-business-monitoring/S11-product-funnel.md) в `main`; полноценный сбор и приёмка на проде ещё не выполнены. Загрузки главной не равны уникальным браузерам.
 - Полная история production rollout, backup и rollback anchors ведётся в [`PATCHLOG.md`](PATCHLOG.md).
 - GitHub `main` может содержать docs-only commits новее runtime SHA; источником истины о реально развёрнутой версии является production marker, зафиксированный в Patch log.
 
@@ -79,7 +82,7 @@ Self v2 работает как progressive report, а не debug view и не �
 4. **LLM‑главы** — core pattern, perception/mind, emotions, agency/desire, relationships/intimacy, growth vector.
 5. **Компактная техническая база** — calculation details остаются доступны, но не выглядят как отдельный dashboard.
 
-Career использует отдельный pipeline: questionnaire → deterministic Career Dimensions → resolver → archetypes/roles/paths → асинхронные narrative sections → единый persisted payload для web reader и PDF.
+Career использует отдельный pipeline: questionnaire → deterministic Career Dimensions → resolver → archetypes/roles/paths → асинхронные narrative sections → единый persisted payload для web reader и PDF. Child формирует отдельный отчёт о взаимодействии взрослого с ребёнком; его расчёты, состояние сборки и правила приватности описаны в [E22](docs/features/E22-child-report/FEATURE.md).
 
 Подробнее:
 
@@ -91,7 +94,7 @@ Career использует отдельный pipeline: questionnaire → deter
 
 ## 🏗️ Архитектура
 
-Astrotype — cloud‑core платформа поверх общей авторизации, профилей, billing и entitlement layer. Self v2 и Career — отдельные bounded contexts с собственными deterministic/LLM pipelines. Generic `reports`/`rules` routes пока остаются зарегистрированными для legacy compatibility; их контролируемый retirement описан в E20.
+Astrotype — cloud‑core платформа поверх общей авторизации, профилей, оплаты и контроля доступа. Self, Career и Child имеют собственные расчётные и текстовые контуры. Старые `reports`/`rules` сохраняются для совместимости; контролируемое отключение описано в [E20](docs/features/E20-legacy-career-retirement/FEATURE.md).
 
 ```mermaid
 graph LR
@@ -101,6 +104,7 @@ graph LR
     API --> BILLING[Billing / Subscriptions / Entitlements]
     API --> SELF[Self v2 bounded context]
     API --> CAREER[Career bounded context]
+    API --> CHILD[Child bounded context]
     API --> REFINE[Birth-data refinement]
     SELF --> DET[Deterministic chart / facts / synthesis]
     CAREER --> CD[Career dimensions / resolver / roles]
@@ -110,6 +114,8 @@ graph LR
     JOBS --> LLM[LLM Provider]
     SELF --> PG[(PostgreSQL source of truth)]
     CAREER --> PG
+    CHILD --> PG
+    CHILD --> JOBS
     BILLING --> PG
     JOBS --> REDIS[(Redis broker/runtime)]
     SCHED[Celery Beat] --> JOBS
@@ -124,7 +130,7 @@ graph LR
 - `backend/app/modules/career/` owns questionnaire, deterministic Career artifacts, narrative, reader and PDF contracts
 - **SQLAlchemy 2.0 async** + Alembic
 - **PostgreSQL 16** for canonical v2 chart/fact/report artifacts
-- **Redis 7** as Celery broker/runtime only, not durable report storage
+- **Redis 7** для Celery и временных служебных данных; не хранит отчёты. Счётчик главной и сбор уникальных браузеров используют отдельное от очередей хранилище.
 - deterministic chart adapter over the existing low-level chart calculator
 - **Celery** worker, Beat scheduler and singleton refinement-monitor queue
 - report/calculation JSON persisted in PostgreSQL; PDF renders on demand from stored JSON
@@ -193,12 +199,7 @@ docker compose up -d --build
 docker compose down
 ```
 
-Если локальная база сломалась из‑за старых volume/auth данных:
-
-```bash
-docker compose down -v
-docker compose up -d --build
-```
+Не удаляйте тома как обычный способ диагностики. `docker compose down -v` удаляет локальные данные; сначала проверьте настройки подключения и сделайте резервную копию всего, что нужно сохранить.
 
 ---
 
@@ -240,7 +241,7 @@ EMAIL_PROVIDER=console uv run celery -A workers.celery_app.app worker --loglevel
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev -- --hostname 0.0.0.0 --port 3000
 ```
 
@@ -277,7 +278,7 @@ npm test
 npm run test:e2e
 ```
 
-`npm test` запускает статические regression contracts для report/auth/billing UX, product surfaces, Career product/reader/parity, birth-data settings и dashboard shell. `npm run test:e2e` запускает Playwright browser smoke для Career flow.
+`npm test` проверяет контракты интерфейса и приватности. `npm run test:e2e` запускает набор Playwright, не только Career; перед первым запуском установите браузер командой `npx playwright install chromium`.
 
 ---
 
@@ -336,7 +337,7 @@ Astrotype/
 
 ## 📚 Документация
 
-Business monitoring / acquisition analytics: [E23 feature](docs/features/E23-business-monitoring/FEATURE.md), [KPI/privacy contract](docs/architecture/business-monitoring-contract.md), [event registry](docs/architecture/analytics-event-registry.md). В разработке; внешний счётчик и conversion export по умолчанию выключены, подключение требует отдельной приёмки.
+Бизнес-мониторинг: [E23](docs/features/E23-business-monitoring/FEATURE.md), [воронка S11](docs/features/E23-business-monitoring/S11-product-funnel.md), [контракт метрик и приватности](docs/architecture/business-monitoring-contract.md), [порядок включения и отката](docs/features/E23-business-monitoring/production-activation.md). Внешние интеграции не входят в запуск внутренней воронки.
 
 | Документ                                                                                                                                       | Назначение                                                           |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -395,11 +396,11 @@ GitHub Actions запускает:
 Workflows:
 
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — lint, type checks, tests, contracts, security audit.
-- [`.github/workflows/build-push-deploy.yml`](.github/workflows/build-push-deploy.yml) — image build/push path.
-- [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) — deploy path.
+- [`.github/workflows/build-push-deploy.yml`](.github/workflows/build-push-deploy.yml) — публикация образов при включённой переменной `ENABLE_YCR_BUILD`; шаг выкладки на production не запускается обычным push.
+- [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) — ручная заглушка, не подтверждение реальной выкладки.
 
 ---
 
 ## 📄 Лицензия
 
-MIT для backend package metadata; отдельный корневой `LICENSE` файл пока не заведён.
+MIT — см. [`LICENSE`](LICENSE).

@@ -77,7 +77,7 @@ Platform runtime features:
 
 - `E9` — [Isolated staging environment](./E9-staging-environment/FEATURE.md)
 - `E10` — [Birth data refinement in Settings](./E10-birth-data-refinement/FEATURE.md) ([workflow](./E10-birth-data-refinement/WORKFLOW.md), [SRS](../SRS/SRS-E10-birth-data-refinement.md))
-- `E23` — [Business monitoring and privacy-safe acquisition analytics](./E23-business-monitoring/FEATURE.md) ([contract](../architecture/business-monitoring-contract.md), [event registry](../architecture/analytics-event-registry.md)); code deployed to production with monitoring and outbound integrations OFF; live acceptance remains open.
+- `E23` — [Business monitoring and privacy-safe acquisition analytics](./E23-business-monitoring/FEATURE.md) ([contract](../architecture/business-monitoring-contract.md), [event registry](../architecture/analytics-event-registry.md), [product funnel S11](./E23-business-monitoring/S11-product-funnel.md)); the homepage document counter is live. Funnel code is in `main`; production activation and acceptance remain open.
 
 Product report features:
 

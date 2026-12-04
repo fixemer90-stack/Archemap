@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PublicAnalytics } from "@/components/analytics/public-analytics";
+import { HomeAcquisition } from "@/components/analytics/home-acquisition";
 import {
   ArrowRight,
   CheckCircle2,
@@ -207,6 +208,7 @@ export default function HomePage() {
         </Button>
       </footer>
       <PublicAnalytics />
+      <HomeAcquisition />
     </ProductSurfaceShell>
   );
 }

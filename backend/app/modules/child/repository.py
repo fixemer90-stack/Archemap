@@ -62,7 +62,6 @@ from app.modules.child.status import (
     ChildGenerationOperation,
     ChildGenerationStatus,
     require_transition,
-    terminal_failure_status,
 )
 from app.modules.child.synastry import _rule_for_pair, build_synastry_evidence
 from app.modules.profiles.models import PersonProfile
@@ -856,6 +855,16 @@ def _server_now(now: datetime | None) -> datetime:
     return effective_now
 
 
+def _generation_recovery_status(generation: models.ChildGeneration, *, exhausted: bool) -> ChildGenerationStatus:
+    if generation.operation == ChildGenerationOperation.AGE_UPDATE.value:
+        return ChildGenerationStatus.AGE_UPDATE_FAILED if exhausted else ChildGenerationStatus.AGE_UPDATE_QUEUED
+    # Full-pair regeneration can reference a prior report before publishing its own.
+    # Only a narrative-only operation starts in the narrative phase by design.
+    if generation.operation == ChildGenerationOperation.NARRATIVE_RETRY.value or generation.report_id is not None:
+        return ChildGenerationStatus.NARRATIVE_FAILED if exhausted else ChildGenerationStatus.NARRATIVE_RETRY_WAITING
+    return ChildGenerationStatus.FAILED if exhausted else ChildGenerationStatus.QUEUED
+
+
 class ChildIdempotencyTargetMismatchError(ValueError):
     """An idempotency key was reused for a different child target."""
 
@@ -1587,15 +1596,21 @@ class ChildRepository:
 
         current = _server_now(now)
         token = uuid.uuid4()
-        claimed = (
+        # Lock only the eligible target row and capture its persisted status for the audit event.
+        claimable = (
+            select(models.ChildGeneration.generation_id, models.ChildGeneration.status)
+            .where(
+                models.ChildGeneration.generation_id == generation_id,
+                models.ChildGeneration.status.in_([status.value for status in CLAIMABLE_STATUSES]),
+                (models.ChildGeneration.next_retry_at.is_(None)) | (models.ChildGeneration.next_retry_at <= current),
+            )
+            .with_for_update(key_share=True)  # FOR NO KEY UPDATE, like the update below.
+            .cte("claimable_generation")
+        )
+        claimed_row = (
             await self.session.execute(
                 update(models.ChildGeneration)
-                .where(
-                    models.ChildGeneration.generation_id == generation_id,
-                    models.ChildGeneration.status.in_([status.value for status in CLAIMABLE_STATUSES]),
-                    (models.ChildGeneration.next_retry_at.is_(None))
-                    | (models.ChildGeneration.next_retry_at <= current),
-                )
+                .where(models.ChildGeneration.generation_id == claimable.c.generation_id)
                 .values(
                     status=case(
                         (
@@ -1604,7 +1619,7 @@ class ChildRepository:
                         ),
                         (
                             (models.ChildGeneration.operation == ChildGenerationOperation.NARRATIVE_RETRY.value)
-                            | (models.ChildGeneration.status == ChildGenerationStatus.NARRATIVE_RETRY_WAITING.value),
+                            | models.ChildGeneration.report_id.is_not(None),
                             ChildGenerationStatus.GENERATING_SECTIONS.value,
                         ),
                         else_=ChildGenerationStatus.CALCULATING_PAIR.value,
@@ -1620,20 +1635,14 @@ class ChildRepository:
                     next_retry_at=None,
                     last_error_code=None,
                 )
-                .returning(models.ChildGeneration)
+                .returning(models.ChildGeneration, claimable.c.status)
+                # The identity map may predate another worker's publication and requeue.
+                .execution_options(synchronize_session=False, populate_existing=True)
             )
-        ).scalar_one_or_none()
-        if claimed is None:
+        ).one_or_none()
+        if claimed_row is None:
             return None
-        claimed_from = (
-            ChildGenerationStatus.AGE_UPDATE_QUEUED.value
-            if claimed.operation == ChildGenerationOperation.AGE_UPDATE.value
-            else (
-                ChildGenerationStatus.NARRATIVE_RETRY_WAITING.value
-                if claimed.report_id is not None
-                else ChildGenerationStatus.QUEUED.value
-            )
-        )
+        claimed, claimed_from = claimed_row._tuple()
         self.record_generation_event(
             generation_id=claimed.generation_id,
             event_code=ChildGenerationEventCode.WORKER_CLAIMED,
@@ -1680,10 +1689,13 @@ class ChildRepository:
     ) -> models.ChildGeneration:
         current = _server_now(now)
         generation = await self.session.scalar(
-            select(models.ChildGeneration).where(
+            select(models.ChildGeneration)
+            .where(
                 models.ChildGeneration.generation_id == generation_id,
                 models.ChildGeneration.claim_token == claim_token,
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if generation is None:
             raise ChildLineageMismatchError("Generation retry lost its claim")
@@ -1695,6 +1707,7 @@ class ChildRepository:
                 error_code="generation_attempts_exhausted",
             )
         status_before = generation.status
+        task_correlation = generation.celery_task_id
         delay = retry_base_seconds * (2 ** max(generation.attempt_count - 1, 0))
         released = (
             await self.session.execute(
@@ -1705,15 +1718,7 @@ class ChildRepository:
                     models.ChildGeneration.pending_publication.is_(None),
                 )
                 .values(
-                    status=(
-                        ChildGenerationStatus.AGE_UPDATE_QUEUED.value
-                        if generation.operation == ChildGenerationOperation.AGE_UPDATE.value
-                        else (
-                            ChildGenerationStatus.NARRATIVE_RETRY_WAITING.value
-                            if generation.report_id is not None or generation.source_report_id is not None
-                            else ChildGenerationStatus.QUEUED.value
-                        )
-                    ),
+                    status=_generation_recovery_status(generation, exhausted=False).value,
                     celery_task_id=None,
                     dispatched_at=None,
                     dispatch_expires_at=None,
@@ -1736,7 +1741,7 @@ class ChildRepository:
             attempt_number=released.attempt_count,
             occurred_at=current,
             error_code=error_code,
-            task_correlation=generation.celery_task_id,
+            task_correlation=task_correlation,
         )
         return released
 
@@ -1915,18 +1920,17 @@ class ChildRepository:
         error_code: str,
     ) -> models.ChildGeneration:
         generation = await self.session.scalar(
-            select(models.ChildGeneration).where(
+            select(models.ChildGeneration)
+            .where(
                 models.ChildGeneration.generation_id == generation_id,
                 models.ChildGeneration.claim_token == claim_token,
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if generation is None:
             raise ChildLineageMismatchError("Generation failure lost its claim")
-        target = (
-            ChildGenerationStatus.AGE_UPDATE_FAILED
-            if generation.operation == ChildGenerationOperation.AGE_UPDATE.value
-            else terminal_failure_status(report_id_present=generation.report_id is not None)
-        )
+        target = _generation_recovery_status(generation, exhausted=True)
         expected = ChildGenerationStatus(generation.status)
         age_failure_is_valid = (
             target is ChildGenerationStatus.AGE_UPDATE_FAILED and expected is ChildGenerationStatus.AGE_UPDATE_RUNNING
@@ -2273,26 +2277,14 @@ class ChildRepository:
         for generation in stuck:
             status_before = generation.status
             task_correlation = generation.celery_task_id
-            if generation.attempt_count >= max_attempts:
-                generation.status = (
-                    ChildGenerationStatus.AGE_UPDATE_FAILED.value
-                    if generation.operation == ChildGenerationOperation.AGE_UPDATE.value
-                    else terminal_failure_status(report_id_present=generation.report_id is not None).value
-                )
+            exhausted = generation.attempt_count >= max_attempts
+            generation.status = _generation_recovery_status(generation, exhausted=exhausted).value
+            if exhausted:
                 generation.finished_at = current
                 generation.last_error_code = "generation_attempts_exhausted"
                 terminal.append(generation.generation_id)
                 event_code = ChildGenerationEventCode.RECONCILIATION_EXHAUSTED
             else:
-                generation.status = (
-                    ChildGenerationStatus.AGE_UPDATE_QUEUED.value
-                    if generation.operation == ChildGenerationOperation.AGE_UPDATE.value
-                    else (
-                        ChildGenerationStatus.NARRATIVE_RETRY_WAITING.value
-                        if generation.report_id is not None or generation.source_report_id is not None
-                        else ChildGenerationStatus.QUEUED.value
-                    )
-                )
                 generation.next_retry_at = current + timedelta(
                     seconds=retry_base_seconds * (2 ** max(generation.attempt_count - 1, 0))
                 )

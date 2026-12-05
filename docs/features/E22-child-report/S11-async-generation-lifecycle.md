@@ -59,6 +59,12 @@
 - GitHub CI run `40103346362` для backend commit: `Lint Backend`, `Test Backend` (полные unit/integration), `Lint Frontend`, `Test & Build Frontend`, `Validate Contracts` — success. Единственное падение `Security Audit/npm audit` исправлено отдельным dependency commit `566ccdd` (Zod 4.6.7); локальный audit — 0 vulnerabilities.
 - Registry image builds и staging/production deploy jobs skipped по configured rollout gate; production rollout не заявляется. Staging/reader/PDF smoke остаётся S14–S16.
 
+## Исправление E22-R03: восстановление `full_pair`
+
+Штатный retry и reconciler определяют фазу по операции и собственному опубликованному `report_id`, а не `source_report_id`. До публикации повтор заново выполняет расчёт пары; после публикации продолжает текстовые разделы без второго отчёта. Захват исправляет ранее неверно поставленное в очередь задание и атомарно записывает реальный предыдущий статус. Повторный захват в сессии обновляет ранее загруженные поля отчёта, попытки и токена; журнал освобождения сохраняет ID задачи.
+
+Первоначальные RED-сценарии подтвердили ошибочную фазу штатного повтора, reconciler и захвата ранее ошибочно поставленного задания. Дополнительные RED подтвердили фиктивный исходный статус, устаревшие поля после `RETURNING` и потерю ID задачи. После исправления локально прошли все 35 lifecycle-тестов на одноразовом PostgreSQL с mock LLM. Независимые проверки требований и качества прошли; reviewer дополнительно выполнил 6 concurrent-fencing кейсов. CI точного опубликованного SHA не подтверждён.
+
 ## Зависимости
 
 См. граф в [`FEATURE.md`](./FEATURE.md). Story не закрывается документацией без code/test/runtime evidence.

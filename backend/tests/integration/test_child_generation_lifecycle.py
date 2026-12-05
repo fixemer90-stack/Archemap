@@ -11,11 +11,12 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.config import settings
 from app.dependencies import get_current_user
 from app.main import app
 from app.modules.astrotype_v2.models import NatalChart
 from app.modules.authorization.models import Entitlement
-from app.modules.child import models
+from app.modules.child import api_service, models
 from app.modules.child.age_resolver import resolve_child_age
 from app.modules.child.narrative import ChildSectionRenderInput, MockChildSegmentProvider
 from app.modules.child.questionnaire import AnswerInput, questions_for_age_stage
@@ -845,6 +846,294 @@ async def test_stuck_reconciliation_requeues_then_exhausts_by_publication_stage(
     assert post_report.report_id is not None
 
 
+async def _accept_full_pair_regeneration(db_session: AsyncSession, *, now: datetime) -> tuple[UUID, models.ChildReport]:
+    seed, source = await _seed_claimable_full_pipeline(db_session, idempotency_key="r03-source", snapshot_as_of=now)
+    source_claim = await ChildRepository(db_session).claim_generation(
+        generation_id=source.generation_id, task_id="r03-source", now=now, lease_duration=timedelta(minutes=5)
+    )
+    assert source_claim is not None
+    await db_session.commit()
+    source_result = await run_claimed_full_generation(
+        db_session, claim=source_claim, provider=CountingProvider(), now=now
+    )
+    assert source_result.status == "ready"
+    assert source_result.report_id is not None
+    source_report = await db_session.get(models.ChildReport, source_result.report_id)
+    assert source_report is not None
+    accepted = await api_service.regenerate(
+        db_session,
+        owner=seed.owner_id,
+        child_id=seed.child_id,
+        report_id=source_report.id,
+        scope="full_pair",
+        key="r03-full-pair",
+        dispatcher=lambda *, generation_id: f"child-generation-{generation_id}",
+    )
+    assert accepted.report_id is None
+    assert accepted.status == "queued"
+    return accepted.generation_id, source_report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recovery", ["worker", "reconciler"])
+@pytest.mark.parametrize("published", [False, True], ids=["before-foundation", "after-foundation"])
+@pytest.mark.parametrize("exhausted", [False, True], ids=["retry", "exhaustion"])
+async def test_full_pair_recovery_uses_its_own_foundation(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    recovery: str,
+    published: bool,
+    exhausted: bool,
+) -> None:
+    now = datetime.now(UTC)
+    generation_id, source_report = await _accept_full_pair_regeneration(db_session, now=now)
+    engine = db_session.bind
+    assert isinstance(engine, AsyncEngine)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    lease = timedelta(seconds=5)
+
+    max_attempts = 1 if exhausted else 2
+    monkeypatch.setattr(settings, "CHILD_GENERATION_LEASE_SECONDS", 5)
+    monkeypatch.setattr(settings, "CHILD_GENERATION_MAX_ATTEMPTS", max_attempts)
+    monkeypatch.setattr(settings, "CHILD_GENERATION_RETRY_BASE_SECONDS", 10)
+    failure_target = (
+        ChildGenerationStatus.GENERATING_SECTIONS if published else ChildGenerationStatus.DETERMINISTIC_READY
+    )
+    real_transition = ChildRepository.transition_generation
+    interrupted: list[UUID] = []
+
+    async def interrupt_publication(repository: ChildRepository, **kwargs: Any) -> models.ChildGeneration:
+        if kwargs["target_status"] is failure_target:
+            interrupted.append(kwargs["generation_id"])
+            if recovery == "reconciler":
+                # Cancellation bypasses the normal service handler, as a lost worker would.
+                raise asyncio.CancelledError
+            raise RuntimeError("injected local checkpoint failure")
+        return await real_transition(repository, **kwargs)
+
+    provider = CountingProvider()
+    with monkeypatch.context() as fault:
+        fault.setattr(ChildRepository, "transition_generation", interrupt_publication)
+        async with sessions() as worker:
+            claim = await ChildRepository(worker).claim_generation(
+                generation_id=generation_id, task_id="r03-first", now=now, lease_duration=lease
+            )
+            assert claim is not None
+            assert claim.generation.operation == "full_report"
+            assert claim.generation.operation_payload == {"scope": "full_pair"}
+            assert claim.generation.source_report_id == source_report.id
+            await worker.commit()
+            if recovery == "worker":
+                await run_claimed_full_generation(worker, claim=claim, provider=provider, now=now)
+            else:
+                with pytest.raises(asyncio.CancelledError):
+                    await run_claimed_full_generation(worker, claim=claim, provider=provider, now=now)
+    assert interrupted == [generation_id]
+    assert provider.calls == 0
+
+    recovery_at = now
+    if recovery == "reconciler":
+        recovery_at += lease + timedelta(seconds=1)
+        async with sessions() as reconciler:
+            reconciled = await ChildRepository(reconciler).reconcile_stuck_generations(
+                now=recovery_at, max_attempts=max_attempts, retry_base_seconds=10
+            )
+            assert reconciled.requeued_generation_ids == (() if exhausted else (generation_id,))
+            assert reconciled.terminal_generation_ids == ((generation_id,) if exhausted else ())
+            await reconciler.commit()
+
+    expected_status = (
+        ("narrative_failed" if published else "failed")
+        if exhausted
+        else ("narrative_retry_waiting" if published else "queued")
+    )
+    report_rows = select(models.ChildReport.id, models.ChildReport.version, models.ChildReport.report_payload).where(
+        models.ChildReport.generation_id == generation_id
+    )
+    async with sessions() as retry:
+        generation = await retry.scalar(
+            select(models.ChildGeneration).where(models.ChildGeneration.generation_id == generation_id)
+        )
+        assert generation is not None
+        before = (await retry.execute(report_rows)).all()
+        assert len(before) == int(published)
+        assert generation.report_id == (before[0].id if published else None)
+        assert generation.status == expected_status
+        assert generation.attempt_count == 1
+        assert generation.claim_token is None
+        repo = ChildRepository(retry)
+        retry_at = recovery_at + timedelta(seconds=10)
+        if exhausted:
+            assert generation.finished_at == recovery_at
+            assert generation.last_error_code == "generation_attempts_exhausted"
+            assert generation.next_retry_at is None
+            assert (
+                await repo.claim_generation(
+                    generation_id=generation_id, task_id="r03-exhausted", now=retry_at, lease_duration=lease
+                )
+                is None
+            )
+        else:
+            assert generation.next_retry_at == retry_at
+            assert (
+                await repo.claim_generation(
+                    generation_id=generation_id, task_id="r03-early", now=recovery_at, lease_duration=lease
+                )
+                is None
+            )
+            claim = await repo.claim_generation(
+                generation_id=generation_id, task_id="r03-retry", now=retry_at, lease_duration=lease
+            )
+            assert claim is not None
+            assert claim.generation.status == ("generating_sections" if published else "calculating_pair")
+            assert claim.generation.attempt_count == 2
+            await retry.commit()
+            result = await run_claimed_full_generation(retry, claim=claim, provider=provider, now=retry_at)
+            assert result.status == "ready"
+            assert result.report_id is not None and result.report_id != source_report.id
+            assert result.provider_calls == provider.calls == len(set(provider.section_keys)) > 0
+
+    async with sessions() as observer:
+        reports = (await observer.execute(report_rows)).all()
+        assert len(reports) == int(published or not exhausted)
+        if reports:
+            assert reports[0].version == source_report.version + 1
+        if published:
+            assert reports == before
+        preserved = await observer.get(models.ChildReport, source_report.id)
+        assert preserved is not None and preserved.report_payload == source_report.report_payload
+        assemblies = await observer.scalars(
+            select(models.ChildReportAssembly.report_id).where(
+                models.ChildReportAssembly.generation_id == generation_id
+            )
+        )
+        assert assemblies.all() == ([] if exhausted else [reports[0].id])
+        assert (
+            await ChildRepository(observer).claim_generation(
+                generation_id=generation_id, task_id="r03-redelivery", now=retry_at + lease, lease_duration=lease
+            )
+            is None
+        )
+
+
+@pytest.mark.asyncio
+async def test_full_pair_claim_recovers_a_legacy_misqueued_generation(db_session: AsyncSession) -> None:
+    now = datetime.now(UTC)
+    generation_id, _ = await _accept_full_pair_regeneration(db_session, now=now)
+    # Exact persisted phase produced by the pre-fix retry release.
+    await db_session.execute(
+        update(models.ChildGeneration)
+        .where(models.ChildGeneration.generation_id == generation_id)
+        .values(status="narrative_retry_waiting", attempt_count=1, next_retry_at=now)
+    )
+    await db_session.commit()
+    claim = await ChildRepository(db_session).claim_generation(
+        generation_id=generation_id, task_id="r03-legacy-retry", now=now, lease_duration=timedelta(minutes=5)
+    )
+    assert claim is not None
+    assert claim.generation.status == "calculating_pair"
+    await db_session.commit()
+    events = await db_session.scalars(
+        select(models.ChildGenerationEvent).where(
+            models.ChildGenerationEvent.generation_id == generation_id,
+            models.ChildGenerationEvent.event_code == "worker_claimed",
+        )
+    )
+    assert [(event.status_from, event.status_to) for event in events] == [
+        ("narrative_retry_waiting", "calculating_pair")
+    ]
+    result = await run_claimed_full_generation(db_session, claim=claim, provider=CountingProvider(), now=now)
+    assert result.status == "ready"
+    assert result.report_id is not None and result.report_id != claim.generation.source_report_id
+
+
+@pytest.mark.asyncio
+async def test_full_pair_reclaim_refreshes_preloaded_generation(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    generation_id, source_report = await _accept_full_pair_regeneration(db_session, now=now)
+    await db_session.commit()
+    generation_query = select(models.ChildGeneration).where(models.ChildGeneration.generation_id == generation_id)
+    stale = await db_session.scalar(generation_query.execution_options(populate_existing=True))
+    assert stale is not None
+    assert (stale.status, stale.attempt_count, stale.report_id) == ("queued", 0, None)
+
+    real_transition = ChildRepository.transition_generation
+
+    async def stop_after_publication(repository: ChildRepository, **kwargs: Any) -> models.ChildGeneration:
+        if kwargs["target_status"] is ChildGenerationStatus.GENERATING_SECTIONS:
+            # The worker has committed its foundation, but loses its lease before narrative starts.
+            raise asyncio.CancelledError
+        return await real_transition(repository, **kwargs)
+
+    engine = db_session.bind
+    assert isinstance(engine, AsyncEngine)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    lease = timedelta(minutes=5)
+    monkeypatch.setattr(settings, "CHILD_GENERATION_LEASE_SECONDS", 300)
+    retry_delay = timedelta(seconds=10)
+    recovery_at = now + lease + timedelta(seconds=1)
+    async with sessions() as competitor:
+        repository = ChildRepository(competitor)
+        first = await repository.claim_generation(
+            generation_id=generation_id, task_id="r03-first-claim", now=now, lease_duration=lease
+        )
+        assert first is not None
+        await competitor.commit()
+        provider = CountingProvider()
+        with monkeypatch.context() as fault:
+            fault.setattr(ChildRepository, "transition_generation", stop_after_publication)
+            with pytest.raises(asyncio.CancelledError):
+                await run_claimed_full_generation(competitor, claim=first, provider=provider, now=now)
+        assert provider.calls == 0
+        recovered = await repository.reconcile_stuck_generations(now=recovery_at, max_attempts=3, retry_base_seconds=10)
+        assert recovered.requeued_generation_ids == (generation_id,)
+        assert (first.generation.status, first.generation.attempt_count) == ("narrative_retry_waiting", 1)
+        report_id = first.generation.report_id
+        assert report_id is not None and report_id != source_report.id
+        await competitor.commit()
+
+        assert (stale.status, stale.attempt_count, stale.report_id) == ("queued", 0, None)
+        task_id = "r03-reclaim-stale-identity"
+        claim = await ChildRepository(db_session).claim_generation(
+            generation_id=generation_id, task_id=task_id, now=recovery_at + retry_delay, lease_duration=lease
+        )
+        assert claim is not None
+        returned = (
+            claim.generation.generation_id,
+            claim.generation.report_id,
+            claim.generation.attempt_count,
+            claim.generation.status,
+            claim.generation.claim_token,
+        )
+        await db_session.commit()
+
+        persisted = await competitor.scalar(generation_query.execution_options(populate_existing=True))
+        assert persisted is not None
+        expected = (generation_id, report_id, 2, "generating_sections", claim.claim_token)
+        assert (
+            persisted.generation_id,
+            persisted.report_id,
+            persisted.attempt_count,
+            persisted.status,
+            persisted.claim_token,
+        ) == expected
+        event = (
+            await competitor.scalars(
+                select(models.ChildGenerationEvent).where(
+                    models.ChildGenerationEvent.generation_id == generation_id,
+                    models.ChildGenerationEvent.event_code == "worker_claimed",
+                    models.ChildGenerationEvent.task_correlation == task_id,
+                )
+            )
+        ).one()
+        assert (
+            returned,
+            (event.generation_id, event.attempt_number, event.status_from, event.status_to),
+        ) == (expected, (generation_id, 2, "narrative_retry_waiting", "generating_sections"))
+
+
 @pytest.mark.asyncio
 async def test_full_worker_path_persists_final_assembly_and_redelivery_calls_provider_once(
     db_session: AsyncSession,
@@ -1385,14 +1674,15 @@ async def test_generation_events_are_transactional_safe_and_append_only(db_sessi
         dispatcher=dispatch,
     )
     repository = ChildRepository(db_session)
+    worker_task_id = "event-audit-worker"
     claim = await repository.claim_generation(
         generation_id=accepted.generation_id,
-        task_id=f"child-generation-{accepted.generation_id}",
+        task_id=worker_task_id,
         now=NOW,
         lease_duration=timedelta(minutes=5),
     )
     assert claim is not None
-    await repository.release_generation_for_retry(
+    released = await repository.release_generation_for_retry(
         generation_id=accepted.generation_id,
         claim_token=claim.claim_token,
         now=NOW,
@@ -1400,6 +1690,7 @@ async def test_generation_events_are_transactional_safe_and_append_only(db_sessi
         max_attempts=3,
         error_code="safe_transient_failure",
     )
+    assert released.celery_task_id is None
     await db_session.commit()
 
     events = tuple(
@@ -1420,7 +1711,10 @@ async def test_generation_events_are_transactional_safe_and_append_only(db_sessi
     }
     assert len(events) == 5
     assert all(event.attempt_number >= 0 for event in events)
-    assert all(event.task_correlation in {None, f"child-generation-{accepted.generation_id}"} for event in events)
+    expected_correlations = {None, worker_task_id, dispatch(generation_id=accepted.generation_id)}
+    assert {event.task_correlation for event in events} <= expected_correlations
+    retry_event = next(event for event in events if event.event_code == "retry_released")
+    assert retry_event.task_correlation == worker_task_id
     assert all(not hasattr(event, field) for event in (events[0],) for field in ("payload", "message", "child_name"))
 
     events[0].event_code = "mutated"

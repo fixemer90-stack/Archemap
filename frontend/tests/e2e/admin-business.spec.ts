@@ -54,7 +54,7 @@ test("business overview filters by Moscow calendar dates and refreshes the same 
             ...productOverview,
             product_funnel: {
               ...productOverview.product_funnel,
-              unique_visitors: 0,
+              registrations: 0,
             },
           }
         : productOverview,
@@ -77,12 +77,14 @@ test("business overview filters by Moscow calendar dates and refreshes the same 
     .getByLabel("По дату включительно", { exact: true })
     .fill("2026-11-20");
   await page.getByRole("button", { name: "Показать период" }).click();
-  await expect(metric(page, "Уникальные браузеры")).toHaveText("0");
+  await expect(metric(page, "Успешные регистрации")).toHaveText("0");
+  await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
   const filter =
     "?from_date=2026-11-20&to_date=2026-11-21&timezone=Europe%2FMoscow";
   expect(queries).toEqual(["", filter]);
   await page.getByRole("button", { name: "Обновить данные" }).click();
-  await expect(metric(page, "Уникальные браузеры")).toHaveText("0");
+  await expect(metric(page, "Успешные регистрации")).toHaveText("0");
+  await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
   expect(queries).toEqual(["", filter, filter]);
   await page.getByRole("button", { name: "Последние 30 дней" }).click();
   await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
@@ -112,7 +114,7 @@ test("product funnel shows independent totals with separate report opens and int
     "11",
   ]);
   await expect(funnel.getByText(/не число людей/i)).toBeVisible();
-  await expect(funnel.getByText(/не одна когорта/i)).toBeVisible();
+  await expect(funnel.getByText(/не зависит от выбранных дат/i)).toBeVisible();
   await expect(funnel.locator("dd").filter({ hasText: /%/ })).toHaveCount(0);
   await expect(metric(page, "Создано аккаунтов")).toHaveText("31");
   await expect(metric(page, "По email")).toHaveText("16");

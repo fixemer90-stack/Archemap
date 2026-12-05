@@ -838,31 +838,26 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
     monkeypatch.setattr(dependencies, "_decode_valid_access_token", authenticate)
     monkeypatch.setitem(app.dependency_overrides, dependencies.get_db, use_test_db)
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", False)
-    visitor_windows: list[tuple[datetime, datetime]] = []
+    visitor_snapshots: list[datetime] = []
 
-    async def read_browsers(start: datetime, end: datetime) -> int:
-        visitor_windows.append((start, end))
-        return 0
+    async def read_browsers(as_of: datetime) -> int:
+        visitor_snapshots.append(as_of)
+        return 2
 
     monkeypatch.setattr(admin, "read_unique_browsers", read_browsers)
     url = "/api/v1/admin/business/overview"
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         assert (await client.get(url)).status_code == 401
         assert (await client.get(url, headers={"Authorization": f"Bearer {ordinary.id}"})).status_code == 403
-        assert not visitor_windows
+        assert not visitor_snapshots
         headers = {"Authorization": f"Bearer {operator.id}"}
         response = await client.get(url, headers=headers)
         assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
         assert response.json()["coverage"]["status"] == "unavailable"
         assert response.json()["payments"]["live"] is None
-        assert response.json()["product_funnel"]["unique_visitors"] == 0
+        assert response.json()["product_funnel"]["unique_visitors"] == 2
         assert response.json()["product_funnel"]["visitor_unit"] == "browser"
-        assert visitor_windows == [
-            (
-                datetime.fromisoformat(response.json()["window_from"]),
-                datetime.fromisoformat(response.json()["window_to"]),
-            )
-        ]
+        assert visitor_snapshots == [datetime.fromisoformat(response.json()["as_of"])]
         assert (await client.get(url, headers=headers, params={"from_date": "2026-01-01"})).status_code == 422
         invalid = await client.get(url, headers=headers, params={"from_date": "0001-01-01", "to_date": "0001-01-02"})
         assert invalid.status_code == 422
@@ -870,6 +865,8 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
         monkeypatch.setattr(settings, "BUSINESS_MONITORING_COVERAGE_SINCE", datetime(2026, 1, 1, tzinfo=UTC))
         enabled = await client.get(url, headers=headers, params={"from_date": "2026-01-02", "to_date": "2026-01-03"})
         assert enabled.status_code == 200 and enabled.json()["live_cash_received"] == []
+        assert enabled.json()["product_funnel"]["unique_visitors"] == 2
+        assert visitor_snapshots[-1] == datetime.fromisoformat(enabled.json()["as_of"])
         # Keep landing observations independent of the business collection switch and date filters.
         monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", False)
         monkeypatch.setattr(settings, "LANDING_DOCUMENT_COUNTER_ENABLED", True)

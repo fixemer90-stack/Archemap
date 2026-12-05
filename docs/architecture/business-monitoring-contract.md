@@ -28,7 +28,7 @@ Status: implementation in progress. [Feature](../features/E23-business-monitorin
 
 Порядок реализации и проверки: [E23.S11](../features/E23-business-monitoring/S11-product-funnel.md).
 
-- **Acquisition — уникальные посетители публичного сайта.** Один наблюдаемый посетитель в выбранном интервале по утверждённому способу дедупликации. До реализации определить единицу (например, браузер, если используем браузерный идентификатор), публичные маршруты, правила согласия и срок хранения. Не называть браузеры уникальными людьми, не выдавать покрытие части аудитории за весь трафик. Проверить повторные визиты в разные дни выбранного периода, другой браузер и исключение частных маршрутов. Не использовать fingerprinting или внешний SDK без отдельного согласования; счётчик загрузок остаётся отдельным.
+- **Acquisition — сохранённые уникальные браузеры с согласием.** Число обновляется при чтении действующей эпохи выделенного Redis, не зависит от фильтра дат, ручных границ и журнала аккаунтов. Один браузер считается один раз среди доступных наблюдений в пределах хранения; это не количество людей или весь трафик. Пустое, повреждённое или недоступное хранилище даёт `null`. Загрузки главной — отдельный показатель.
 - **Registration — успешные регистрации.** Канонический факт создания нового аккаунта после commit, один на аккаунт. Проверить e-mail и OAuth, повтор запроса, возвратный вход и rollback. Подтверждение e-mail и число существующих строк аккаунтов — отдельные значения.
 - **Activation — создание натальной карты.** Отдельный счётчик по сохранённому результату расчёта, пригодному к отображению. Проверить успешное первое сохранение, rollback/ошибку, повтор запроса и повторное открытие уже рассчитанной карты. Не выводить это число из `basic_report_ready` без подтверждения соответствия источника; активация Self D7 сохраняет определение ниже.
 - **Value — успешное формирование персонального отчёта.** Считать завершённую генерацию по сохранённому полному результату (`report_ready`), отдельно от частичных, ошибок и запросов. Повторная доставка задачи и открытие сохранённого отчёта не создают новый успех. Проверить сверку по типам отчёта с каноническими финальными состояниями.
@@ -68,15 +68,15 @@ First-party collector binds to authenticated owner, accepts only UI subset, vali
 
 ## Unresolved operator/legal gates
 
-| Gate                                                    | Current decision                                                                                                                        |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Counter account, stage/prod numeric IDs, permissions    | Not supplied; external OFF                                                                                                              |
-| Approved privacy/consent policy/version and publication | Not supplied; external OFF                                                                                                              |
-| Scheduled retention automation | Optional E23-OPT-01; role, schedule, copy inventory and replay are acceptance gates for this option only. Existing deletion/restore obligations are unchanged. |
-| Business administrator                                  | Existing server-superuser policy; no automatic role assignment                                                                          |
-| Telegram bot/chat and permitted recipients              | Dedicated private E23 channel via existing Hermes bot; no home-chat fallback. Channel and delivery pending; outbound OFF, no Hermes secrets on application host.                 |
-| Budget, incident thresholds and escalation owner        | Proposed defaults only; no automatic paid retry or service cutoff                                                                       |
-| LIVE merchant/renewal/refund readiness                  | Separate payment acceptance remains open                                                                                                |
+| Gate                                                    | Current decision                                                                                                                                                 |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Counter account, stage/prod numeric IDs, permissions    | Not supplied; external OFF                                                                                                                                       |
+| Approved privacy/consent policy/version and publication | Not supplied; external OFF                                                                                                                                       |
+| Scheduled retention automation                          | Optional E23-OPT-01; role, schedule, copy inventory and replay are acceptance gates for this option only. Existing deletion/restore obligations are unchanged.   |
+| Business administrator                                  | Existing server-superuser policy; no automatic role assignment                                                                                                   |
+| Telegram bot/chat and permitted recipients              | Dedicated private E23 channel via existing Hermes bot; no home-chat fallback. Channel and delivery pending; outbound OFF, no Hermes secrets on application host. |
+| Budget, incident thresholds and escalation owner        | Proposed defaults only; no automatic paid retry or service cutoff                                                                                                |
+| LIVE merchant/renewal/refund readiness                  | Separate payment acceptance remains open                                                                                                                         |
 
 ## Gates and closeout
 

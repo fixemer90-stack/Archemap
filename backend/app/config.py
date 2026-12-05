@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     BUSINESS_ACQUISITION_REDIS_URL: str | None = None
     BUSINESS_ACQUISITION_EPOCH_TOKEN: str | None = None
     BUSINESS_ACQUISITION_EPOCH_STARTED_AT: AwareDatetime | None = None
-    BUSINESS_ACQUISITION_COVERED_THROUGH: AwareDatetime | None = None
+
     BUSINESS_NATAL_CHART_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_REPORT_OPENS_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_REPORT_INTERACTION_COVERAGE_SINCE: AwareDatetime | None = None

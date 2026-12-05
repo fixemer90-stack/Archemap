@@ -21,6 +21,7 @@
 - Пользовательский и системный workflow: [`WORKFLOW.md`](./WORKFLOW.md)
 - API и state machine: [`API.md`](./API.md)
 - Продуктовые follow-ups и оставшиеся closure gates: [`PRODUCT-FOLLOW-UPS.md`](./PRODUCT-FOLLOW-UPS.md)
+- Открытые расхождения логики по аудиту и проверяемые критерии исправлений: [план E22-R01–R17](./REMEDIATION-PLAN.md). Исторические результаты приёмки не закрывают эти пункты.
 - Пакет разрешений/измерений для полного S15–S16: [`QUALIFICATION-DECISION.md`](./QUALIFICATION-DECISION.md) — разрешён staging-only native-mock прогон по предложенным пределам; результаты и независимый readback ещё ожидаются, платные calls не разрешены.
 
 При расхождении короткой Story с продуктовым смыслом источником истины является SRS вместе с design-документом. Реализация не может ослаблять child-safety, ownership, birth-time uncertainty или immutable lineage.

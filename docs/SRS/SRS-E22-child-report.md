@@ -1,6 +1,6 @@
 # SRS-E22: Astrotype Child Report
 
-Статус: S01–S14 завершены, опубликованы и CI-проверены; S15–S16 локально реализованы, staging/production gates открыты
+Статус: базовая реализация S01–S14 опубликована и ранее CI-проверена; выявленные расхождения логики открыты и перечислены в [плане исправлений E22-R01–R17](../features/E22-child-report/REMEDIATION-PLAN.md). Гейты staging/production S15–S16 остаются открытыми.
 
 Feature: `docs/features/E22-child-report/FEATURE.md`
 

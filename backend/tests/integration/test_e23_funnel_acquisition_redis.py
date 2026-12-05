@@ -225,7 +225,10 @@ async def test_dashboard_reader_updates_from_retained_observations_without_manua
         assert await read_unique_browsers(empty_end) is None
         assert await read_unique_browsers(end) == 1
         assert await store.observe(epoch, str(uuid4()), admitted=True)
-        assert await read_unique_browsers(await _now(acquisition_redis)) == 2
+        later = await _now(acquisition_redis)
+        assert await read_unique_browsers(later) == 2
+        assert await read_unique_browsers(later, start=end) == 1
+        assert await read_unique_browsers(end, start=end) is None
         assert await store.invalidate_epoch(epoch)
         assert await read_unique_browsers(end) is None
     finally:

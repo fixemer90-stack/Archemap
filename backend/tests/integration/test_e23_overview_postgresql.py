@@ -269,13 +269,14 @@ async def test_mature_d7_does_not_infer_first_visibility_from_the_fact(scenario:
 
 
 @pytest.mark.usefixtures("overview_tables")
-async def test_s11_registration_and_value_require_full_coverage() -> None:
+async def test_s11_counts_saved_facts_with_or_without_date_filter() -> None:
     start = datetime(2026, 2, 1, tzinfo=UTC)
     signup = start + timedelta(hours=1)
     stop = start + timedelta(days=1)
     account = uuid4()
     async with sessions.begin() as db:
         db.add(User(id=account, email="funnel@example.com", hashed_password=NO_LOGIN_HASH, created_at=signup))
+        db.add(User(email="older@example.com", hashed_password=NO_LOGIN_HASH, created_at=start - timedelta(days=120)))
         db.add(
             fact(
                 BusinessEventInput(
@@ -306,7 +307,7 @@ async def test_s11_registration_and_value_require_full_coverage() -> None:
     async with sessions() as db:
         for enabled, since, expected in (
             (False, start, (None, None)),
-            (True, signup, (None, None)),
+            (True, signup, (1, 1)),
             (True, start, (1, 1)),
         ):
             result = await build_overview(
@@ -333,10 +334,22 @@ async def test_s11_registration_and_value_require_full_coverage() -> None:
         )
         assert (empty.product_funnel.registrations, empty.product_funnel.reports_ready) == (0, 0)
         assert empty.accounts_created == 0
+        unfiltered = await build_overview(
+            db,
+            as_of=stop + timedelta(hours=1),
+            from_date=None,
+            to_date=None,
+            timezone="UTC",
+            enabled=True,
+            coverage_since=None,
+        )
+        assert unfiltered.window_from == start - timedelta(days=120)
+        assert unfiltered.accounts_created == 2
+        assert unfiltered.product_funnel.registrations == 1 and unfiltered.product_funnel.reports_ready == 2
 
 
 @pytest.mark.usefixtures("overview_tables")
-async def test_s11_chart_opens_and_interactions_have_independent_coverage() -> None:
+async def test_s11_chart_opens_and_interactions_count_retained_facts() -> None:
     start = datetime(2026, 2, 1, tzinfo=UTC)
     stop = start + timedelta(days=1)
     observed = start + timedelta(hours=1)
@@ -364,8 +377,8 @@ async def test_s11_chart_opens_and_interactions_have_independent_coverage() -> N
             )
     async with sessions() as db:
         for chart, opens, interactions, expected in (
-            (None, None, None, (None, None, None)),
-            (observed, start, None, (None, 1, None)),
+            (None, None, None, (1, 1, 1)),
+            (observed, start, None, (1, 1, 1)),
             (start, start, start, (1, 1, 1)),
         ):
             overview = await build_overview(
@@ -396,6 +409,17 @@ async def test_s11_chart_opens_and_interactions_have_independent_coverage() -> N
         )
         funnel = empty.product_funnel
         assert (funnel.charts_created, funnel.reports_opened, funnel.report_interactions) == (0, 0, 0)
+        unavailable = await build_overview(
+            db,
+            as_of=stop + timedelta(days=2),
+            from_date=(stop + timedelta(days=1)).date(),
+            to_date=(stop + timedelta(days=2)).date(),
+            timezone="UTC",
+            enabled=True,
+            coverage_since=start,
+        )
+        missing = unavailable.product_funnel
+        assert (missing.charts_created, missing.reports_opened, missing.report_interactions) == (None, None, None)
 
 
 @pytest.mark.usefixtures("overview_tables")
@@ -838,11 +862,11 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
     monkeypatch.setattr(dependencies, "_decode_valid_access_token", authenticate)
     monkeypatch.setitem(app.dependency_overrides, dependencies.get_db, use_test_db)
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", False)
-    visitor_snapshots: list[datetime] = []
+    visitor_snapshots: list[tuple[datetime | None, datetime]] = []
 
-    async def read_browsers(as_of: datetime) -> int:
-        visitor_snapshots.append(as_of)
-        return 2
+    async def read_browsers(end: datetime, *, start: datetime | None = None) -> int:
+        visitor_snapshots.append((start, end))
+        return 2 if start is None else 1
 
     monkeypatch.setattr(admin, "read_unique_browsers", read_browsers)
     url = "/api/v1/admin/business/overview"
@@ -857,7 +881,7 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
         assert response.json()["payments"]["live"] is None
         assert response.json()["product_funnel"]["unique_visitors"] == 2
         assert response.json()["product_funnel"]["visitor_unit"] == "browser"
-        assert visitor_snapshots == [datetime.fromisoformat(response.json()["as_of"])]
+        assert visitor_snapshots == [(None, datetime.fromisoformat(response.json()["as_of"]))]
         assert (await client.get(url, headers=headers, params={"from_date": "2026-01-01"})).status_code == 422
         invalid = await client.get(url, headers=headers, params={"from_date": "0001-01-01", "to_date": "0001-01-02"})
         assert invalid.status_code == 422
@@ -865,9 +889,12 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
         monkeypatch.setattr(settings, "BUSINESS_MONITORING_COVERAGE_SINCE", datetime(2026, 1, 1, tzinfo=UTC))
         enabled = await client.get(url, headers=headers, params={"from_date": "2026-01-02", "to_date": "2026-01-03"})
         assert enabled.status_code == 200 and enabled.json()["live_cash_received"] == []
-        assert enabled.json()["product_funnel"]["unique_visitors"] == 2
-        assert visitor_snapshots[-1] == datetime.fromisoformat(enabled.json()["as_of"])
-        # Keep landing observations independent of the business collection switch and date filters.
+        assert enabled.json()["product_funnel"]["unique_visitors"] == 1
+        assert visitor_snapshots[-1] == (
+            datetime.fromisoformat(enabled.json()["window_from"]),
+            datetime.fromisoformat(enabled.json()["window_to"]),
+        )
+        # Landing has its own switch but still follows the selected dates.
         monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", False)
         monkeypatch.setattr(settings, "LANDING_DOCUMENT_COUNTER_ENABLED", True)
         async with disposable_landing_redis(tmp_path.parent / "s05-rbac.sock", tmp_path) as landing_url:
@@ -884,7 +911,9 @@ async def test_overview_real_rbac_and_read_only_transaction(monkeypatch: pytest.
                     url, headers=headers, params={"from_date": "2026-01-02", "to_date": "2026-01-03"}
                 )
                 assert readback.status_code == 200 and readback.headers["Cache-Control"] == "no-store"
-                assert readback.json()["landing_documents"]["observed"] == 1
+                assert readback.json()["landing_documents"]["observed"] is None
+                unfiltered = await client.get(url, headers=headers)
+                assert unfiltered.json()["landing_documents"]["observed"] == 1
                 assert await redis.dbsize() == 1
                 monkeypatch.setattr(settings, "LANDING_DOCUMENT_COUNTER_ENABLED", False)
                 assert (await client.get(url, headers=headers)).json()["landing_documents"]["observed"] is None

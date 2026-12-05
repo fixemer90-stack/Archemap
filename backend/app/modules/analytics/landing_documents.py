@@ -70,14 +70,27 @@ def _key(day: date) -> str:
     return f"{_PREFIX}{day.isoformat()}"
 
 
-async def read_landing_documents(now: datetime) -> LandingDocuments:
-    day = now.astimezone(_MOSCOW).date()
+async def read_landing_documents(
+    now: datetime, *, start: datetime | None = None, end: datetime | None = None
+) -> LandingDocuments:
+    today = now.astimezone(_MOSCOW).date()
+    day = (end - timedelta(microseconds=1)).astimezone(_MOSCOW).date() if end is not None else today
     result = LandingDocuments(through_date=day)
     if not settings.LANDING_DOCUMENT_COUNTER_ENABLED:
         return result
+    first = today - timedelta(days=_RETENTION_DAYS - 1)
+    if start is not None:
+        local_start = start.astimezone(_MOSCOW)
+        if local_start.time() != time.min or (
+            end is not None and end < now and end.astimezone(_MOSCOW).time() != time.min
+        ):
+            return result  # These buckets cannot answer non-Moscow calendar boundaries.
+        first = max(first, local_start.date())
+    if day < first:
+        return result
     try:
         async with asyncio.timeout(0.25):
-            values = await _redis().mget([_key(day - timedelta(days=i)) for i in range(_RETENTION_DAYS)])
+            values = await _redis().mget([_key(day - timedelta(days=i)) for i in range((day - first).days + 1)])
         counts = [int(value) for value in values if value is not None]
         total = sum(counts)
         if counts and min(counts) > 0 and total <= 2**53 - 1:

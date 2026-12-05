@@ -61,8 +61,11 @@ async def get_business_overview(
         )
     except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail="Invalid business date range") from exc
-    overview.landing_documents = await read_landing_documents(overview.as_of)
-    unique_browsers = await read_unique_browsers(overview.as_of)
+    start = overview.window_from if from_date is not None else None
+    overview.landing_documents = await read_landing_documents(
+        overview.as_of, start=start, end=overview.window_to if start is not None else None
+    )
+    unique_browsers = await read_unique_browsers(overview.window_to, start=start)
     if unique_browsers is not None:
         overview.product_funnel.unique_visitors = unique_browsers
         overview.product_funnel.visitor_unit = "browser"

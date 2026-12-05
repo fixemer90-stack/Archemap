@@ -48,20 +48,28 @@ test("business overview filters by Moscow calendar dates and refreshes the same 
   await page.route(/\/api\/v1\/admin\/business\/overview(?:\?|$)/, (route) => {
     const url = new URL(route.request().url());
     queries.push(url.search);
+    const landing = {
+      through_date: "2026-11-20",
+      observed: url.search ? 2 : 30,
+    };
     return route.fulfill({
       json: url.search
         ? {
             ...productOverview,
+            landing_documents: landing,
             product_funnel: {
               ...productOverview.product_funnel,
               registrations: 0,
+              unique_visitors: 1,
             },
           }
-        : productOverview,
+        : { ...productOverview, landing_documents: landing },
     });
   });
   await page.goto(pagePath);
   await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
+  await expect(page.getByText("Всё время", { exact: true })).toBeVisible();
+  await expect(metric(page, "Учтённые загрузки")).toHaveText("30");
   await page.getByLabel("С даты", { exact: true }).fill("2026-11-20");
   await page
     .getByLabel("По дату включительно", { exact: true })
@@ -71,22 +79,24 @@ test("business overview filters by Moscow calendar dates and refreshes the same 
     page
       .getByRole("form", { name: "Выбор периода по Москве" })
       .getByRole("alert"),
-  ).toContainText("от 1 до 90 дней");
+  ).toContainText("корректный диапазон дат");
   expect(queries).toEqual([""]);
   await page
     .getByLabel("По дату включительно", { exact: true })
     .fill("2026-11-20");
   await page.getByRole("button", { name: "Показать период" }).click();
   await expect(metric(page, "Успешные регистрации")).toHaveText("0");
-  await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
+  await expect(metric(page, "Уникальные браузеры")).toHaveText("1");
+  await expect(metric(page, "Учтённые загрузки")).toHaveText("2");
   const filter =
     "?from_date=2026-11-20&to_date=2026-11-21&timezone=Europe%2FMoscow";
   expect(queries).toEqual(["", filter]);
   await page.getByRole("button", { name: "Обновить данные" }).click();
   await expect(metric(page, "Успешные регистрации")).toHaveText("0");
-  await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
+  await expect(metric(page, "Уникальные браузеры")).toHaveText("1");
+  await expect(metric(page, "Учтённые загрузки")).toHaveText("2");
   expect(queries).toEqual(["", filter, filter]);
-  await page.getByRole("button", { name: "Последние 30 дней" }).click();
+  await page.getByRole("button", { name: "Всё время" }).click();
   await expect(metric(page, "Уникальные браузеры")).toHaveText(/1\s280/);
   expect(queries).toEqual(["", filter, filter, ""]);
 });
@@ -114,7 +124,9 @@ test("product funnel shows independent totals with separate report opens and int
     "11",
   ]);
   await expect(funnel.getByText(/не число людей/i)).toBeVisible();
-  await expect(funnel.getByText(/не зависит от выбранных дат/i)).toBeVisible();
+  await expect(
+    funnel.getByText(/за всё время или по выбранным датам/i),
+  ).toBeVisible();
   await expect(funnel.locator("dd").filter({ hasText: /%/ })).toHaveCount(0);
   await expect(metric(page, "Создано аккаунтов")).toHaveText("31");
   await expect(metric(page, "По email")).toHaveText("16");
@@ -338,9 +350,9 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       metric(page, "Ежемесячная регулярная выручка (MRR)"),
     ).toHaveText("Не подтверждена");
-    await expect(
-      metric(page, "Период · Europe/Moscow").locator("time").first(),
-    ).toHaveText(/24 окт\. 2026.*00:00/);
+    await expect(metric(page, "Период · Europe/Moscow")).toHaveText(
+      "Всё время",
+    );
     for (const width of widthMatrix) {
       await page.setViewportSize({ width, height: 920 });
       expect(

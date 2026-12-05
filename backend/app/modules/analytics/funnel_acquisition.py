@@ -121,7 +121,7 @@ _COUNT = (
     + """
 local lo, hi = tonumber(ARGV[5]), tonumber(ARGV[6])
 if ARGV[7] == 'retained' then
-    lo = math.max(start, now - retention_days * day_us)
+    lo = math.max(lo, start, now - retention_days * day_us)
     hi = math.min(hi, now)
 end
 if lo >= hi then return nil end
@@ -264,16 +264,18 @@ return redis.call('SET', ARGV[2], '1', 'NX', 'EX', ARGV[3]) and 1 or 0
             _COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, lo, hi, read_only=True
         )
 
-    async def count_retained(self, epoch: AcquisitionEpoch, as_of: datetime) -> int | None:
-        """Deduplicate the active epoch's retained observations, independent of filters."""
+    async def count_retained(
+        self, epoch: AcquisitionEpoch, end: datetime, *, start: datetime | None = None
+    ) -> int | None:
+        """Deduplicate retained observations in all time or in the selected window."""
         if not self._enabled:
             return None
         try:
-            end = _timestamp(as_of)
+            lo, hi = _timestamp(start) if start is not None else 0, _timestamp(end)
         except (ValueError, OverflowError):
             return None
         result = await self._eval(
-            _COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, 0, end, "retained", read_only=True
+            _COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, lo, hi, "retained", read_only=True
         )
         return result or None
 
@@ -305,7 +307,7 @@ def configured_acquisition() -> tuple[AcquisitionStore, AcquisitionEpoch] | None
         return None
 
 
-async def read_unique_browsers(as_of: datetime) -> int | None:
+async def read_unique_browsers(end: datetime, *, start: datetime | None = None) -> int | None:
     """Overview adapter; never opens an epoch or writes observations."""
     if not settings.BUSINESS_ACQUISITION_READ_ENABLED:
         return None
@@ -313,4 +315,4 @@ async def read_unique_browsers(as_of: datetime) -> int | None:
     if configured is None:
         return None
     store, epoch = configured
-    return await store.count_retained(epoch, as_of)
+    return await store.count_retained(epoch, end, start=start)

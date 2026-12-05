@@ -31,7 +31,7 @@ function dateRange(from: string, through: string): BusinessDateRange | null {
   const end = new Date(`${through}T00:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 1);
   const days = (end.getTime() - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
-  if (!(days >= 1 && days <= 90)) return null;
+  if (!(days >= 1)) return null;
   return { from, toExclusive: end.toISOString().slice(0, 10) };
 }
 const percent = new Intl.NumberFormat("ru-RU", {
@@ -120,7 +120,7 @@ function ProductFunnel({
   return (
     <MetricGroup
       title="Продуктовая воронка"
-      note="Уникальные браузеры — сохранённые наблюдения с согласия, не число людей. Этот счётчик не зависит от выбранных дат. Остальные показатели относятся к выбранным датам."
+      note="Подсчёт по сохранённым данным: за всё время или по выбранным датам. Браузеры учитываются с согласия; это не число людей."
       metrics={[
         ["Уникальные браузеры", total(funnel.unique_visitors)],
         ["Успешные регистрации", total(funnel.registrations)],
@@ -133,7 +133,13 @@ function ProductFunnel({
   );
 }
 
-function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
+function OverviewDetails({
+  overview,
+  filtered,
+}: {
+  overview: AdminBusinessOverview;
+  filtered: boolean;
+}) {
   const {
     timezone,
     coverage,
@@ -191,8 +197,14 @@ function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
           <div>
             <dt>Период · {timezone}</dt>
             <dd>
-              {time(overview.window_from)} — {time(overview.window_to)}{" "}
-              <span className={styles.muted}>(конец не включён)</span>
+              {filtered ? (
+                <>
+                  {time(overview.window_from)} — {time(overview.window_to)}{" "}
+                  <span className={styles.muted}>(конец не включён)</span>
+                </>
+              ) : (
+                "Всё время"
+              )}
             </dd>
           </div>
           <div>
@@ -217,17 +229,7 @@ function OverviewDetails({ overview }: { overview: AdminBusinessOverview }) {
           <MetricGroup
             title="Загрузки главной"
             note="Только учтённые HTML-ответы сервера на открытие astrotype.ru. Открытия из кеша браузера без запроса к серверу не учитываются. Покрытие не подтверждено; это не число посетителей."
-            metrics={[
-              ["Учтённые загрузки", count(landing?.observed ?? null)],
-              [
-                "Последние 30 дней · Москва",
-                landing ? (
-                  <>По {cohortTime(landing.through_date)} включительно</>
-                ) : (
-                  "Нет данных"
-                ),
-              ],
-            ]}
+            metrics={[["Учтённые загрузки", count(landing?.observed ?? null)]]}
           />
           <MetricGroup
             title="Регистрации"
@@ -477,12 +479,12 @@ export function BusinessOverview() {
                     load();
                   }}
                 >
-                  Последние 30 дней
+                  Всё время
                 </button>
               )}
               {invalidRange && (
                 <p role="alert" className="basis-full">
-                  Выберите период от 1 до 90 дней, не позднее сегодняшней даты
+                  Выберите корректный диапазон дат, не позднее сегодняшней даты
                   по Москве.
                 </p>
               )}
@@ -516,7 +518,10 @@ export function BusinessOverview() {
           </p>
         )}
         {state.kind === "ready" && (
-          <OverviewDetails overview={state.overview} />
+          <OverviewDetails
+            overview={state.overview}
+            filtered={Boolean(request.range)}
+          />
         )}
       </main>
     </div>

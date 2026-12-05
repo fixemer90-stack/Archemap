@@ -6,16 +6,20 @@ from collections.abc import Callable, Coroutine
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+from asyncpg import InterfaceError, PostgresError  # type: ignore[import-untyped]
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.types import Message, Receive, Scope, Send
 
 from app.config import settings
 from app.dependencies import get_current_user, get_db
+from app.infrastructure.database import DatabaseConnectionError
 from app.modules.authorization.service import EntitlementsService
 from app.modules.child import api_schemas as schemas
 from app.modules.child import api_service as api
@@ -47,6 +51,34 @@ IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, ma
 
 
 class ChildAPIRoute(APIRoute):
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Child responses are non-streaming. Do not send a success response
+        # until get_db has finalized, since its request-scoped commit can fail.
+        pending: list[Message] = []
+
+        async def hold_response(message: Message) -> None:
+            pending.append(message)
+
+        try:
+            await super().handle(scope, receive, hold_response)
+        except (SQLAlchemyError, PostgresError, InterfaceError, DatabaseConnectionError):
+            # The session dependency has already unwound and rolled back. Do
+            # not log or propagate the driver error: its message can contain
+            # Child row data even when SQLAlchemy hides bound parameters.
+            pending.clear()
+        else:
+            for message in pending:
+                await send(message)
+            return
+
+        # Send outside the except block so a transport error cannot chain the
+        # discarded database exception into an outer diagnostic traceback.
+        await JSONResponse(
+            status_code=500,
+            content={"detail": "Child database operation failed"},
+            headers={"Cache-Control": "private, no-store"},
+        )(scope, receive, send)
+
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         original = super().get_route_handler()
 

@@ -61,6 +61,8 @@
 - Second review RED: complete delete ordering и owner export scope → `2 failed, 5 passed` до реализации.
 - GREEN: `uv run pytest tests/unit/test_child/test_product_access_privacy_contract.py -q` → `7 passed`.
 
+E22-R01: на прикладной стороне проверены обезличивание ошибок SQLAlchemy и драйвера, отсутствие тестовых ПДн в журнале приложения и экспортированных тестовых OTel spans. Собственный журнал PostgreSQL и фактические приёмники телеметрии требуют отдельной синтетической staging-проверки; см. [план исправлений](./REMEDIATION-PLAN.md#ход-исправлений).
+
 ## Verification
 
 - Targeted unit contract suite выполнен.

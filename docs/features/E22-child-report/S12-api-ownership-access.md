@@ -35,6 +35,8 @@
 - [x] Foreign resources не различимы по status/body/timing class.
 - [x] OpenAPI соответствует runtime schemas.
 
+E22-R01: при сбое БД Child API возвращает обезличенный `500` с `Cache-Control: private, no-store`, в том числе при ошибке завершения транзакции. Независимый прогон на одноразовом PostgreSQL подтвердил откат, сохранение штатных `409`/`422` и отсутствие тестовых маркеров в прикладной диагностике. Оставшиеся staging-гейты описаны в [плане исправлений](./REMEDIATION-PLAN.md#ход-исправлений).
+
 ## Verification
 
 Текущие review findings, выполненные проверки и незакрытые gates: [единый evidence report](../../reviews/2026-10-25/E22-S12-S16.md). Операционные процедуры: [rollout/rollback runbook](../../deployment/child-report-rollout.md). Локальные PASS не закрывают staging budgets, live telemetry, deployed SHA или canary.

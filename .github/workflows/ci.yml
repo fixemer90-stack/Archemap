@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, release/s05-landing-counter]
+    branches: [main, release/s05-landing-counter, release/e22-r01-direct-prod]
   pull_request:
     branches: [main]
 

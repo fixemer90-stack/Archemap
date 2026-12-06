@@ -185,6 +185,7 @@ class ChildGenerationAcceptedResponse(APIModel):
     generation_id: UUID
     status: str
     report_id: UUID | None
+    source_report_id: UUID | None
 
 
 class GenerationResponse(ChildGenerationAcceptedResponse):

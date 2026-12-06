@@ -93,11 +93,14 @@ Parent/child chart IDs, owner, age snapshot и operation payload клиенто�
 {
   "generation_id": "uuid",
   "report_id": null,
+  "source_report_id": null,
   "status": "queued"
 }
 ```
 
-`report_id` появляется после deterministic publication; повтор того же accepted request возвращает прежний generation ID и его текущие status/report ID. Polling endpoint и `poll_after_ms` ещё не реализованы в S11.
+Ответы `202` и polling возвращают `report_id` и `source_report_id` отдельно. Для создания без предшественника `source_report_id` равен `null`. Для `full_pair` это ID исходного отчёта, а `report_id` равен `null` до deterministic publication, в том числе при окончательном сбое до неё. После публикации `report_id` содержит ID новой core version даже при последующем `narrative_failed`. Чтение исходного отчёта и его sections не заимствует status и sections у `full_pair`.
+
+Для `narrative_all`, `failed_sections` и age update оба поля указывают на существующий core report: новая core version не создаётся. Повтор того же accepted request возвращает прежний generation ID и его текущие status/IDs. Polling возвращает `poll_after_ms`.
 
 ## State machine
 

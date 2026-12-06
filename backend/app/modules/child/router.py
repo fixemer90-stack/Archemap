@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
-from sqlalchemy import func, select
+from sqlalchemy import case, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Message, Receive, Scope, Send
@@ -32,6 +32,7 @@ from app.modules.child.questionnaire import QUESTIONNAIRE_VERSION, AnswerInput
 from app.modules.child.questionnaire_persistence import ChildQuestionnaireRepository, QuestionnaireDraft
 from app.modules.child.repository import ChildIdempotencyTargetMismatchError, ChildLineageMismatchError, ChildRepository
 from app.modules.child.service import accept_full_generation
+from app.modules.child.status import ChildGenerationOperation
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 _cookie_scheme = APIKeyCookie(name="access_token", scheme_name="ChildCookieAuth", auto_error=False)
@@ -331,7 +332,10 @@ async def create_child_report(
         dispatcher=dispatch_child_generation,
     )
     return ChildGenerationAcceptedResponse(
-        generation_id=accepted.generation_id, status=accepted.status, report_id=accepted.report_id
+        generation_id=accepted.generation_id,
+        status=accepted.status,
+        report_id=accepted.report_id,
+        source_report_id=None,
     )
 
 
@@ -344,9 +348,15 @@ async def generation_status(generation_id: UUID, db: DB, current_user: Owner) ->
             select(
                 models.ChildGeneration.generation_id,
                 models.ChildGeneration.status,
-                func.coalesce(models.ChildGeneration.report_id, models.ChildGeneration.source_report_id).label(
-                    "report_id"
-                ),
+                # Age updates publish guidance on the existing report, not a new core report.
+                case(
+                    (
+                        models.ChildGeneration.operation == ChildGenerationOperation.AGE_UPDATE.value,
+                        models.ChildGeneration.source_report_id,
+                    ),
+                    else_=models.ChildGeneration.report_id,
+                ).label("report_id"),
+                models.ChildGeneration.source_report_id,
                 models.ChildGeneration.operation,
                 models.ChildGeneration.last_error_code.label("error_code"),
                 models.ChildGeneration.next_retry_at,
@@ -481,7 +491,10 @@ async def regenerate_report(
         dispatcher=dispatch_child_generation,
     )
     return ChildGenerationAcceptedResponse(
-        generation_id=accepted.generation_id, status=accepted.status, report_id=accepted.report_id
+        generation_id=accepted.generation_id,
+        status=accepted.status,
+        report_id=accepted.report_id,
+        source_report_id=report_id,
     )
 
 
@@ -501,7 +514,10 @@ async def age_update(
         dispatcher=dispatch_child_generation,
     )
     return ChildGenerationAcceptedResponse(
-        generation_id=accepted.generation_id, status=accepted.status, report_id=accepted.report_id
+        generation_id=accepted.generation_id,
+        status=accepted.status,
+        report_id=accepted.report_id,
+        source_report_id=report_id,
     )
 
 

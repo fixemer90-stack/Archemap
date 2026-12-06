@@ -408,6 +408,11 @@ async def test_http_create_returns_202_generation_without_inline_artifacts(
     body = response.json()
     assert body["status"] == ChildGenerationStatus.QUEUED.value
     assert body["report_id"] is None
+    assert body["source_report_id"] is None
+    polled = await client.get(f"/api/v1/child/generations/{body['generation_id']}")
+    assert polled.status_code == 200, polled.text
+    assert polled.json()["report_id"] is None
+    assert polled.json()["source_report_id"] is None
     assert dispatched == [UUID(body["generation_id"])]
     assert await db_session.scalar(select(func.count()).select_from(models.ChildReport)) == 0
     assert await db_session.scalar(select(func.count()).select_from(models.ChildSegmentGeneration)) == 0

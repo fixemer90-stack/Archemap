@@ -2766,12 +2766,19 @@ components:
             format: uuid
           - type: 'null'
           title: Report Id
+        source_report_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Source Report Id
       additionalProperties: false
       type: object
       required:
       - generation_id
       - status
       - report_id
+      - source_report_id
       title: ChildGenerationAcceptedResponse
     ChildLockedDetail:
       properties:
@@ -3121,6 +3128,12 @@ components:
             format: uuid
           - type: 'null'
           title: Report Id
+        source_report_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Source Report Id
         child_id:
           type: string
           format: uuid
@@ -3149,6 +3162,7 @@ components:
       - generation_id
       - status
       - report_id
+      - source_report_id
       - child_id
       - operation
       - error_code

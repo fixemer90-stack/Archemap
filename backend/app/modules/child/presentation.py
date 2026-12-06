@@ -23,6 +23,7 @@ from app.modules.child.prompts.v1 import SECTION_METADATA
 from app.modules.child.quality import validate_guidance_facts
 from app.modules.child.repository import ChildLineageMismatchError
 from app.modules.child.safety import ChildSafetyViolation
+from app.modules.child.status import ChildGenerationOperation
 
 PRESENTATION_CONTRACT_VERSION = "child_report_presentation_v1"
 INTRODUCTION = (
@@ -224,11 +225,17 @@ async def build_child_report_presentation(
     )
     generation_query = select(models.ChildGeneration).where(
         models.ChildGeneration.child_profile_id == child_id,
+        models.ChildGeneration.owner_user_id == owner_user_id,
+        # A source reference identifies a reader candidate only for narrative retries.
+        # Full reports belong to their own core report; age guidance is selected separately above.
         (
             (models.ChildGeneration.generation_id == report.generation_id)
-            | (models.ChildGeneration.source_report_id == report_id)
+            & (models.ChildGeneration.operation == ChildGenerationOperation.FULL_REPORT.value)
+        )
+        | (
+            (models.ChildGeneration.source_report_id == report_id)
+            & (models.ChildGeneration.operation == ChildGenerationOperation.NARRATIVE_RETRY.value)
         ),
-        models.ChildGeneration.operation.in_(("full_report", "narrative_retry")),
     )
     if ready_assembly is not None:
         generation_query = generation_query.where(models.ChildGeneration.generation_id == ready_assembly.generation_id)

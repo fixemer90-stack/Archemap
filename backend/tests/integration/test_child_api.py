@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import event, func, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.config import settings
 from app.dependencies import get_current_user
 from app.main import app
 from app.modules.child import models
+from app.modules.child.narrative import DisabledChildSegmentProvider
 from app.modules.child.repository import ChildRepository
-from app.modules.child.service import run_claimed_full_generation
+from app.modules.child.service import run_claimed_age_update, run_claimed_full_generation
+from app.modules.child.status import ChildGenerationStatus
 from tests.integration.test_child_generation_lifecycle import (
     NOW,
     CountingProvider,
@@ -116,7 +120,12 @@ async def test_http_age_update_is_server_owned_and_version_checked(
         "app.modules.child.router.dispatch_child_generation",
         lambda *, generation_id: f"child-generation-{generation_id}",
     )
-    path = f"/api/v1/child/reports/{result.report_id}/age-updates"
+    report_path = f"/api/v1/child/reports/{result.report_id}"
+    original = await client.get(report_path)
+    assert original.status_code == 200, original.text
+    original_reader = original.json()
+    original_age_id = original_reader["presentation"]["age"]["age_snapshot_id"]
+    path = report_path + "/age-updates"
     headers = {"Idempotency-Key": "age-http"}
     stale = await client.post(path, headers=headers, json={"expected_core_report_version": 999})
     assert stale.status_code == 409
@@ -128,10 +137,39 @@ async def test_http_age_update_is_server_owned_and_version_checked(
     assert accepted.status_code == 202, accepted.text
     replay = await client.post(path, headers=headers, json={"expected_core_report_version": 1})
     assert replay.json() == accepted.json()
-    polled = await client.get(f"/api/v1/child/generations/{accepted.json()['generation_id']}")
+    generation_id = UUID(accepted.json()["generation_id"])
+    status_path = f"/api/v1/child/generations/{generation_id}"
+    polled = await client.get(status_path)
     assert polled.status_code == 200
     assert polled.json()["operation"] == "age_update"
     assert polled.json()["report_id"] == str(result.report_id)
+    assert polled.json()["source_report_id"] == str(result.report_id)
+    assert accepted.json()["report_id"] == str(result.report_id)
+    assert accepted.json()["source_report_id"] == str(result.report_id)
+
+    now = datetime.now(UTC)
+    update_claim = await repo.claim_generation(
+        generation_id=generation_id, task_id="age-http", now=now, lease_duration=timedelta(minutes=5)
+    )
+    assert update_claim is not None
+    await db_session.commit()
+    completed = await run_claimed_age_update(db_session, claim=update_claim, now=now)
+    assert completed.status == "age_update_ready"
+    polled = await client.get(status_path)
+    assert polled.status_code == 200, polled.text
+    assert polled.json()["status"] == "age_update_ready"
+    assert polled.json()["report_id"] == polled.json()["source_report_id"] == str(result.report_id)
+
+    updated = await client.get(report_path)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["generation_id"] == str(result.generation_id)
+    assert updated.json()["status"] == original_reader["status"] == "ready"
+    updated_age = updated.json()["presentation"]["age"]
+    assert updated_age["guidance_version"] is not None
+    assert updated_age["age_snapshot_id"] != original_age_id
+    pinned = await client.get(report_path, params={"age_snapshot_id": original_age_id})
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json() == original_reader
     assert await db_session.scalar(select(func.count()).select_from(models.ChildReport)) == 1
 
 
@@ -142,9 +180,6 @@ async def test_regenerate_scopes_have_distinct_immutable_lineage(
     monkeypatch: pytest.MonkeyPatch,
     scope: str,
 ) -> None:
-    from uuid import UUID
-
-    from app.modules.child.narrative import DisabledChildSegmentProvider
     from app.modules.child.service import run_claimed_narrative_retry
 
     seed, generation = await _seed_claimable_full_pipeline(
@@ -178,6 +213,14 @@ async def test_regenerate_scopes_have_distinct_immutable_lineage(
     assert replay.json() == response.json()
     accepted_id = UUID(response.json()["generation_id"])
     assert dispatches == ([accepted_id] if scope == "full_pair" else [])
+    status_path = f"/api/v1/child/generations/{accepted_id}"
+    polled = await client.get(status_path)
+    assert polled.status_code == 200, polled.text
+    expected_report_id = None if scope == "full_pair" else str(result.report_id)
+    assert polled.json()["report_id"] == expected_report_id
+    assert polled.json()["source_report_id"] == str(result.report_id)
+    assert response.json()["report_id"] == expected_report_id
+    assert response.json()["source_report_id"] == str(result.report_id)
 
     # Persist the independent review's public HTTP conflict probe. Compare all
     # columns across the complete Child graph, not merely generation counts.
@@ -232,8 +275,131 @@ async def test_regenerate_scopes_have_distinct_immutable_lineage(
         assert await db_session.scalar(select(func.count()).select_from(models.ChildReport)) == 1
         assert await db_session.scalar(select(func.count()).select_from(models.ChildParentStyleScore)) == before
         published = await client.get(f"/api/v1/child/reports/{result.report_id}")
-        assert published.status_code == 200
+        assert published.status_code == 200, published.text
         assert published.json()["generation_id"] == str(accepted_id)
+        assert published.json()["status"] == "ready"
+        sections = await client.get(f"/api/v1/child/reports/{result.report_id}/sections")
+        assert sections.status_code == 200, sections.text
+        assert sections.json()["sections"] == published.json()["presentation"]["sections"]
+
+
+@pytest.mark.parametrize("outcome", ["failed", "narrative_failed", "ready"])
+async def test_full_pair_successor_does_not_change_source_reader(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    # A source without a ready assembly exposed the newest unrelated full_pair generation.
+    now = datetime.now(UTC)
+    seed, generation = await _seed_claimable_full_pipeline(db_session, idempotency_key="r04-source", snapshot_as_of=now)
+    repo = ChildRepository(db_session)
+    lease = timedelta(minutes=5)
+    source_claim = await repo.claim_generation(
+        generation_id=generation.generation_id, task_id="r04-source", now=now, lease_duration=lease
+    )
+    assert source_claim is not None
+    await db_session.commit()
+    source = await run_claimed_full_generation(
+        db_session, claim=source_claim, provider=DisabledChildSegmentProvider(), now=now
+    )
+    assert source.status == "narrative_failed"
+    assert source.report_id is not None
+    await _grant_direct_child_access(db_session, user_id=seed.owner_id)
+    app.dependency_overrides[get_current_user] = lambda: seed.owner_id
+    monkeypatch.setattr(settings, "CHILD_REPORT_ENABLED", True)
+    monkeypatch.setattr(settings, "CHILD_GENERATION_MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(
+        "app.modules.child.router.dispatch_child_generation",
+        lambda *, generation_id: f"child-generation-{generation_id}",
+    )
+    source_path = f"/api/v1/child/reports/{source.report_id}"
+
+    async def read_source() -> tuple[dict[str, Any], dict[str, Any]]:
+        report = await client.get(source_path)
+        sections = await client.get(source_path + "/sections")
+        assert report.status_code == 200, report.text
+        assert sections.status_code == 200, sections.text
+        return report.json(), sections.json()
+
+    baseline = await read_source()
+    assert baseline[0]["generation_id"] == str(source.generation_id)
+    assert baseline[0]["status"] == "narrative_failed"
+    assert baseline[0]["presentation"]["sections"] == baseline[1]["sections"]
+    regenerate_path = source_path + "/regenerate"
+    headers = {"Idempotency-Key": "r04-successor"}
+    payload = {"scope": "full_pair"}
+    accepted = await client.post(regenerate_path, headers=headers, json=payload)
+    assert accepted.status_code == 202, accepted.text
+    successor_id = UUID(accepted.json()["generation_id"])
+    status_path = f"/api/v1/child/generations/{successor_id}"
+
+    def assert_ids(body: dict[str, Any], report_id: UUID | None) -> None:
+        assert body["generation_id"] == str(successor_id)
+        assert body["source_report_id"] == str(source.report_id)
+        assert body["report_id"] == (str(report_id) if report_id is not None else None)
+
+    queued = await client.get(status_path)
+    assert queued.status_code == 200, queued.text
+    assert queued.json()["status"] == "queued"
+    assert await read_source() == baseline
+    assert_ids(accepted.json(), None)
+    assert_ids(queued.json(), None)
+
+    transition = ChildRepository.transition_generation
+    target = (
+        ChildGenerationStatus.DETERMINISTIC_READY if outcome == "failed" else ChildGenerationStatus.GENERATING_SECTIONS
+    )
+    checkpoints: list[tuple[int, dict[str, Any]]] = []
+    source_checkpoints: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    async def probe_publication(repository: ChildRepository, **kwargs: Any) -> models.ChildGeneration:
+        if kwargs["target_status"] is target:
+            checkpoint = await client.get(status_path)
+            checkpoints.append((checkpoint.status_code, checkpoint.json()))
+            source_checkpoints.append(await read_source())
+            if outcome != "ready":
+                raise RuntimeError("synthetic checkpoint failure")
+        return await transition(repository, **kwargs)
+
+    assert isinstance(db_session.bind, AsyncEngine)
+    async with async_sessionmaker(db_session.bind, expire_on_commit=False)() as worker:
+        successor_claim = await ChildRepository(worker).claim_generation(
+            generation_id=successor_id, task_id="r04-successor", now=now, lease_duration=lease
+        )
+        assert successor_claim is not None
+        await worker.commit()
+        with monkeypatch.context() as fault:
+            fault.setattr(ChildRepository, "transition_generation", probe_publication)
+            successor = await run_claimed_full_generation(
+                worker, claim=successor_claim, provider=CountingProvider(), now=now
+            )
+    assert successor.status == outcome
+    assert source_checkpoints == [baseline]
+    assert len(checkpoints) == 1
+    checkpoint_code, checkpoint_body = checkpoints[0]
+    assert checkpoint_code == 200, checkpoint_body
+    if outcome == "failed":
+        assert successor.report_id is None
+        assert checkpoint_body["status"] == "calculating_pair"
+    else:
+        assert successor.report_id is not None and successor.report_id != source.report_id
+        assert checkpoint_body["status"] == "deterministic_ready"
+        candidate = await client.get(f"/api/v1/child/reports/{successor.report_id}")
+        assert candidate.status_code == 200, candidate.text
+        assert candidate.json()["generation_id"] == str(successor_id)
+        assert candidate.json()["status"] == outcome
+    assert_ids(checkpoint_body, successor.report_id)
+
+    terminal = await client.get(status_path)
+    assert terminal.status_code == 200, terminal.text
+    assert terminal.json()["status"] == outcome
+    assert_ids(terminal.json(), successor.report_id)
+    replay = await client.post(regenerate_path, headers=headers, json=payload)
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["status"] == outcome
+    assert_ids(replay.json(), successor.report_id)
+    assert await read_source() == baseline
 
 
 async def test_questionnaire_ui_contract_completion_and_rollback_reads(
@@ -327,8 +493,6 @@ async def test_every_route_access_matrix_and_denial_payload_load_order(
     monkeypatch: pytest.MonkeyPatch,
     access: str,
 ) -> None:
-    from typing import Any
-
     from sqlalchemy import event
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -443,8 +607,6 @@ async def test_foreign_missing_archived_pending_and_cross_child_ids_are_conceale
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("app.api.middleware.settings.RATE_LIMIT_ANONYMOUS_PER_MINUTE", 1000)
-    from typing import Any
-
     from sqlalchemy import update
 
     seed, generation = await _seed_claimable_full_pipeline(db_session, idempotency_key="foreign-matrix")

@@ -18,12 +18,18 @@ from app.modules.child.assembly import assemble_child_report_payload, assess_chi
 from app.modules.child.content_v4 import thematic_evidence_summary
 from app.modules.child.context_resolver import _AGE_ACTIONS
 from app.modules.child.guidance_facts import ChildGuidanceFacts, ChildGuidanceFactsRepository
-from app.modules.child.narrative import _ACTION_TEXT, ChildNarrativeValidationError, build_child_section_inputs
+from app.modules.child.narrative import (
+    _ACTION_TEXT,
+    ChildNarrativeValidationError,
+    build_child_section_inputs,
+    child_template_is_safe,
+)
 from app.modules.child.prompts.v1 import SECTION_METADATA
 from app.modules.child.quality import validate_guidance_facts
 from app.modules.child.repository import ChildLineageMismatchError
-from app.modules.child.safety import ChildSafetyViolation
+from app.modules.child.safety import ChildSafetyViolation, validate_child_template_text
 from app.modules.child.status import ChildGenerationOperation
+from app.modules.child.template_policy import pinned_child_age_action
 
 PRESENTATION_CONTRACT_VERSION = "child_report_presentation_v1"
 INTRODUCTION = (
@@ -43,6 +49,7 @@ def compose_child_report_presentation(
     current_local_date: date,
     artifact_generation_id: UUID | None = None,
     age_guidance: models.ChildReportAgeGuidance | None = None,
+    published_assembly: models.ChildReportAssembly | None = None,
 ) -> dict[str, Any]:
     """Project validated persisted artifacts; never invent replacement narrative."""
     manifest = report.presentation_manifest
@@ -64,6 +71,19 @@ def compose_child_report_presentation(
         or age_guidance.status != "age_update_ready"
     ):
         raise ChildLineageMismatchError("Age guidance does not belong to the report")
+    historical_ready_ids = {report.generation_id}
+    if (
+        artifact_generation_id is not None
+        and generation_status in {"ready", "narrative_failed"}
+        and published_assembly is not None
+        and published_assembly.status == generation_status
+        and published_assembly.generation_id == artifact_generation_id
+        and published_assembly.report_id == report.id
+        and published_assembly.child_profile_id == facts.child_id
+        and published_assembly.source_generation_id == report.generation_id
+    ):
+        # A retry lifecycle label alone does not establish publication.
+        historical_ready_ids.add(artifact_generation_id)
     try:
         validate_guidance_facts(facts)
         terminal = [row for row in segment_rows if row.status in {"ready", "failed", "not_applicable"}]
@@ -72,27 +92,55 @@ def compose_child_report_presentation(
             segment_rows=terminal,
             artifact_generation_id=artifact_generation_id,
             prompt_version=report.prompt_version,
+            historical_ready_generation_ids=frozenset(historical_ready_ids),
         )
         inputs = build_child_section_inputs(facts, prompt_version=report.prompt_version)
+        pinned_inputs = build_child_section_inputs(facts, prompt_version=report.prompt_version, pinned=True)
     except (ChildNarrativeValidationError, ChildSafetyViolation, KeyError, TypeError, ValueError) as exc:
         raise ChildLineageMismatchError("Child presentation artifacts failed validation") from exc
     narrative = {item["section_key"]: item for item in assembled["sections"]}
     states = {row.section_key: row.status for row in terminal}
     inputs_by_key = {item.section_key: item for item in inputs}
+    pinned_by_key = {item.section_key: item for item in pinned_inputs}
     age_changed = age_snapshot.id != facts.age_snapshot_id
     sections = []
     for key in manifest["section_order"]:
         source = narrative.get(key)
-        actions = list(dict.fromkeys(item.approved_text for item in inputs_by_key[key].owned_facts))
+        candidate, pinned = inputs_by_key[key], pinned_by_key[key]
         state = states.get(key, "pending")
+        actions = list(
+            dict.fromkeys(
+                item.approved_text
+                for item, approved in zip(candidate.owned_facts, pinned.owned_facts, strict=True)
+                if child_template_is_safe(item, approved, age_stage=facts.age_stage)
+            )
+        )
         body = source["body"] if source else None
-        if body:
+        if body or (
+            state == "failed"
+            and any(
+                not child_template_is_safe(item, approved, age_stage=facts.age_stage)
+                for item, approved in zip(
+                    (*candidate.owned_facts, *candidate.reference_facts),
+                    (*pinned.owned_facts, *pinned.reference_facts),
+                    strict=True,
+                )
+            )
+        ):
             actions = []
         if key == "current_age" and age_changed:
             code = _AGE_ACTIONS.get(cast(AgeStage, age_snapshot.age_stage))
             if code is None:
                 raise ChildLineageMismatchError("Unsupported pinned age stage")
-            actions = [f"Взрослый может {_ACTION_TEXT[code]}."]
+            text = f"Взрослый может {_ACTION_TEXT[code]}."
+            actions = []
+            if text == pinned_child_age_action(age_snapshot.age_stage):
+                try:
+                    validate_child_template_text(text, age_stage=age_snapshot.age_stage)
+                except ChildSafetyViolation:
+                    pass
+                else:
+                    actions = [text]
             body = None
             state = "deterministic_ready"
         sections.append(
@@ -261,6 +309,17 @@ async def build_child_report_presentation(
         select(models.ChildProfile.timezone).where(models.ChildProfile.id == child_id)
     )
     current_date = datetime.now(UTC).astimezone(ZoneInfo(child_timezone or "UTC")).date()
+    published_assembly = ready_assembly
+    if generation.generation_id != report.generation_id and generation.status == "narrative_failed":
+        # Verify publication for the selected retry; do not select a different
+        # generation or treat exhaustion without an assembly as publication.
+        published_assembly = await session.scalar(
+            select(models.ChildReportAssembly).where(
+                models.ChildReportAssembly.generation_id == generation.generation_id,
+                models.ChildReportAssembly.report_id == report_id,
+                models.ChildReportAssembly.status == "narrative_failed",
+            )
+        )
     return compose_child_report_presentation(
         report=report,
         facts=facts,
@@ -270,4 +329,5 @@ async def build_child_report_presentation(
         current_local_date=current_date,
         artifact_generation_id=generation.generation_id if generation.generation_id != report.generation_id else None,
         age_guidance=guidance,
+        published_assembly=published_assembly,
     )

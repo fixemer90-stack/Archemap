@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
@@ -11,33 +12,237 @@ from pydantic import ValidationError
 from app.modules.child import models
 from app.modules.child.guidance_facts import SOURCE_PROFILE_CONTRACT_VERSIONS, ChildGuidanceFacts
 from app.modules.child.narrative import (
+    _VALIDATION_REASONS,
+    CHILD_TEMPLATE_REJECTION,
     ChildNarrativeValidationError,
+    ChildSectionRenderInput,
     ChildSegmentOutput,
     ChildSegmentOutputV2,
+    ChildTemplateRejectedError,
+    DisabledChildSegmentProvider,
+    _canonical_section_input,
     _error_type_is_valid,
     _model_name_is_valid,
     _provider_name_is_valid,
     _provider_usage_is_valid,
     _section_fact_id_map,
     _stable_hash,
+    _validate_dispatch_templates,
     build_child_section_inputs,
+    child_template_is_safe,
     prompt_version_for_input,
     validate_segment_output,
 )
 from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_prompt
 
+_USAGE_INPUT_VERSIONS = {
+    "child_section_render_input_v3",
+    "child_section_render_input_v4",
+    "child_section_render_input_v5",
+}
+_OMISSION_DIAGNOSTIC_KEYS = {
+    "provider",
+    "model",
+    "prompt_version",
+    "retry_scope",
+    "prompt_hash",
+    "input_hash",
+    "attempts",
+    "reason",
+}
+
+
+def _historical_failed_input(
+    *, row: models.ChildSegmentGeneration, reviewed: ChildSectionRenderInput, guidance_facts: ChildGuidanceFacts
+) -> ChildSectionRenderInput:
+    """Recognize a contentless pre-fix failure, not a second authority for prose."""
+    diagnostics = row.diagnostics
+    error_code = row.error_code
+    if (
+        type(diagnostics) is not dict
+        or any(type(key) is not str for key in diagnostics)
+        or type(row.status) is not str
+        or row.status != "failed"
+        or type(error_code) is not str
+        or not reviewed.owned_facts
+        or row.content is not None
+        or type(row.evidence_refs) is not list
+        or row.evidence_refs
+        or type(diagnostics.get("attempts")) is not int
+        or type(row.prompt_version) is not str
+        or type(row.model) is not str
+        or any(type(diagnostics.get(key)) is not str for key in ("prompt_version", "retry_scope", "error_type"))
+    ):
+        return reviewed
+
+    keys = {"provider", "model", "prompt_version", "retry_scope", "prompt_hash", "input_hash", "attempts", "error_type"}
+    has_usage = reviewed.contract_version in _USAGE_INPUT_VERSIONS
+    if error_code == "child_narrative_disabled":
+        # The old worker committed an intent even for the disabled adapter,
+        # but made no provider call and recorded no usage.
+        if (
+            not isinstance(row.lifecycle_token, UUID)
+            or diagnostics["attempts"] != 0
+            or diagnostics["error_type"] != "provider_error"
+            or diagnostics.get("provider") != "disabled"
+            or row.model != DisabledChildSegmentProvider.model_name
+        ):
+            return reviewed
+    elif diagnostics["attempts"] != 1 or diagnostics.get("provider") == "disabled":
+        return reviewed
+    elif error_code == "child_narrative_validation_failure":
+        if not isinstance(row.lifecycle_token, UUID) or diagnostics["error_type"] != "validation_error":
+            return reviewed
+        if has_usage:
+            reason = diagnostics.get("validation_reason")
+            if type(reason) is not str or reason not in _VALIDATION_REASONS:
+                return reviewed
+            keys.update(("provider_usage", "validation_reason"))
+    elif error_code == "child_narrative_provider_outcome_unknown":
+        if not isinstance(row.lifecycle_token, UUID) or diagnostics["error_type"] != "provider_error":
+            return reviewed
+        if has_usage and "provider_usage" in diagnostics:
+            keys.add("provider_usage")
+    elif error_code == "child_narrative_provider_failure":
+        # A known failure closed from retry_waiting clears the old lifecycle token.
+        if row.lifecycle_token is not None or diagnostics["error_type"] != "provider_error":
+            return reviewed
+        if has_usage:
+            keys.add("provider_usage")
+    else:
+        return reviewed
+    if set(diagnostics) != keys:
+        return reviewed
+
+    # Never accept arbitrary digests: both must still match the exact server
+    # projection and prompt that preflight now rejects for this section.
+    producing = next(
+        item
+        for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version_for_input(reviewed))
+        if item.section_key == reviewed.section_key
+    )
+    try:
+        _validate_dispatch_templates(producing, guidance_facts=guidance_facts)
+    except ChildTemplateRejectedError:
+        return producing
+    return reviewed
+
+
+def _validate_omission_shape(*, row: models.ChildSegmentGeneration, section_input: ChildSectionRenderInput) -> None:
+    diagnostics = row.diagnostics
+    if (
+        section_input.owned_facts
+        or row.lifecycle_token is not None
+        or row.content is not None
+        or type(row.evidence_refs) is not list
+        or row.evidence_refs
+        or row.error_code is not None
+        or type(diagnostics) is not dict
+        or any(type(key) is not str for key in diagnostics)
+        or set(diagnostics) != _OMISSION_DIAGNOSTIC_KEYS
+        or type(row.prompt_version) is not str
+        or type(row.model) is not str
+        or any(type(diagnostics[key]) is not str for key in _OMISSION_DIAGNOSTIC_KEYS - {"attempts"})
+        or type(diagnostics["attempts"]) is not int
+        or diagnostics["attempts"] != 0
+        or diagnostics["reason"] != "no_owned_facts"
+    ):
+        raise ChildNarrativeValidationError("invalid not-applicable segment")
+
+
+def _historical_omission_input(
+    *, reviewed: ChildSectionRenderInput, guidance_facts: ChildGuidanceFacts
+) -> ChildSectionRenderInput:
+    """Rebuild the pre-fix hash source for an already-verified omission shape."""
+    producing = _canonical_section_input(
+        guidance_facts=guidance_facts,
+        section_key=reviewed.section_key,
+        prompt_version=prompt_version_for_input(reviewed),
+    )
+    if not producing.owned_facts and any(
+        not child_template_is_safe(candidate, approved, age_stage=guidance_facts.age_stage)
+        for candidate, approved in zip(producing.reference_facts, reviewed.reference_facts, strict=True)
+    ):
+        # This projection can verify the two stored hashes only. It never
+        # authorizes prose or a provider dispatch for this empty section.
+        return producing
+    return reviewed
+
+
+def _historical_ready_input(
+    *,
+    row: models.ChildSegmentGeneration,
+    reviewed: ChildSectionRenderInput,
+    guidance_facts: ChildGuidanceFacts,
+    validated_citations: Sequence[str],
+) -> ChildSectionRenderInput:
+    """Recover hashes for a stored success with only unused reference drift."""
+    diagnostics = row.diagnostics
+    keys = {
+        "provider",
+        "model",
+        "prompt_version",
+        "retry_scope",
+        "prompt_hash",
+        "input_hash",
+        "attempts",
+        "output",
+        "output_hash",
+    }
+    if reviewed.contract_version in _USAGE_INPUT_VERSIONS:
+        keys.add("provider_usage")
+    if (
+        type(diagnostics) is not dict
+        or any(type(key) is not str for key in diagnostics)
+        or set(diagnostics) != keys
+        or row.error_code is not None
+        or not isinstance(row.lifecycle_token, UUID)
+        or type(row.prompt_version) is not str
+        or type(row.model) is not str
+        or diagnostics.get("provider") == "disabled"
+        or any(type(diagnostics.get(key)) is not str for key in ("prompt_version", "retry_scope", "output_hash"))
+        or type(diagnostics.get("attempts")) is not int
+        or diagnostics["attempts"] != 1
+    ):
+        return reviewed
+    producing = _canonical_section_input(
+        guidance_facts=guidance_facts,
+        section_key=reviewed.section_key,
+        prompt_version=prompt_version_for_input(reviewed),
+    )
+    if (
+        producing == reviewed
+        or producing.model_dump(exclude={"reference_facts"}) != reviewed.model_dump(exclude={"reference_facts"})
+        or [fact.id for fact in producing.reference_facts] != [fact.id for fact in reviewed.reference_facts]
+    ):
+        return reviewed
+    rejected_references = {
+        candidate.id
+        for candidate, approved in zip(producing.reference_facts, reviewed.reference_facts, strict=True)
+        if not child_template_is_safe(candidate, approved, age_stage=guidance_facts.age_stage)
+    }
+    if rejected_references and rejected_references.isdisjoint(validated_citations):
+        return producing
+    return reviewed
+
 
 def _verify_generation_metadata(
     *,
     row: models.ChildSegmentGeneration,
-    section_input: Any,
+    section_input: ChildSectionRenderInput,
+    guidance_facts: ChildGuidanceFacts,
+    historical_ready_citations: Sequence[str] | None = None,
 ) -> dict[str, str]:
     diagnostics = row.diagnostics
     if not isinstance(diagnostics, Mapping):
         raise ChildNarrativeValidationError("segment diagnostics are invalid")
+    if type(row.status) is not str or row.status not in {"ready", "not_applicable", "failed"}:
+        raise ChildNarrativeValidationError("invalid segment status")
+    is_omission = row.status == "not_applicable"
+    if is_omission:
+        _validate_omission_shape(row=row, section_input=section_input)
     if (
-        section_input.contract_version
-        in {"child_section_render_input_v3", "child_section_render_input_v4", "child_section_render_input_v5"}
+        section_input.contract_version in _USAGE_INPUT_VERSIONS
         and (
             "provider_usage" in diagnostics
             or (
@@ -62,13 +267,63 @@ def _verify_generation_metadata(
         raise ChildNarrativeValidationError("segment model metadata mismatch")
     if diagnostics.get("retry_scope") != section_input.retry_scope:
         raise ChildNarrativeValidationError("segment retry scope mismatch")
-    expected_input_hash = _stable_hash(section_input.model_dump(mode="json"))
-    expected_prompt_hash = _stable_hash({"prompt": build_child_section_prompt(section_input)})
-    if diagnostics.get("input_hash") != expected_input_hash:
+
+    def hashes(item: ChildSectionRenderInput) -> tuple[str, str]:
+        return _stable_hash(item.model_dump(mode="json")), _stable_hash({"prompt": build_child_section_prompt(item)})
+
+    input_hash, prompt_hash = diagnostics.get("input_hash"), diagnostics.get("prompt_hash")
+    expected_hashes = hashes(section_input)
+    if type(input_hash) is str and type(prompt_hash) is str and (input_hash, prompt_hash) != expected_hashes:
+        if is_omission:
+            historical = _historical_omission_input(reviewed=section_input, guidance_facts=guidance_facts)
+        elif row.status == "ready" and historical_ready_citations is not None:
+            historical = _historical_ready_input(
+                row=row,
+                reviewed=section_input,
+                guidance_facts=guidance_facts,
+                validated_citations=historical_ready_citations,
+            )
+        else:
+            historical = _historical_failed_input(row=row, reviewed=section_input, guidance_facts=guidance_facts)
+        if historical is not section_input:
+            expected_hashes = hashes(historical)
+    expected_input, expected_prompt = expected_hashes
+    if type(input_hash) is not str or input_hash != expected_input:
         raise ChildNarrativeValidationError("segment input hash mismatch")
-    if diagnostics.get("prompt_hash") != expected_prompt_hash:
+    if type(prompt_hash) is not str or prompt_hash != expected_prompt:
         raise ChildNarrativeValidationError("segment prompt hash mismatch")
     return {"provider": provider, "model": model, "prompt_version": row.prompt_version}
+
+
+def _validate_ready_output(
+    *, row: models.ChildSegmentGeneration, section_input: ChildSectionRenderInput, guidance_facts: ChildGuidanceFacts
+) -> ChildSegmentOutput | ChildSegmentOutputV2:
+    if not section_input.owned_facts:
+        raise ChildNarrativeValidationError("empty section cannot be ready")
+    if not isinstance(row.diagnostics, Mapping):
+        raise ChildNarrativeValidationError("segment diagnostics are invalid")
+    raw_output = row.diagnostics.get("output")
+    if not isinstance(raw_output, dict):
+        raise ChildNarrativeValidationError("ready segment lacks structured output")
+    try:
+        output = validate_segment_output(
+            output=(
+                ChildSegmentOutputV2
+                if section_input.contract_version in {"child_section_render_input_v4", "child_section_render_input_v5"}
+                else ChildSegmentOutput
+            ).model_validate(raw_output),
+            section_input=section_input,
+            guidance_facts=guidance_facts,
+        )
+    except ValidationError as exc:
+        raise ChildNarrativeValidationError("stored segment output schema is invalid") from exc
+    if row.diagnostics.get("output_hash") != _stable_hash(output.model_dump(mode="json")):
+        raise ChildNarrativeValidationError("segment output hash mismatch")
+    fact_id_map = _section_fact_id_map(guidance_facts=guidance_facts, section_key=section_input.section_key)
+    canonical_refs = [fact_id_map[reference] for reference in output.cited_fact_ids]
+    if row.content != output.body or row.evidence_refs != canonical_refs:
+        raise ChildNarrativeValidationError("persisted segment does not match validated output")
+    return output
 
 
 def assess_child_report_quality(
@@ -121,11 +376,13 @@ def assemble_child_report_payload(
     segment_rows: Sequence[models.ChildSegmentGeneration],
     artifact_generation_id: UUID | None = None,
     prompt_version: str | None = None,
+    historical_ready_generation_ids: frozenset[UUID] = frozenset(),
 ) -> dict[str, Any]:
-    """Assemble verified rows in contract order without rerunning deterministic calculations."""
+    """Assemble verified rows; opt into historical ready provenance only for stored generations."""
 
     input_by_key = {
-        item.section_key: item for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version)
+        item.section_key: item
+        for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version, pinned=True)
     }
     output_generation_id = artifact_generation_id or guidance_facts.generation_id
     allowed_generation_ids = (
@@ -154,24 +411,48 @@ def assemble_child_report_payload(
         if segment_row is None:
             missing_sections.append(section_key)
             continue
-        metadata = _verify_generation_metadata(row=segment_row, section_input=section_input)
-        if segment_row.status not in {"ready", "not_applicable", "failed"}:
-            raise ChildNarrativeValidationError("invalid segment status")
-        if segment_row.status == "not_applicable":
+        if segment_row.error_code == CHILD_TEMPLATE_REJECTION:
+            diagnostics = segment_row.diagnostics
             if (
-                section_input.owned_facts
+                not section_input.owned_facts
+                or segment_row.status != "failed"
+                or segment_row.lifecycle_token is not None
+                or segment_row.prompt_version != prompt_version_for_input(section_input)
+                or segment_row.model != "not-dispatched"
                 or segment_row.content is not None
-                or segment_row.evidence_refs
-                or segment_row.error_code is not None
-                or "output" in segment_row.diagnostics
-                or "output_hash" in segment_row.diagnostics
+                or segment_row.evidence_refs != []
+                or not isinstance(diagnostics, Mapping)
+                or set(diagnostics) != {"attempts", "error_type", "input_hash"}
+                or type(diagnostics["attempts"]) is not int
+                or diagnostics["attempts"] != 0
+                or diagnostics["error_type"] != "validation_error"
+                or type(diagnostics["input_hash"]) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", diagnostics["input_hash"])
             ):
-                raise ChildNarrativeValidationError("invalid not-applicable segment")
-            if (
-                segment_row.diagnostics.get("attempts") != 0
-                or segment_row.diagnostics.get("reason") != "no_owned_facts"
-            ):
-                raise ChildNarrativeValidationError("invalid not-applicable metadata")
+                raise ChildNarrativeValidationError("invalid local Child template rejection")
+            # The digest describes the rejected local input, not a provider request.
+            # A template repair must not invalidate this immutable failure row.
+            failed_sections.append(section_key)
+            section_generations.append(
+                {"section_key": section_key, "status": "failed", "prompt_version": segment_row.prompt_version}
+            )
+            continue
+        ready_output = (
+            _validate_ready_output(row=segment_row, section_input=section_input, guidance_facts=guidance_facts)
+            if type(segment_row.status) is str and segment_row.status == "ready"
+            else None
+        )
+        metadata = _verify_generation_metadata(
+            row=segment_row,
+            section_input=section_input,
+            guidance_facts=guidance_facts,
+            historical_ready_citations=(
+                ready_output.cited_fact_ids
+                if ready_output is not None and segment_row.generation_id in historical_ready_generation_ids
+                else None
+            ),
+        )
+        if segment_row.status == "not_applicable":
             omitted_sections.append(section_key)
             section_generations.append({"section_key": section_key, "status": "not_applicable", **metadata})
             continue
@@ -202,32 +483,8 @@ def assemble_child_report_payload(
             failed_sections.append(section_key)
             section_generations.append({"section_key": section_key, "status": segment_row.status, **metadata})
             continue
-        if not section_input.owned_facts:
-            raise ChildNarrativeValidationError("empty section cannot be ready")
-        raw_output = segment_row.diagnostics.get("output")
-        if not isinstance(raw_output, dict):
-            raise ChildNarrativeValidationError("ready segment lacks structured output")
-        try:
-            output = validate_segment_output(
-                output=(
-                    ChildSegmentOutputV2
-                    if section_input.contract_version
-                    in {"child_section_render_input_v4", "child_section_render_input_v5"}
-                    else ChildSegmentOutput
-                ).model_validate(raw_output),
-                section_input=section_input,
-                guidance_facts=guidance_facts,
-            )
-        except ValidationError as exc:
-            raise ChildNarrativeValidationError("stored segment output schema is invalid") from exc
-        output_payload = output.model_dump(mode="json")
-        if segment_row.diagnostics.get("output_hash") != _stable_hash(output_payload):
-            raise ChildNarrativeValidationError("segment output hash mismatch")
-        fact_id_map = _section_fact_id_map(guidance_facts=guidance_facts, section_key=section_key)
-        canonical_refs = [fact_id_map[reference] for reference in output.cited_fact_ids]
-        if segment_row.content != output.body or segment_row.evidence_refs != canonical_refs:
-            raise ChildNarrativeValidationError("persisted segment does not match validated output")
-        sections.append(output_payload)
+        assert ready_output is not None
+        sections.append(ready_output.model_dump(mode="json"))
         section_generations.append({"section_key": section_key, "status": "ready", **metadata})
 
     status = "ready" if not failed_sections and not missing_sections else "partial"

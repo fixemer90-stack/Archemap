@@ -18,11 +18,13 @@ from app.modules.child.assembly import assemble_child_report_payload
 from app.modules.child.guidance_facts import ChildGuidanceFacts, ChildGuidanceFactsRepository
 from app.modules.child.narrative import (
     ChildSegmentProvider,
+    ChildTemplateRejectedError,
     DisabledChildSegmentProvider,
     MockChildSegmentProvider,
     StructuredChildSegmentProviderAdapter,
     build_child_section_inputs,
     build_child_segment_intent,
+    build_child_template_rejection,
     prompt_version_for_input,
     run_child_segment_generation,
 )
@@ -450,7 +452,7 @@ async def accept_narrative_retry_generation(
     )
     missing_section_pins = [
         {"section_key": item.section_key, "input_hash": _source_segment_pin_hash(item.model_dump(mode="json"))}
-        for item in build_child_section_inputs(guidance_facts, prompt_version=source_report.prompt_version)
+        for item in build_child_section_inputs(guidance_facts, prompt_version=source_report.prompt_version, pinned=True)
         if item.section_key not in source_keys
     ]
     result = await repository.create_generation_idempotently(
@@ -525,6 +527,20 @@ def _deterministic_report_payload(
         ],
         "guidance_facts": guidance_facts.to_payload(),
     }
+
+
+async def _persist_rejected_template(
+    *,
+    repository: ChildRepository,
+    claim: ChildGenerationClaim,
+    rejection: models.ChildSegmentGeneration,
+    previous: models.ChildSegmentGeneration | None,
+) -> None:
+    if previous is not None and previous.status in {"retry_waiting", "in_progress"}:
+        # Never replace evidence of dispatch with a zero-attempt local rejection.
+        await repository.close_segment_after_template_rejection(previous=previous, claim_token=claim.claim_token)
+    else:
+        await repository.persist_terminal_segment(row=rejection, claim_token=None)
 
 
 async def run_claimed_full_generation(
@@ -692,12 +708,25 @@ async def run_claimed_full_generation(
             if previous is not None and previous.status in {"ready", "not_applicable", "failed"}:
                 continue
             if section_input.owned_facts:
-                intent = build_child_segment_intent(
-                    provider=provider,
-                    section_input=section_input,
-                    guidance_facts=guidance_facts,
-                    lifecycle_token=claim.claim_token,
-                )
+                try:
+                    intent = build_child_segment_intent(
+                        provider=provider,
+                        section_input=section_input,
+                        guidance_facts=guidance_facts,
+                        lifecycle_token=claim.claim_token,
+                    )
+                except ChildTemplateRejectedError:
+                    await _persist_rejected_template(
+                        repository=repository,
+                        claim=claim,
+                        rejection=build_child_template_rejection(
+                            section_input=section_input,
+                            guidance_facts=guidance_facts,
+                        ),
+                        previous=previous,
+                    )
+                    await checkpoint()
+                    continue
                 intent_result = await repository.claim_segment_intent(
                     row=intent,
                     claim_token=claim.claim_token,
@@ -930,7 +959,7 @@ async def run_claimed_narrative_retry(
         section_inputs = build_child_section_inputs(guidance_facts, prompt_version=report.prompt_version)
         missing_section_pins = [
             {"section_key": item.section_key, "input_hash": _source_segment_pin_hash(item.model_dump(mode="json"))}
-            for item in section_inputs
+            for item in build_child_section_inputs(guidance_facts, prompt_version=report.prompt_version, pinned=True)
             if item.section_key not in all_source_by_key
         ]
         if payload.get("missing_section_pins", []) != missing_section_pins:
@@ -944,42 +973,39 @@ async def run_claimed_narrative_retry(
             )
         }
         provider_calls = 0
-        retry_rows: dict[str, models.ChildSegmentGeneration] = dict(retry_existing)
         for section_input in section_inputs:
             source_row = pinned_source_by_key.get(section_input.section_key)
             if source_row is None and section_input.section_key not in missing_keys:
                 continue
+            if source_row is not None and source_row.error_code == "child_narrative_provider_outcome_unknown":
+                # The original row is the durable fence and goes into the
+                # merged assembly unchanged. This retry did not dispatch it.
+                continue
             existing = retry_existing.get(section_input.section_key)
             if existing is not None and existing.status in {"ready", "failed", "not_applicable"}:
                 continue
-            if source_row is not None and source_row.error_code == "child_narrative_provider_outcome_unknown":
-                fenced = models.ChildSegmentGeneration(
-                    child_profile_id=generation.child_profile_id,
-                    generation_id=generation_id,
-                    section_key=source_row.section_key,
-                    status="failed",
-                    prompt_version=source_row.prompt_version,
-                    model=source_row.model,
-                    content=None,
-                    evidence_refs=[],
-                    error_code=source_row.error_code,
-                    lifecycle_token=claim.claim_token,
-                    diagnostics=dict(source_row.diagnostics),
-                )
-                retry_rows[section_input.section_key] = await repository.persist_terminal_segment(
-                    row=fenced,
-                    claim_token=None,
-                )
-                await checkpoint()
-                continue
             if section_input.owned_facts:
-                intent = build_child_segment_intent(
-                    provider=provider,
-                    section_input=section_input,
-                    guidance_facts=guidance_facts,
-                    lifecycle_token=claim.claim_token,
-                    artifact_generation_id=generation_id,
-                )
+                try:
+                    intent = build_child_segment_intent(
+                        provider=provider,
+                        section_input=section_input,
+                        guidance_facts=guidance_facts,
+                        lifecycle_token=claim.claim_token,
+                        artifact_generation_id=generation_id,
+                    )
+                except ChildTemplateRejectedError:
+                    await _persist_rejected_template(
+                        repository=repository,
+                        claim=claim,
+                        rejection=build_child_template_rejection(
+                            section_input=section_input,
+                            guidance_facts=guidance_facts,
+                            artifact_generation_id=generation_id,
+                        ),
+                        previous=existing,
+                    )
+                    await checkpoint()
+                    continue
                 intent_result = await repository.claim_segment_intent(
                     row=intent,
                     claim_token=claim.claim_token,
@@ -1023,7 +1049,7 @@ async def run_claimed_narrative_retry(
                     report_id=source_report_id,
                     provider_calls=provider_calls,
                 )
-            retry_rows[section_input.section_key] = await repository.persist_terminal_segment(
+            await repository.persist_terminal_segment(
                 row=row,
                 claim_token=claim.claim_token if section_input.owned_facts else None,
             )
@@ -1044,6 +1070,9 @@ async def run_claimed_narrative_retry(
             segment_rows=tuple(merged.values()),
             artifact_generation_id=generation_id,
             prompt_version=report.prompt_version,
+            # Retain independently revalidated source prose; new retry outputs
+            # must still match the reviewed pair to enter publication.
+            historical_ready_generation_ids=frozenset({source_generation_id} - {generation_id}),
         )
         target = (
             ChildGenerationStatus.READY if assembled["status"] == "ready" else ChildGenerationStatus.NARRATIVE_FAILED

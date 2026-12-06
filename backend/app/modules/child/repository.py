@@ -2171,6 +2171,49 @@ class ChildRepository:
             raise ChildLineageMismatchError("Segment retry exhaustion lost its durable intent")
         return row
 
+    async def close_segment_after_template_rejection(
+        self, *, previous: models.ChildSegmentGeneration, claim_token: UUID
+    ) -> None:
+        """Close existing dispatch evidence without claiming or dispatching a new intent."""
+        if previous.status not in {"retry_waiting", "in_progress"} or previous.lifecycle_token is None:
+            raise ChildLineageMismatchError("Previous dispatch evidence is unavailable")
+        owned_generation = await self.session.scalar(
+            select(models.ChildGeneration.generation_id)
+            .where(
+                models.ChildGeneration.generation_id == previous.generation_id,
+                models.ChildGeneration.child_profile_id == previous.child_profile_id,
+                models.ChildGeneration.claim_token == claim_token,
+                models.ChildGeneration.status.in_([status.value for status in FULL_ACTIVE_STATUSES]),
+            )
+            .with_for_update()
+        )
+        if owned_generation is None:
+            raise ChildLineageMismatchError("Template rejection lost its generation claim")
+        unknown = previous.status == "in_progress"
+        row = await self.session.scalar(
+            update(models.ChildSegmentGeneration)
+            .where(
+                models.ChildSegmentGeneration.generation_id == owned_generation,
+                models.ChildSegmentGeneration.child_profile_id == previous.child_profile_id,
+                models.ChildSegmentGeneration.section_key == previous.section_key,
+                models.ChildSegmentGeneration.status == previous.status,
+                models.ChildSegmentGeneration.lifecycle_token == previous.lifecycle_token,
+            )
+            .values(
+                status="failed",
+                lifecycle_token=claim_token if unknown else None,
+                error_code="child_narrative_provider_outcome_unknown" if unknown else previous.error_code,
+                diagnostics=(
+                    dict(previous.diagnostics) | {"attempts": 1, "error_type": "provider_error"}
+                    if unknown
+                    else previous.diagnostics
+                ),
+            )
+            .returning(models.ChildSegmentGeneration.section_key)
+        )
+        if row is None:
+            raise ChildLineageMismatchError("Template rejection lost its previous dispatch intent")
+
     async def persist_terminal_segment(
         self,
         *,

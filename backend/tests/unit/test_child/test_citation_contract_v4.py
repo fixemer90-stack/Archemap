@@ -246,11 +246,17 @@ async def test_v4_preserves_safety_gate_and_rejects_forged_input_and_row_lineage
     def reject_safety(*args: Any, **kwargs: Any) -> None:
         raise ChildSafetyViolation(("section_fact_ownership",))
 
-    monkeypatch.setattr("app.modules.child.narrative.validate_child_narrative", reject_safety)
-    rejected = await run_child_segment_generation(
-        provider=MockChildSegmentProvider(), section_input=section, guidance_facts=facts
-    )
+    provider = MockChildSegmentProvider()
+    generate = provider.generate_segment
+
+    async def activate_fault_after_dispatch(**kwargs: Any) -> Any:
+        monkeypatch.setattr("app.modules.child.narrative.validate_child_narrative", reject_safety)
+        return await generate(**kwargs)
+
+    monkeypatch.setattr(provider, "generate_segment", activate_fault_after_dispatch)
+    rejected = await run_child_segment_generation(provider=provider, section_input=section, guidance_facts=facts)
     assert rejected.status == "failed" and rejected.diagnostics["validation_reason"] == "safety_validation"
+    assert rejected.diagnostics["attempts"] == 1
     assert rejected.content is None and rejected.evidence_refs == [] and "output" not in rejected.diagnostics
 
 

@@ -1745,22 +1745,32 @@ async def test_narrative_retry_does_not_repeat_ambiguous_provider_intent(
     )
     assert source_claim is not None
     await db_session.commit()
+
+    class AmbiguousProvider(CountingProvider):
+        async def generate_segment(self, *, prompt: str, section_input: ChildSectionRenderInput) -> dict[str, Any]:
+            if section_input.section_key == "parent_style":
+                raise TimeoutError("offline provider did not return an outcome")
+            return await super().generate_segment(prompt=prompt, section_input=section_input)
+
     source_result = await run_claimed_full_generation(
         db_session,
         claim=source_claim,
-        provider=SelectiveProvider(failed_sections={"parent_style"}),
+        provider=AmbiguousProvider(),
         now=NOW,
     )
     assert source_result.status == ChildGenerationStatus.NARRATIVE_FAILED.value
-    await db_session.execute(
-        update(models.ChildSegmentGeneration)
-        .where(
-            models.ChildSegmentGeneration.generation_id == source_generation.generation_id,
-            models.ChildSegmentGeneration.status == "failed",
-        )
-        .values(error_code="child_narrative_provider_outcome_unknown")
+
+    original_rows = await repository.list_segment_generations(
+        child_profile_id=seed.child_id, generation_id=source_generation.generation_id
     )
-    await db_session.commit()
+    original_fences = {
+        row.section_key: (row.id, row.lifecycle_token, dict(row.diagnostics))
+        for row in original_rows
+        if row.error_code == "child_narrative_provider_outcome_unknown"
+    }
+    assert set(original_fences) == {"parent_style"}
+    _, original_token, original_diagnostics = original_fences["parent_style"]
+    assert original_token is not None and original_diagnostics["attempts"] == 1
 
     accepted = await accept_narrative_retry_generation(
         db_session,
@@ -1789,14 +1799,21 @@ async def test_narrative_retry_does_not_repeat_ambiguous_provider_intent(
 
     assert result.status == ChildGenerationStatus.NARRATIVE_FAILED.value
     assert provider.calls == 0
-    retry_rows = tuple(
-        (
-            await db_session.scalars(
-                select(models.ChildSegmentGeneration).where(
-                    models.ChildSegmentGeneration.generation_id == accepted.generation_id
-                )
-            )
-        ).all()
+    retry_rows = await repository.list_segment_generations(
+        child_profile_id=seed.child_id, generation_id=accepted.generation_id
     )
-    assert retry_rows
-    assert all(row.error_code == "child_narrative_provider_outcome_unknown" for row in retry_rows)
+    assert retry_rows == ()
+    source_rows = await repository.list_segment_generations(
+        child_profile_id=seed.child_id, generation_id=source_generation.generation_id
+    )
+    assert {
+        row.section_key: (row.id, row.lifecycle_token, row.diagnostics)
+        for row in source_rows
+        if row.error_code == "child_narrative_provider_outcome_unknown"
+    } == original_fences
+    assembly = await db_session.scalar(
+        select(models.ChildReportAssembly).where(models.ChildReportAssembly.generation_id == accepted.generation_id)
+    )
+    assert assembly is not None and assembly.status == "narrative_failed"
+    assert set(assembly.payload["failed_sections"]) == set(original_fences)
+    assert assembly.payload["sections"]

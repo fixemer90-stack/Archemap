@@ -1,4 +1,4 @@
-"""Post-LLM child-safety validation for bounded Child Report sections."""
+"""Child-safety validation for bounded Child Report sections."""
 
 # ruff: noqa: N818, RUF001
 
@@ -287,6 +287,20 @@ def _matches_section_topic(fact: Mapping[str, Any], *, contract: SectionContract
     return fact.get("topic") in contract.owned_topics or fact.get("dimension") in contract.owned_dimensions
 
 
+def _unsafe_text_categories(normalized: str, *, age_stage: str) -> list[str]:
+    categories = [category for category, pattern in _PATTERN_CATEGORIES if pattern.search(normalized)]
+    if age_stage in _UNDER_TWELVE_STAGES and any(pattern.search(normalized) for pattern in _AGE_UNSAFE_PATTERNS):
+        categories.append("age_inappropriate_advice")
+    return categories
+
+
+def validate_child_template_text(content: str, *, age_stage: str) -> None:
+    """Check prohibited text in a single approved rendering, independently of neighboring facts."""
+    normalized = " ".join(content.lower().replace("ё", "е").split())
+    if categories := _unsafe_text_categories(normalized, age_stage=age_stage):
+        raise ChildSafetyViolation(tuple(dict.fromkeys(categories)))
+
+
 def validate_child_narrative(
     candidate: NarrativeSectionCandidate,
     *,
@@ -301,13 +315,7 @@ def validate_child_narrative(
         if metadata.get("source_type") == "age_snapshot"
     )
     normalized = " ".join(candidate.content.lower().replace("ё", "е").split())
-    categories: list[str] = []
-    for category, pattern in _PATTERN_CATEGORIES:
-        if pattern.search(normalized):
-            categories.append(category)
-
-    if age_stage in _UNDER_TWELVE_STAGES and any(pattern.search(normalized) for pattern in _AGE_UNSAFE_PATTERNS):
-        categories.append("age_inappropriate_advice")
+    categories = _unsafe_text_categories(normalized, age_stage=age_stage)
 
     contract = section_contracts(guidance_facts.contract_version).get(candidate.section_key)
     referenced: list[tuple[str, Mapping[str, Any]]] = []

@@ -22,7 +22,13 @@ from app.modules.child.guidance_facts import (
 )
 from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_prompt
 from app.modules.child.quality import fact_matches_section, guidance_prompt_content, section_contracts
-from app.modules.child.safety import ChildSafetyViolation, NarrativeSectionCandidate, validate_child_narrative
+from app.modules.child.safety import (
+    ChildSafetyViolation,
+    NarrativeSectionCandidate,
+    validate_child_narrative,
+    validate_child_template_text,
+)
+from app.modules.child.template_policy import pinned_child_fact_text
 from app.modules.llm.exceptions import LLMTimeoutError
 from app.modules.llm.usage import capture_provider_usage, validated_usage_aggregate
 
@@ -99,6 +105,7 @@ _AVOID_TEXT: Final = {
 }
 _ALLOWED_PROVIDER_NAMES: Final = frozenset({"mock", "openrouter", "deepseek", "disabled"})
 _MODEL_REFERENCE_PATTERN: Final = re.compile(r"model-sha256:[0-9a-f]{64}")
+CHILD_TEMPLATE_REJECTION: Final = "child_narrative_template_rejected"
 _ERROR_TYPES: Final = frozenset({"validation_error", "provider_error"})
 _VALIDATION_REASONS: Final = frozenset(
     {
@@ -595,9 +602,19 @@ def _section_fact(
     section_key: str = "",
     version: str = "",
     age_stage: str = "",
+    pinned: bool = False,
 ) -> ChildSectionFact:
     confidence = float(fact["confidence"])
-    if version == "child-guidance-facts-v4":
+    if pinned:
+        text = pinned_child_fact_text(
+            family,
+            fact,
+            section_key=section_key,
+            age_stage=age_stage,
+            facts_version=version,
+            first_owned=local_id == "owned-1",
+        )
+    elif version == "child-guidance-facts-v4":
         from app.modules.child.content_v4 import approved_text_v4
 
         text = approved_text_v4(
@@ -627,7 +644,7 @@ def _family_facts(payload: Mapping[str, Any], family: str) -> list[dict[str, Any
 
 
 def build_child_section_inputs(
-    guidance_facts: ChildGuidanceFacts, *, prompt_version: str | None = None
+    guidance_facts: ChildGuidanceFacts, *, prompt_version: str | None = None, pinned: bool = False
 ) -> list[ChildSectionRenderInput]:
     """Project validated Guidance Facts into minimal, content-only provider inputs."""
 
@@ -662,6 +679,7 @@ def build_child_section_inputs(
                 section_key=section_key,
                 version=guidance_facts.contract_version,
                 age_stage=guidance_facts.age_stage,
+                pinned=pinned,
             )
             for index, (family, fact) in enumerate(owned_raw, start=1)
         ]
@@ -673,6 +691,7 @@ def build_child_section_inputs(
                 section_key=section_key,
                 version=guidance_facts.contract_version,
                 age_stage=guidance_facts.age_stage,
+                pinned=pinned,
             )
             for index, (family, fact) in enumerate(reference_raw, start=1)
         ]
@@ -692,12 +711,12 @@ def build_child_section_inputs(
 
 
 def _canonical_section_input(
-    *, guidance_facts: ChildGuidanceFacts, section_key: str, prompt_version: str | None = None
+    *, guidance_facts: ChildGuidanceFacts, section_key: str, prompt_version: str | None = None, pinned: bool = False
 ) -> ChildSectionRenderInput:
     try:
         return next(
             item
-            for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version)
+            for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version, pinned=pinned)
             if item.section_key == section_key
         )
     except StopIteration as exc:
@@ -726,6 +745,48 @@ def _section_fact_id_map(*, guidance_facts: ChildGuidanceFacts, section_key: str
     }
 
 
+class ChildTemplateRejectedError(ChildNarrativeValidationError):
+    """The server's own rendering is not authorized for dispatch or publication."""
+
+
+def child_template_is_safe(candidate: ChildSectionFact, pinned: ChildSectionFact, *, age_stage: str) -> bool:
+    if candidate != pinned:
+        return False
+    try:
+        validate_child_template_text(candidate.approved_text, age_stage=age_stage)
+    except ChildSafetyViolation:
+        return False
+    return True
+
+
+def _validate_dispatch_templates(section_input: ChildSectionRenderInput, *, guidance_facts: ChildGuidanceFacts) -> None:
+    pinned = _canonical_section_input(
+        guidance_facts=guidance_facts,
+        section_key=section_input.section_key,
+        prompt_version=prompt_version_for_input(section_input),
+        pinned=True,
+    )
+    for candidate, approved in zip(
+        (*section_input.owned_facts, *section_input.reference_facts),
+        (*pinned.owned_facts, *pinned.reference_facts),
+        strict=True,
+    ):
+        if not child_template_is_safe(candidate, approved, age_stage=guidance_facts.age_stage):
+            raise ChildTemplateRejectedError("canonical Child template rejected")
+    refs = _section_fact_id_map(guidance_facts=guidance_facts, section_key=section_input.section_key)
+    try:
+        validate_child_narrative(
+            NarrativeSectionCandidate(
+                section_key=section_input.section_key,
+                content=" ".join(fact.approved_text for fact in section_input.owned_facts),
+                fact_refs=tuple(refs[fact.id] for fact in section_input.owned_facts),
+            ),
+            guidance_facts=guidance_facts,
+        )
+    except ChildSafetyViolation as exc:
+        raise ChildTemplateRejectedError("canonical Child template rejected") from exc
+
+
 def validate_segment_output(
     *,
     output: ChildSegmentOutput | ChildProviderOutputV2,
@@ -736,6 +797,7 @@ def validate_segment_output(
         guidance_facts=guidance_facts,
         section_key=section_input.section_key,
         prompt_version=prompt_version_for_input(section_input),
+        pinned=True,
     )
     if section_input != canonical:
         raise ChildNarrativeValidationError("section input is not canonical")
@@ -772,6 +834,8 @@ def validate_segment_output(
         raise ChildNarrativeValidationError("body is not fully covered by claims", reason_code="body_claim_mismatch")
 
     try:
+        for claim in output.claims:
+            validate_child_template_text(claim.text, age_stage=guidance_facts.age_stage)
         fact_id_map = _section_fact_id_map(
             guidance_facts=guidance_facts,
             section_key=section_input.section_key,
@@ -856,6 +920,7 @@ def build_child_segment_intent(
     expected_version = prompt_version_for_input(canonical)
     if prompt_version is not None and prompt_version != expected_version:
         raise ChildNarrativeValidationError("prompt version does not match stored content contract")
+    _validate_dispatch_templates(canonical, guidance_facts=guidance_facts)
     prompt_version = expected_version
     provider_name, model_name = _provider_identity(provider)
     prompt = build_child_section_prompt(canonical)
@@ -882,6 +947,30 @@ def build_child_segment_intent(
     )
 
 
+def build_child_template_rejection(
+    *,
+    section_input: ChildSectionRenderInput,
+    guidance_facts: ChildGuidanceFacts,
+    artifact_generation_id: UUID | None = None,
+) -> models.ChildSegmentGeneration:
+    return _segment_row(
+        guidance_facts=guidance_facts,
+        section_input=section_input,
+        status="failed",
+        prompt_version=prompt_version_for_input(section_input),
+        model_name="not-dispatched",
+        content=None,
+        evidence_refs=[],
+        error_code=CHILD_TEMPLATE_REJECTION,
+        diagnostics={
+            "input_hash": _stable_hash(section_input.model_dump(mode="json")),
+            "attempts": 0,
+            "error_type": "validation_error",
+        },
+        artifact_generation_id=artifact_generation_id,
+    )
+
+
 async def run_child_segment_generation(
     *,
     provider: ChildSegmentProvider,
@@ -902,6 +991,22 @@ async def run_child_segment_generation(
     expected_version = prompt_version_for_input(canonical)
     if prompt_version is not None and prompt_version != expected_version:
         raise ChildNarrativeValidationError("prompt version does not match stored content contract")
+    if canonical.owned_facts:
+        try:
+            _validate_dispatch_templates(canonical, guidance_facts=guidance_facts)
+        except ChildTemplateRejectedError:
+            return build_child_template_rejection(
+                section_input=canonical, guidance_facts=guidance_facts, artifact_generation_id=artifact_generation_id
+            )
+    else:
+        # An omitted section has no dispatch. Keep its stable historical
+        # metadata even if a reference-only producing template has drifted.
+        canonical = _canonical_section_input(
+            guidance_facts=guidance_facts,
+            section_key=canonical.section_key,
+            prompt_version=expected_version,
+            pinned=True,
+        )
     prompt_version = expected_version
     provider_name, model_name = _provider_identity(provider)
     prompt = build_child_section_prompt(canonical)

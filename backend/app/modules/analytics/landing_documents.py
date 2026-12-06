@@ -2,9 +2,8 @@
 
 import asyncio
 import logging
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
-from time import time_ns
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, PositiveInt
@@ -22,16 +21,9 @@ _MOSCOW = ZoneInfo("Europe/Moscow")
 _RETENTION_DAYS = 30  # expiry is 30 days from the start of the bucket, not its last write
 _PREFIX = "business:landing-documents:v1:"
 _SIGNAL_PATH = "/_internal/landing-document"
-_WRITE_BUDGET_MS = 250
 _WRITE = """
-local deadline_us = tonumber(ARGV[2])
-if not deadline_us then return 0 end
-local now = redis.call('TIME')
-local now_us = tonumber(now[1]) * 1000000 + tonumber(now[2])
-if now_us >= deadline_us then return 0 end
 redis.call('INCR', KEYS[1])
 redis.call('EXPIREAT', KEYS[1], ARGV[1])
-return 1
 """
 
 
@@ -78,14 +70,27 @@ def _key(day: date) -> str:
     return f"{_PREFIX}{day.isoformat()}"
 
 
-async def read_landing_documents(now: datetime) -> LandingDocuments:
-    day = now.astimezone(_MOSCOW).date()
+async def read_landing_documents(
+    now: datetime, *, start: datetime | None = None, end: datetime | None = None
+) -> LandingDocuments:
+    today = now.astimezone(_MOSCOW).date()
+    day = (end - timedelta(microseconds=1)).astimezone(_MOSCOW).date() if end is not None else today
     result = LandingDocuments(through_date=day)
     if not settings.LANDING_DOCUMENT_COUNTER_ENABLED:
         return result
+    first = today - timedelta(days=_RETENTION_DAYS - 1)
+    if start is not None:
+        local_start = start.astimezone(_MOSCOW)
+        if local_start.time() != time.min or (
+            end is not None and end < now and end.astimezone(_MOSCOW).time() != time.min
+        ):
+            return result  # These buckets cannot answer non-Moscow calendar boundaries.
+        first = max(first, local_start.date())
+    if day < first:
+        return result
     try:
         async with asyncio.timeout(0.25):
-            values = await _redis().mget([_key(day - timedelta(days=i)) for i in range(_RETENTION_DAYS)])
+            values = await _redis().mget([_key(day - timedelta(days=i)) for i in range((day - first).days + 1)])
         counts = [int(value) for value in values if value is not None]
         total = sum(counts)
         if counts and min(counts) > 0 and total <= 2**53 - 1:
@@ -117,18 +122,12 @@ class LandingDocumentSignalMiddleware:
             and not any(name in headers for name in ("origin", "cookie", "authorization", "transfer-encoding"))
             and headers.get("content-length", "0") == "0"
         ):
-            # A client timeout cannot retract queued bytes. Pass an absolute
-            # deadline, checked atomically by the co-located Redis before INCR.
-            received_us = time_ns() // 1_000
-            deadline_us = received_us + _WRITE_BUDGET_MS * 1_000
-            day = datetime.fromtimestamp(received_us // 1_000_000, _MOSCOW).date()
+            day = datetime.now(UTC).astimezone(_MOSCOW).date()
             expires = datetime.combine(day + timedelta(days=_RETENTION_DAYS), time.min, _MOSCOW)
-            status = 503
             try:
-                async with asyncio.timeout(_WRITE_BUDGET_MS / 1_000):
-                    admitted = await _redis().eval(_WRITE, 1, _key(day), int(expires.timestamp()), deadline_us)
-                if admitted == 1:
-                    status = 204
+                async with asyncio.timeout(0.25):
+                    await _redis().eval(_WRITE, 1, _key(day), int(expires.timestamp()))
+                status = 204
             except (RedisError, OSError, TimeoutError, ValueError):
-                pass
+                status = 503
         await Response(status_code=status, headers={"Cache-Control": "no-store"})(scope, receive, send)

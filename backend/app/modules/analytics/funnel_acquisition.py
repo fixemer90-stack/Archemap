@@ -2,9 +2,8 @@
 
 This is not a producer or consent policy. The trusted caller must admit only
 approved public observations, using a CSPRNG browser UUID (never a fingerprint
-or an account-derived ID). It must independently prove uninterrupted capture
-and pass the latest verified endpoint, or withhold coverage. After a known gap,
-stop using the old receipt and start a fresh epoch; do not extend an old proof.
+or an account-derived ID). The dashboard counts retained observations; it makes
+no claim of uninterrupted capture or complete traffic.
 
 Use a dedicated standalone volatile Redis (no AOF/RDB/backups or eviction),
 with restricted key access, no command/payload logging, aligned host clocks,
@@ -121,14 +120,20 @@ _COUNT = (
     + _BUCKET
     + """
 local lo, hi = tonumber(ARGV[5]), tonumber(ARGV[6])
+if ARGV[7] == 'retained' then
+    lo = math.max(lo, start, now - retention_days * day_us)
+    hi = math.min(hi, now)
+end
+if lo >= hi then return nil end
 if lo < start or lo < now - retention_days * day_us or hi > now then return nil end
+local lower, upper = string.format('%.0f', lo), '(' .. string.format('%.0f', hi)
 local remaining = cap
 local seen, distinct = {}, 0
 for day = math.floor(lo / day_us), math.floor((hi - 1) / day_us) do
     local key, _, count = check_bucket(day)
     if not key then return nil end
     if count > 0 then
-        local rows = redis.call('ZRANGEBYSCORE', key, ARGV[5], '(' .. ARGV[6], 'LIMIT', 0, remaining + 1)
+        local rows = redis.call('ZRANGEBYSCORE', key, lower, upper, 'LIMIT', 0, remaining + 1)
         if #rows > remaining then return nil end
         remaining = remaining - #rows
         for _, member in ipairs(rows) do
@@ -259,6 +264,21 @@ return redis.call('SET', ARGV[2], '1', 'NX', 'EX', ARGV[3]) and 1 or 0
             _COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, lo, hi, read_only=True
         )
 
+    async def count_retained(
+        self, epoch: AcquisitionEpoch, end: datetime, *, start: datetime | None = None
+    ) -> int | None:
+        """Deduplicate retained observations in all time or in the selected window."""
+        if not self._enabled:
+            return None
+        try:
+            lo, hi = _timestamp(start) if start is not None else 0, _timestamp(end)
+        except (ValueError, OverflowError):
+            return None
+        result = await self._eval(
+            _COUNT, epoch.token, _PREFIX, MAX_LOOKBACK.days, MAX_OBSERVATIONS, lo, hi, "retained", read_only=True
+        )
+        return result or None
+
 
 @cache
 def _read_client(url: str) -> Redis:
@@ -287,26 +307,12 @@ def configured_acquisition() -> tuple[AcquisitionStore, AcquisitionEpoch] | None
         return None
 
 
-async def read_unique_browsers(start: datetime, end: datetime) -> int | None:
+async def read_unique_browsers(end: datetime, *, start: datetime | None = None) -> int | None:
     """Overview adapter; never opens an epoch or writes observations."""
-    url = settings.BUSINESS_ACQUISITION_REDIS_URL
-    token = settings.BUSINESS_ACQUISITION_EPOCH_TOKEN
-    epoch_start = settings.BUSINESS_ACQUISITION_EPOCH_STARTED_AT
-    covered_through = settings.BUSINESS_ACQUISITION_COVERED_THROUGH
-    if (
-        not settings.BUSINESS_ACQUISITION_READ_ENABLED
-        or not url
-        or url in (settings.REDIS_URL, settings.LANDING_DOCUMENT_REDIS_URL)
-        or token is None
-        or not re.fullmatch(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", token)
-        or epoch_start is None
-        or covered_through is None
-    ):
+    if not settings.BUSINESS_ACQUISITION_READ_ENABLED:
         return None
-    try:
-        client = _read_client(url)
-    except (ValueError, RedisError):
+    configured = configured_acquisition()
+    if configured is None:
         return None
-    return await AcquisitionStore(client, enabled=True).count_distinct(
-        AcquisitionEpoch(token, epoch_start), start, end, covered_through=covered_through
-    )
+    store, epoch = configured
+    return await store.count_retained(epoch, end, start=start)

@@ -112,6 +112,16 @@ _ACCOUNTS_CREATED = _query(
 )
 
 
+_EARLIEST = _query(
+    """SELECT least(
+        (SELECT min(created_at) FROM users WHERE created_at < :as_of),
+        (SELECT min(occurred_at) FROM business_events WHERE occurred_at < :as_of AND created_at <= :as_of),
+        (SELECT min(paid_at) FROM payments WHERE paid_at < :as_of)
+    )""",
+    "as_of",
+)
+
+
 _EVENT_COUNTS = _query(
     """
     SELECT event_type, coalesce(details->>'registration_method', '') AS method, count(*) AS n
@@ -320,10 +330,14 @@ async def build_overview(
     if (from_date is None) != (to_date is None):
         raise ValueError("Provide both from_date and to_date")
     explicit = from_date is not None
-    start = from_date or today - timedelta(days=29)
     end = to_date or today + timedelta(days=1)
-    if not (1 <= (end - start).days <= 90 and start <= today and end <= today + timedelta(days=1)):
-        raise ValueError("Select a nonempty range of at most 90 days, no later than today")
+    if from_date is not None:
+        start = from_date
+        if not (start < end <= today + timedelta(days=1)):
+            raise ValueError("Select a nonempty range no later than today")
+    else:
+        earliest = (await db.execute(_EARLIEST, {"as_of": as_of})).scalar_one()
+        start = earliest.astimezone(zone).date() if earliest is not None else today
 
     def midnight(day: date) -> datetime:
         return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
@@ -342,6 +356,20 @@ async def build_overview(
             await db.execute(_ACCOUNTS_CREATED, {"window_from": window_from, "window_to": window_to})
         ).scalar_one(),
         activation_d7=Activation(cohort_from=cohort_start, cohort_to=cohort_end),
+    )
+    params = {"window_from": window_from, "window_to": window_to, "as_of": as_of}
+    counts = (await db.execute(_EVENT_COUNTS, params)).all() if enabled else []
+    by_type: dict[str, int] = {}
+    for row in counts:
+        by_type[row.event_type] = by_type.get(row.event_type, 0) + row.n
+    # Display recorded facts even in incomplete windows; only the
+    # complete-coverage branch may report a covered zero.
+    result.product_funnel = ProductFunnel(
+        registrations=by_type.get("registration_completed"),
+        charts_created=by_type.get("natal_chart_created"),
+        reports_ready=by_type.get("report_ready"),
+        reports_opened=by_type.get("report_opened"),
+        report_interactions=by_type.get("report_interaction"),
     )
     if not enabled or coverage_since is None or coverage_since.utcoffset() is None or coverage_since >= as_of:
         return result
@@ -391,21 +419,15 @@ async def build_overview(
         proven_active=active.active,
         status="partial" if active.unproven else "observed",
     )
-    # Window totals are not observed subtotals: do not turn missing history into
-    # zero or label a retained suffix as the requested full period.
+    # Keep certified totals separate from observed funnel counts.
     if not result.coverage.window_complete:
         return result
-    params = {"window_from": window_from, "window_to": window_to, "as_of": as_of}
-    counts = (await db.execute(_EVENT_COUNTS, params)).all()
     methods = {row.method: row.n for row in counts if row.event_type == "registration_completed"}
     result.registrations = Registrations(
         email=methods.get("email", 0),
         oauth=methods.get("oauth", 0),
         unknown=sum(n for method, n in methods.items() if method not in {"email", "oauth"}),
     )
-    by_type: dict[str, int] = {}
-    for row in counts:
-        by_type[row.event_type] = by_type.get(row.event_type, 0) + row.n
     result.product_funnel.registrations = by_type.get("registration_completed", 0)
     result.product_funnel.reports_ready = by_type.get("report_ready", 0)
     if chart_since is not None and chart_since.utcoffset() is not None and chart_since <= window_from:

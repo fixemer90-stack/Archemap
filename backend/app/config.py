@@ -58,7 +58,8 @@ class Settings(BaseSettings):
     STRIPE_PUBLISHABLE_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
 
-    # ── YooKassa ──────────────────────────────────────────────────────
+    # ── Checkout / YooKassa ───────────────────────────────────────────
+    CHECKOUT_ENABLED: bool = False
     YOOKASSA_SHOP_ID: str = ""
     YOOKASSA_SECRET_KEY: str = ""
     YOOKASSA_WEBHOOK_SECRET: str = ""
@@ -78,11 +79,12 @@ class Settings(BaseSettings):
     BUSINESS_ACQUISITION_REDIS_URL: str | None = None
     BUSINESS_ACQUISITION_EPOCH_TOKEN: str | None = None
     BUSINESS_ACQUISITION_EPOCH_STARTED_AT: AwareDatetime | None = None
-    BUSINESS_ACQUISITION_COVERED_THROUGH: AwareDatetime | None = None
+
     BUSINESS_NATAL_CHART_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_REPORT_OPENS_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_REPORT_INTERACTION_COVERAGE_SINCE: AwareDatetime | None = None
     BUSINESS_ALERTS_ENABLED: bool = False
+    BUSINESS_HERMES_NOTICE_FEED_ENABLED: bool = False
     YANDEX_METRICA_EXPORT_ENABLED: bool = False
 
     # ── OAuth / Yandex ID ──────────────────────────────────────────────

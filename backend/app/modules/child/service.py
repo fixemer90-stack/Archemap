@@ -210,15 +210,22 @@ async def accept_full_generation(
             child_profile_id=child_profile_id,
             questionnaire_session_id=questionnaire_session_id,
         )
-        result = await repository.create_generation_idempotently(
+        result = await repository.reuse_ordinary_generation(
             owner_user_id=owner_user_id,
             child_profile_id=child_profile_id,
-            parent_chart_id=lineage.parent_chart_id,
-            child_chart_version_id=lineage.child_chart_version_id,
-            questionnaire_session_id=lineage.questionnaire_session_id,
-            operation=ChildGenerationOperation.FULL_REPORT.value,
+            lineage=lineage,
             idempotency_key=idempotency_key,
         )
+        if result is None:
+            result = await repository.create_generation_idempotently(
+                owner_user_id=owner_user_id,
+                child_profile_id=child_profile_id,
+                parent_chart_id=lineage.parent_chart_id,
+                child_chart_version_id=lineage.child_chart_version_id,
+                questionnaire_session_id=lineage.questionnaire_session_id,
+                operation=ChildGenerationOperation.FULL_REPORT.value,
+                idempotency_key=idempotency_key,
+            )
     await session.commit()
 
     task_id = result.generation.celery_task_id

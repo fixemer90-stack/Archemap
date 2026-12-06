@@ -14,6 +14,7 @@ EXPECTED = {
     ("/child/questionnaires/{session_id}/complete", "POST"),
     ("/child/reports", "POST"),
     ("/child/generations/{generation_id}", "GET"),
+    ("/child/generations/{generation_id}/retry", "POST"),
     ("/child/reports/{report_id}", "GET"),
     ("/child/reports/{report_id}/sections", "GET"),
     ("/child/reports/{report_id}/versions", "GET"),

@@ -30,6 +30,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import BaseModel
+from app.infrastructure.database import Base
 from app.modules.astrotype_v2 import models as _astrotype_v2_models  # noqa: F401
 from app.modules.profiles import models as _profiles_models  # noqa: F401
 from app.modules.users import models as _users_models  # noqa: F401
@@ -637,6 +638,7 @@ class ChildGeneration(BaseModel):
     __tablename__ = "child_generations"
     __table_args__ = (
         UniqueConstraint("generation_id", name="uq_child_generations_generation"),
+        UniqueConstraint("owner_user_id", "generation_id", name="uq_child_generations_owner_generation"),
         UniqueConstraint("child_profile_id", "generation_id", name="uq_child_generations_profile_generation"),
         UniqueConstraint(
             "child_profile_id",
@@ -729,6 +731,25 @@ class ChildGeneration(BaseModel):
     last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     diagnostics: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     pending_publication: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+
+
+class ChildGenerationRequestAlias(Base):
+    """Internal replay metadata; retain no raw additional client request keys."""
+
+    __tablename__ = "child_generation_request_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_user_id", "generation_id"],
+            ["child_generations.owner_user_id", "child_generations.generation_id"],
+            name="fk_child_generation_request_aliases_owner_generation",
+            ondelete="CASCADE",
+        ),
+        Index("ix_child_generation_request_aliases_generation", "owner_user_id", "generation_id"),
+    )
+
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    idempotency_key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    generation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
 
 
 class ChildGenerationEvent(BaseModel):

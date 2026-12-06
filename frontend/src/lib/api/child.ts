@@ -1,6 +1,7 @@
 import { apiClient } from "@/lib/api-client";
 import type {
   ChildGeneration,
+  ChildGenerationStatus,
   ChildQuestionnaire,
   ChildRecord,
   ChildReport,
@@ -48,9 +49,16 @@ export const createChildReport = (
     method: "POST",
     body: { child_profile_id: childId, questionnaire_session_id: sessionId },
     headers: { "Idempotency-Key": key },
+    retryOnAuthFailure: false,
   });
 export const getChildGeneration = (generationId: string) =>
-  apiClient<ChildGeneration>(`${root}/generations/${id(generationId)}`);
+  apiClient<ChildGenerationStatus>(`${root}/generations/${id(generationId)}`);
+export const retryChildGeneration = (generationId: string, key: string) =>
+  apiClient<ChildGeneration>(`${root}/generations/${id(generationId)}/retry`, {
+    method: "POST",
+    headers: { "Idempotency-Key": key },
+    retryOnAuthFailure: false,
+  });
 export const getChildReport = (reportId: string) =>
   apiClient<ChildReport>(`${root}/reports/${id(reportId)}`);
 export const childPdfUrl = (reportId: string, snapshotId: string) =>

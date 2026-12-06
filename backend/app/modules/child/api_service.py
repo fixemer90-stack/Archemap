@@ -12,7 +12,7 @@ from typing import Any, Literal, cast
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import ColumnElement, and_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.child import api_schemas as schemas
@@ -23,7 +23,12 @@ from app.modules.child.chart_adapter import ChildChartInput, build_child_chart
 from app.modules.child.context_resolver import _AGE_ACTIONS, RESOLVER_VERSION
 from app.modules.child.questionnaire import questions_for_age_stage
 from app.modules.child.questionnaire_persistence import QuestionnaireCompletion, QuestionnaireDraft
-from app.modules.child.repository import ChildIdempotencyTargetMismatchError, ChildRepository
+from app.modules.child.repository import (
+    ChildGenerationLineage,
+    ChildIdempotencyTargetMismatchError,
+    ChildLineageMismatchError,
+    ChildRepository,
+)
 from app.modules.child.service import (
     ChildGenerationAccepted,
     ChildGenerationDispatcher,
@@ -31,6 +36,7 @@ from app.modules.child.service import (
     accept_age_update_generation,
     accept_narrative_retry_generation,
 )
+from app.modules.child.status import ChildGenerationOperation, ChildGenerationStatus
 from app.modules.profiles.models import PersonProfile
 
 # Own cache identity includes the complete birth-time policy in chart input hash.
@@ -226,6 +232,122 @@ async def patch_child(
     return child
 
 
+async def retry_generation(
+    db: AsyncSession,
+    *,
+    owner: UUID,
+    child_id: UUID,
+    generation_id: UUID,
+    key: str,
+    dispatcher: ChildGenerationDispatcher,
+) -> ChildGenerationAccepted:
+    """Accept a retry while the HTTP adapter holds its key and current-input fences."""
+    repo = ChildRepository(db)
+    retry_payload = {"retry_of_generation_id": str(generation_id)}
+    bindings = await repo.find_public_generation_key_bindings(owner_user_id=owner, idempotency_key=key)
+    for existing in bindings:
+        if (
+            existing.child_profile_id == child_id
+            and existing.operation == "full_report"
+            and existing.operation_payload == retry_payload
+            and existing.idempotency_key == key
+        ):
+            await db.commit()
+            return ChildGenerationAccepted(
+                existing.generation_id, existing.status, existing.report_id, False, existing.celery_task_id
+            )
+    if bindings:
+        raise ChildIdempotencyTargetMismatchError("Generation retry differs")
+
+    try:
+        lineage = await generation_retry_lineage(db, owner=owner, child_id=child_id, generation_id=generation_id)
+    except ChildLineageMismatchError as exc:
+        raise HTTPException(status_code=409, detail="Child generation inputs are no longer current") from exc
+    if lineage is None:
+        raise HTTPException(status_code=409, detail="Child generation is not eligible for retry")
+
+    result = await repo.create_generation_idempotently(
+        owner_user_id=owner,
+        child_profile_id=child_id,
+        parent_chart_id=lineage.parent_chart_id,
+        child_chart_version_id=lineage.child_chart_version_id,
+        questionnaire_session_id=lineage.questionnaire_session_id,
+        operation="full_report",
+        idempotency_key=key,
+        operation_payload=retry_payload,
+    )
+    await db.commit()
+    task_id = await _dispatch_accepted_generation(
+        db, repository=repo, generation_id=result.generation.generation_id, dispatcher=dispatcher
+    )
+    return ChildGenerationAccepted(
+        result.generation.generation_id, result.generation.status, result.generation.report_id, result.created, task_id
+    )
+
+
+def generation_retry_candidate() -> ColumnElement[bool]:
+    """Cheap necessary conditions; current lineage and canonical selection still decide eligibility."""
+    generation = models.ChildGeneration
+    return and_(
+        generation.operation == ChildGenerationOperation.FULL_REPORT.value,
+        generation.status == ChildGenerationStatus.FAILED.value,
+        generation.finished_at.is_not(None),
+        generation.source_report_id.is_(None),
+        generation.report_id.is_(None),
+        generation.questionnaire_session_id.is_not(None),
+    )
+
+
+async def generation_retry_lineage(
+    db: AsyncSession, *, owner: UUID, child_id: UUID, generation_id: UUID
+) -> ChildGenerationLineage | None:
+    """Read eligibility for a new key. The POST caller must hold all admission fences."""
+    generation = models.ChildGeneration
+    source = (
+        await db.execute(
+            select(
+                generation.parent_chart_id, generation.child_chart_version_id, generation.questionnaire_session_id
+            ).where(
+                generation.generation_id == generation_id,
+                generation.owner_user_id == owner,
+                generation.child_profile_id == child_id,
+                generation_retry_candidate(),
+            )
+        )
+    ).one_or_none()
+    if source is None:
+        return None
+
+    repo = ChildRepository(db)
+    lineage = await repo.resolve_current_generation_lineage(
+        owner_user_id=owner, child_profile_id=child_id, questionnaire_session_id=source.questionnaire_session_id
+    )
+    questionnaire = models.ChildQuestionnaireSession
+    latest_questionnaire_id = await db.scalar(
+        select(questionnaire.id)
+        .where(
+            questionnaire.child_profile_id == child_id,
+            questionnaire.owner_user_id == owner,
+            questionnaire.status == "completed",
+        )
+        .order_by(questionnaire.completed_at.desc(), questionnaire.id.desc())
+        .limit(1)
+    )
+    if (source.parent_chart_id, source.child_chart_version_id, source.questionnaire_session_id) != (
+        lineage.parent_chart_id,
+        lineage.child_chart_version_id,
+        latest_questionnaire_id,
+    ):
+        raise ChildLineageMismatchError("Child generation inputs are no longer current")
+
+    canonical = await repo.find_canonical_ordinary_generation(
+        owner_user_id=owner, child_profile_id=child_id, lineage=lineage
+    )
+    if canonical is None or canonical[0].generation_id != generation_id or not canonical[1]:
+        return None
+    return lineage
+
+
 async def regenerate(
     db: AsyncSession,
     *,
@@ -236,36 +358,25 @@ async def regenerate(
     key: str,
     dispatcher: ChildGenerationDispatcher,
 ) -> ChildGenerationAccepted:
-    # Serialize the public idempotency domain before resolving mutable defaults.
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"child-api-regenerate:{owner}:{key}"}
-    )
     operation = "full_report" if scope == "full_pair" else "narrative_retry"
     repo = ChildRepository(db)
-    if scope == "full_pair":
-        # Match POST /reports: owner/operation/key precedes child lineage. A
-        # correction takes lineage only, so it cannot invert this lock order.
-        await repo._lock_generation_idempotency(owner_user_id=owner, operation=operation, idempotency_key=key)
-    existing = await db.scalar(
-        select(models.ChildGeneration)
-        .where(
-            models.ChildGeneration.owner_user_id == owner,
-            models.ChildGeneration.operation.in_(["full_report", "narrative_retry"]),
-            models.ChildGeneration.idempotency_key == key,
-        )
-        .execution_options(populate_existing=True)
-    )
-    if existing is not None:
+    await repo.lock_public_generation_key(owner_user_id=owner, idempotency_key=key)
+    await repo._lock_child_lineage(child_id)
+    await owned_child_id(db, owner, child_id=child_id, resource="report", resource_id=report_id)
+    bindings = await repo.find_public_generation_key_bindings(owner_user_id=owner, idempotency_key=key)
+    for existing in bindings:
         if (
-            existing.child_profile_id != child_id
-            or existing.source_report_id != report_id
-            or existing.operation != operation
-            or existing.operation_payload.get("scope", "failed_sections") != scope
+            existing.child_profile_id == child_id
+            and existing.source_report_id == report_id
+            and existing.operation == operation
+            and existing.operation_payload.get("scope", "failed_sections") == scope
         ):
-            raise ChildIdempotencyTargetMismatchError("Regeneration retry differs")
-        return ChildGenerationAccepted(
-            existing.generation_id, existing.status, existing.report_id, False, existing.celery_task_id
-        )
+            await db.commit()
+            return ChildGenerationAccepted(
+                existing.generation_id, existing.status, existing.report_id, False, existing.celery_task_id
+            )
+    if bindings:
+        raise ChildIdempotencyTargetMismatchError("Regeneration retry differs")
     if scope != "full_pair":
         return await accept_narrative_retry_generation(
             db,
@@ -278,7 +389,6 @@ async def regenerate(
         )
     # Accepted replays above never reroute against current DOB/chart inputs.
     # Fresh defaults and acceptance commit share the correction/snapshot fence.
-    await repo._lock_child_lineage(child_id)
     questionnaire_id = await db.scalar(
         select(models.ChildQuestionnaireSession.id)
         .where(

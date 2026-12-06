@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -12,9 +13,10 @@ from math import isfinite
 from typing import Any, TypeVar, cast
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.config import settings
 from app.core.audit import AuditLog
@@ -1232,11 +1234,10 @@ class ChildRepository:
     ) -> ChildGenerationCreateResult | None:
         """Serialize acceptance and replay the immutable public target before defaults."""
 
-        await self._lock_generation_idempotency(
-            owner_user_id=owner_user_id,
-            operation=ChildGenerationOperation.FULL_REPORT.value,
-            idempotency_key=idempotency_key,
-        )
+        await self.lock_public_generation_key(owner_user_id=owner_user_id, idempotency_key=idempotency_key)
+        # Revalidate ownership/status after the fence used by archive and purge,
+        # including exact-key replays and aliases to already accepted jobs.
+        await self._lock_child_lineage(child_profile_id)
         child = await self._require_owned_child(
             child_profile_id=child_profile_id, owner_user_id=owner_user_id, fresh=True
         )
@@ -1251,27 +1252,148 @@ class ChildRepository:
         )
         if questionnaire_id is None:
             raise ChildLineageMismatchError("Generation questionnaire is unavailable")
-        existing = await self.session.scalar(
-            select(models.ChildGeneration)
+        bindings = await self.find_public_generation_key_bindings(
+            owner_user_id=owner_user_id, idempotency_key=idempotency_key
+        )
+        for existing in bindings:
+            if (
+                existing.operation == ChildGenerationOperation.FULL_REPORT.value
+                and existing.child_profile_id == child_profile_id
+                and existing.questionnaire_session_id == questionnaire_session_id
+                and existing.source_report_id is None
+                and (
+                    existing.operation_payload == {}
+                    or (
+                        existing.idempotency_key != idempotency_key
+                        and set(existing.operation_payload) == {"retry_of_generation_id"}
+                    )
+                )
+            ):
+                return ChildGenerationCreateResult(generation=existing, created=False)
+        if bindings:
+            raise ChildIdempotencyTargetMismatchError("Generation idempotency key was reused for another target")
+        return None
+
+    async def lock_public_generation_key(self, *, owner_user_id: UUID, idempotency_key: str) -> None:
+        """Share the full-report fence across ordinary, retry, and all regeneration scopes."""
+        await self._lock_generation_idempotency(
+            owner_user_id=owner_user_id,
+            operation=ChildGenerationOperation.FULL_REPORT.value,
+            idempotency_key=idempotency_key,
+        )
+
+    async def find_public_generation_key_bindings(
+        self, *, owner_user_id: UUID, idempotency_key: str
+    ) -> Sequence[models.ChildGeneration]:
+        generation = models.ChildGeneration
+        alias = models.ChildGenerationRequestAlias
+        key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        alias_target = (
+            select(alias.generation_id)
+            .where(alias.owner_user_id == owner_user_id, alias.idempotency_key_hash == key_hash)
+            .scalar_subquery()
+        )
+        statement = (
+            select(generation)
             .where(
-                models.ChildGeneration.owner_user_id == owner_user_id,
-                models.ChildGeneration.operation == ChildGenerationOperation.FULL_REPORT.value,
-                models.ChildGeneration.idempotency_key == idempotency_key,
+                generation.owner_user_id == owner_user_id,
+                generation.operation.in_(
+                    (ChildGenerationOperation.FULL_REPORT.value, ChildGenerationOperation.NARRATIVE_RETRY.value)
+                ),
+                or_(generation.idempotency_key == idempotency_key, generation.generation_id == alias_target),
             )
             .execution_options(populate_existing=True)
         )
-        if existing is None:
-            # Resolve new defaults under the shared correction/snapshot lock,
-            # always after the owner/operation/idempotency lock.
-            await self._lock_child_lineage(child_profile_id)
+        # Older writers could reuse a narrative key for ordinary acceptance.
+        # Retain exact-target replay for both rows rather than choosing an arbitrary binding.
+        return (await self.session.scalars(statement)).all()
+
+    async def find_canonical_ordinary_generation(
+        self, *, owner_user_id: UUID, child_profile_id: UUID, lineage: ChildGenerationLineage
+    ) -> tuple[models.ChildGeneration, bool] | None:
+        """Select the same compatible row for fresh ordinary keys and explicit retry."""
+        generation = models.ChildGeneration
+        successor = aliased(models.ChildGeneration)
+        retry_source = generation.operation_payload["retry_of_generation_id"].astext
+        is_explicit_retry = retry_source.is_not(None) & (
+            generation.operation_payload == func.jsonb_build_object("retry_of_generation_id", retry_source)
+        )
+        superseded = (
+            select(successor.id)
+            .where(
+                successor.owner_user_id == owner_user_id,
+                successor.child_profile_id == child_profile_id,
+                successor.operation == ChildGenerationOperation.FULL_REPORT.value,
+                successor.source_report_id.is_(None),
+                successor.parent_chart_id == lineage.parent_chart_id,
+                successor.child_chart_version_id == lineage.child_chart_version_id,
+                successor.questionnaire_session_id == lineage.questionnaire_session_id,
+                successor.operation_payload
+                == func.jsonb_build_object("retry_of_generation_id", generation.generation_id),
+            )
+            .exists()
+        )
+        has_report = or_(
+            generation.report_id.is_not(None),
+            select(models.ChildReport.id).where(models.ChildReport.generation_id == generation.generation_id).exists(),
+        )
+        failed = generation.status == ChildGenerationStatus.FAILED
+        retryable = failed & generation.finished_at.is_not(None) & ~has_report & ~superseded
+        result = await self.session.execute(
+            select(generation, retryable)
+            .where(
+                generation.owner_user_id == owner_user_id,
+                generation.child_profile_id == child_profile_id,
+                generation.operation == ChildGenerationOperation.FULL_REPORT.value,
+                generation.parent_chart_id == lineage.parent_chart_id,
+                generation.child_chart_version_id == lineage.child_chart_version_id,
+                generation.questionnaire_session_id == lineage.questionnaire_session_id,
+                generation.source_report_id.is_(None),
+                or_(generation.operation_payload == {}, is_explicit_retry),
+                # Ready and both failure states replay like in-flight work. A reload is not a retry.
+                generation.status.in_(
+                    FULL_ACTIVE_STATUSES
+                    | FULL_TERMINAL_STATUSES
+                    | {ChildGenerationStatus.QUEUED, ChildGenerationStatus.NARRATIVE_RETRY_WAITING}
+                ),
+            )
+            # Keep published/in-flight work ahead of pre-report failures. Then follow
+            # accepted retry chains; among legacy failures prefer those that can be retried.
+            .order_by(
+                case(
+                    (has_report, 0),
+                    (~failed, 1),
+                    (superseded, 6),
+                    (is_explicit_retry & retryable, 2),
+                    (is_explicit_retry, 3),
+                    (retryable, 4),
+                    else_=5,
+                ),
+                generation.created_at.desc(),
+                generation.generation_id.desc(),
+            )
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        return result.tuples().one_or_none()
+
+    async def reuse_ordinary_generation(
+        self, *, owner_user_id: UUID, child_profile_id: UUID, lineage: ChildGenerationLineage, idempotency_key: str
+    ) -> ChildGenerationCreateResult | None:
+        """Find and pin a fresh key under the caller's key and child-lineage transaction locks."""
+        canonical = await self.find_canonical_ordinary_generation(
+            owner_user_id=owner_user_id, child_profile_id=child_profile_id, lineage=lineage
+        )
+        if canonical is None:
             return None
-        if (
-            existing.child_profile_id,
-            existing.questionnaire_session_id,
-            existing.source_report_id,
-            existing.operation_payload,
-        ) != (child_profile_id, questionnaire_session_id, None, {}):
-            raise ChildIdempotencyTargetMismatchError("Generation idempotency key was reused for another target")
+        existing, _ = canonical
+        self.session.add(
+            models.ChildGenerationRequestAlias(
+                owner_user_id=owner_user_id,
+                idempotency_key_hash=hashlib.sha256(idempotency_key.encode()).hexdigest(),
+                generation_id=existing.generation_id,
+            )
+        )
         return ChildGenerationCreateResult(generation=existing, created=False)
 
     async def _lock_generation_idempotency(self, *, owner_user_id: UUID, operation: str, idempotency_key: str) -> None:
@@ -3612,6 +3734,7 @@ class ChildRepository:
         owner_user_id: UUID,
         child_profile_id: UUID,
     ) -> models.ChildProfile:
+        await self._lock_child_lineage(child_profile_id)
         archived = (
             await self.session.execute(
                 update(models.ChildProfile)
@@ -3634,9 +3757,11 @@ class ChildRepository:
         owner_user_id: UUID,
         child_profile_id: UUID,
     ) -> None:
+        await self._lock_child_lineage(child_profile_id)
         child = await self._require_owned_child(
             child_profile_id=child_profile_id,
             owner_user_id=owner_user_id,
+            fresh=True,
         )
         child.status = "deletion_pending"
         await self.session.flush()

@@ -543,6 +543,7 @@ async def test_every_route_access_matrix_and_denial_payload_load_order(
             503,
         ),
         ("GET", f"/generations/{generation.generation_id}", None, 200),
+        ("POST", f"/generations/{generation.generation_id}/retry", None, 503),
         ("GET", f"/reports/{result.report_id}", None, 200),
         ("GET", f"/reports/{result.report_id}/sections", None, 200),
         ("GET", f"/reports/{result.report_id}/versions", None, 200),
@@ -551,7 +552,7 @@ async def test_every_route_access_matrix_and_denial_payload_load_order(
         ("GET", f"/reports/{result.report_id}/age-snapshots", None, 200),
         ("GET", f"/reports/{result.report_id}/pdf", None, 200),
     ]
-    assert len(paths) == 17
+    assert len(paths) == 18
     paid = access in {"plus", "direct"}
     queries: list[str] = []
 

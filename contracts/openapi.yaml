@@ -1797,6 +1797,74 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChildErrorResponse'
           description: Service Unavailable
+  /v1/child/generations/{generation_id}/retry:
+    post:
+      tags:
+      - child
+      summary: Retry Child Generation
+      operationId: retry_generation_api_v1_child_generations__generation_id__retry_post
+      security:
+      - bearerAuth: []
+      - ChildCookieAuth: []
+      parameters:
+      - name: generation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Generation Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 120
+          title: Idempotency-Key
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildGenerationAcceptedResponse'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildErrorResponse'
+          description: Unauthorized
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildErrorResponse'
+          description: Payment Required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildErrorResponse'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildErrorResponse'
+          description: Conflict
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildErrorResponse'
+          description: Unprocessable Entity
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChildErrorResponse'
+          description: Service Unavailable
   /v1/child/reports/{report_id}:
     get:
       tags:
@@ -3152,6 +3220,10 @@ components:
             format: date-time
           - type: 'null'
           title: Next Retry At
+        can_retry:
+          type: boolean
+          title: Can Retry
+          description: Whether a new explicit retry is currently eligible, not same-key replay.
         poll_after_ms:
           type: integer
           title: Poll After Ms
@@ -3167,6 +3239,7 @@ components:
       - operation
       - error_code
       - next_retry_at
+      - can_retry
       title: GenerationResponse
     PatchChildRequest:
       properties:

@@ -287,7 +287,11 @@ export async function mockE22Child(
         generation_id: "generation-age",
         child_id: "child-a",
         report_id: "report-a",
+        source_report_id: "report-a",
         operation: "age_update",
+        error_code: null,
+        next_retry_at: null,
+        can_retry: false,
         status: options.ageFailure
           ? state.ageGenerationReads === 1
             ? "age_update_running"
@@ -301,6 +305,11 @@ export async function mockE22Child(
         child_id: "child-a",
         generation_id: "generation-a",
         report_id: "report-a",
+        source_report_id: null,
+        operation: "full_report",
+        error_code: null,
+        next_retry_at: null,
+        can_retry: false,
         status:
           state.generationReads === 1
             ? "deterministic_ready"

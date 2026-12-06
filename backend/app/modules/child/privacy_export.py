@@ -6,7 +6,7 @@ import json
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import Table, func, select
+from sqlalchemy import Table, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.child import models
@@ -30,6 +30,7 @@ CHILD_EXPORT_TABLES = cast(
         models.ChildReport.__table__,
         models.ChildReportAgeGuidance.__table__,
         models.ChildGeneration.__table__,
+        models.ChildGenerationRequestAlias.__table__,
         models.ChildGenerationEvent.__table__,
         models.ChildReportAssembly.__table__,
     ),
@@ -97,6 +98,20 @@ async def export_child_domain(session: AsyncSession, *, owner_user_id: UUID, chi
         for table in CHILD_EXPORT_TABLES:
             if table is root:
                 query = select(table).where(root.c.id == child_profile_id, root.c.owner_user_id == owner_user_id)
+            elif table is models.ChildGenerationRequestAlias.__table__:
+                query = (
+                    select(table)
+                    .join(
+                        generation,
+                        and_(
+                            table.c.generation_id == generation.c.generation_id,
+                            table.c.owner_user_id == generation.c.owner_user_id,
+                        ),
+                    )
+                    .where(
+                        generation.c.child_profile_id == child_profile_id, generation.c.owner_user_id == owner_user_id
+                    )
+                )
             elif table is models.ChildGenerationEvent.__table__:
                 query = (
                     select(table)
@@ -111,7 +126,7 @@ async def export_child_domain(session: AsyncSession, *, owner_user_id: UUID, chi
                     .join(root, table.c.child_profile_id == root.c.id)
                     .where(root.c.id == child_profile_id, root.c.owner_user_id == owner_user_id)
                 )
-            source = query.order_by(table.c.id).subquery()
+            source = query.order_by(*table.primary_key.columns).subquery()
             columns.append(
                 select(func.jsonb_agg(func.to_jsonb(source.table_valued()))).scalar_subquery().label(table.name)
             )

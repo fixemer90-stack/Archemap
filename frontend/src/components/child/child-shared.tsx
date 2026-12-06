@@ -23,7 +23,7 @@ export function ChildError({ error }: { error: unknown }) {
     <div role="alert" className="child-notice">
       <p>{childErrorCopy(error)}</p>
       {error instanceof ApiError && error.status === 401 && (
-        <Link href="/login">Войти снова</Link>
+        <Link href="/login?next=%2Fproducts%2Fchild">Войти снова</Link>
       )}
       {error instanceof ApiError && [402, 403].includes(error.status) && (
         <Link href="/subscriptions">Посмотреть Plus</Link>

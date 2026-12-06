@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "child_report_age_guidance",
     "child_generations",
     "child_generation_events",
+    "child_generation_request_aliases",
 }
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATION = ROOT / "alembic" / "versions" / "a2b3c4d5e6f7_add_child_report_foundation.py"
@@ -119,8 +120,18 @@ def test_orm_declares_isolated_child_entities_and_complete_lineage() -> None:
     )
 
     for table_name, model in mapped.items():
-        if table_name not in {"child_profiles", "child_generation_events"}:
+        if table_name not in {"child_profiles", "child_generation_events", "child_generation_request_aliases"}:
             assert "child_profile_id" in model.__table__.columns, table_name
+
+    aliases = cast(Table, models.ChildGenerationRequestAlias.__table__)
+    assert set(aliases.columns.keys()) == {"owner_user_id", "idempotency_key_hash", "generation_id"}
+    assert set(aliases.primary_key.columns.keys()) == {"owner_user_id", "idempotency_key_hash"}
+    (alias_lineage,) = aliases.foreign_key_constraints
+    assert alias_lineage.ondelete == "CASCADE"
+    assert {element.target_fullname for element in alias_lineage.elements} == {
+        "child_generations.owner_user_id",
+        "child_generations.generation_id",
+    }
 
     event = cast(Table, models.ChildGenerationEvent.__table__)
     assert {
@@ -207,7 +218,8 @@ def test_parent_style_version_migration_is_additive_and_has_fail_safe_downgrade(
 
 def test_child_foundation_migration_is_additive_reversible_and_legacy_safe() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
-    for table in EXPECTED_TABLES - {"child_report_assemblies", "child_generation_events"}:
+    later_tables = {"child_report_assemblies", "child_generation_events", "child_generation_request_aliases"}
+    for table in EXPECTED_TABLES - later_tables:
         assert table in source
 
     upgrade = source.split("def upgrade()", 1)[1].split("def downgrade()", 1)[0]

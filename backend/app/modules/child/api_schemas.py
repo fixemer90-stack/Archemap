@@ -193,6 +193,7 @@ class GenerationResponse(ChildGenerationAcceptedResponse):
     operation: str
     error_code: str | None
     next_retry_at: datetime | None
+    can_retry: bool = Field(description="Whether a new explicit retry is currently eligible, not same-key replay.")
     poll_after_ms: int = 2000
 
 

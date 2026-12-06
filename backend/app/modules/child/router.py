@@ -339,6 +339,35 @@ async def create_child_report(
     )
 
 
+@router.post("/generations/{generation_id}/retry", response_model=ChildGenerationAcceptedResponse, status_code=202)
+@child_access_operation("report_create")
+async def retry_generation(
+    generation_id: UUID, idempotency_key: IdempotencyKey, db: DB, current_user: Owner
+) -> ChildGenerationAcceptedResponse:
+    child_id = await api.owned_child_id(db, current_user, resource="generation", resource_id=generation_id)
+    repo = ChildRepository(db)
+    await repo.lock_public_generation_key(owner_user_id=current_user, idempotency_key=idempotency_key)
+    await repo._lock_child_lineage(child_id)
+    # Completion serializes on the questionnaire lock; current-draft creation
+    # already takes it after lineage. Check access again after all waits.
+    await ChildQuestionnaireRepository(db)._lock(child_id)
+    await guard(db, current_user, child_id=child_id, resource="generation", resource_id=generation_id, mutation=True)
+    accepted = await api.retry_generation(
+        db,
+        owner=current_user,
+        child_id=child_id,
+        generation_id=generation_id,
+        key=idempotency_key,
+        dispatcher=dispatch_child_generation,
+    )
+    return ChildGenerationAcceptedResponse(
+        generation_id=accepted.generation_id,
+        status=accepted.status,
+        report_id=accepted.report_id,
+        source_report_id=None,
+    )
+
+
 @router.get("/generations/{generation_id}", response_model=schemas.GenerationResponse)
 @child_access_operation("generation_status")
 async def generation_status(generation_id: UUID, db: DB, current_user: Owner) -> schemas.GenerationResponse:
@@ -360,10 +389,28 @@ async def generation_status(generation_id: UUID, db: DB, current_user: Owner) ->
                 models.ChildGeneration.operation,
                 models.ChildGeneration.last_error_code.label("error_code"),
                 models.ChildGeneration.next_retry_at,
-            ).where(models.ChildGeneration.generation_id == generation_id)
+                api.generation_retry_candidate().label("retry_candidate"),
+            ).where(
+                models.ChildGeneration.generation_id == generation_id,
+                models.ChildGeneration.owner_user_id == current_user,
+                models.ChildGeneration.child_profile_id == child_id,
+            )
         )
-    ).one()
-    return schemas.GenerationResponse(child_id=child_id, **dict(row._mapping))
+    ).one_or_none()
+    if row is None:
+        raise api.not_found()
+    data = dict(row._mapping)
+    can_retry = False
+    if data.pop("retry_candidate") and settings.CHILD_REPORT_ENABLED:
+        # Advisory at read time only; retry POST rechecks under its write fences.
+        try:
+            lineage = await api.generation_retry_lineage(
+                db, owner=current_user, child_id=child_id, generation_id=generation_id
+            )
+            can_retry = lineage is not None
+        except ChildLineageMismatchError:
+            pass
+    return schemas.GenerationResponse(child_id=child_id, can_retry=can_retry, **data)
 
 
 async def report_presentation(

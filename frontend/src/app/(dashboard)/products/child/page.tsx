@@ -6,17 +6,27 @@ import { listChildren } from "@/lib/api/child";
 import type { ChildRecord } from "@/types/child";
 import { ChildError, timeLabels } from "@/components/child/child-shared";
 import { ChildForm } from "@/components/child/child-form";
-import { ChildQuestionnairePanel } from "@/components/child/child-questionnaire";
+import {
+  ChildQuestionnairePanel,
+  childProgressHref,
+  resetChildRecoveryAfterEdit,
+} from "@/components/child/child-questionnaire";
+import { useAuthStore } from "@/stores/auth-store";
 import "@/components/child/child.css";
 
 export default function ChildProductPage() {
+  const accountId = useAuthStore((state) => state.user?.id);
+  return accountId ? (
+    <ChildProduct key={accountId} accountId={accountId} />
+  ) : null;
+}
+
+function ChildProduct({ accountId }: { accountId: string }) {
   const [children, setChildren] = useState<ChildRecord[]>([]);
   const [selected, setSelected] = useState<ChildRecord | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
-  const [resumeGeneration, setResumeGeneration] = useState<
-    string | undefined
-  >();
+  const [generations, setGenerations] = useState<Record<string, string>>({});
   const [form, setForm] = useState<"create" | "edit" | null>(null);
   const [readOnly, setReadOnly] = useState(false);
   const onProblem = useCallback((e: unknown) => {
@@ -29,6 +39,14 @@ export default function ChildProductPage() {
   }, []);
   const [busy, setBusy] = useState(false);
   const onBusy = useCallback((value: boolean) => setBusy(value), []);
+  const onAccepted = useCallback((childId: string, generationId: string) => {
+    setGenerations((current) => ({ ...current, [childId]: generationId }));
+    window.history.replaceState(
+      null,
+      "",
+      childProgressHref(childId, generationId),
+    );
+  }, []);
   useEffect(() => {
     let active = true;
     listChildren()
@@ -41,7 +59,8 @@ export default function ChildProductPage() {
           );
           if (initial) {
             setSelected(initial);
-            setResumeGeneration(params.get("generation_id") ?? undefined);
+            const generationId = params.get("generation_id");
+            if (generationId) setGenerations({ [initial.id]: generationId });
           }
         }
       })
@@ -97,8 +116,13 @@ export default function ChildProductPage() {
                 aria-pressed={selected?.id === child.id}
                 aria-label={`Выбрать ${child.display_name}`}
                 onClick={() => {
+                  if (selected?.id === child.id) return;
                   setSelected(child);
-                  setResumeGeneration(undefined);
+                  window.history.replaceState(
+                    null,
+                    "",
+                    childProgressHref(child.id, generations[child.id]),
+                  );
                 }}
               >
                 <span className="child-person-mark" aria-hidden="true">
@@ -130,12 +154,22 @@ export default function ChildProductPage() {
           child={form === "edit" ? (selected ?? undefined) : undefined}
           onCancel={() => setForm(null)}
           onSaved={(saved) => {
+            // The prior confirmation was for pre-correction inputs, even if
+            // the server returns the same questionnaire session after the edit.
+            if (form === "edit")
+              resetChildRecoveryAfterEdit(accountId, saved.id);
             setChildren((current) =>
               current.some((c) => c.id === saved.id)
                 ? current.map((c) => (c.id === saved.id ? saved : c))
                 : [...current, saved],
             );
             setSelected(saved);
+            setGenerations((current) => {
+              const next = { ...current };
+              delete next[saved.id];
+              return next;
+            });
+            window.history.replaceState(null, "", childProgressHref(saved.id));
             setForm(null);
           }}
         />
@@ -156,9 +190,11 @@ export default function ChildProductPage() {
           </div>
           <ChildQuestionnairePanel
             key={`${selected.id}:${selected.birth_time_confidence}`}
+            accountId={accountId}
             child={selected}
             onBusy={onBusy}
-            resumeGenerationId={resumeGeneration}
+            resumeGenerationId={generations[selected.id]}
+            onAccepted={onAccepted}
             onProblem={onProblem}
           />
         </>

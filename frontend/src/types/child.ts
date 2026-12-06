@@ -42,8 +42,20 @@ export interface ChildGeneration {
   child_id?: string;
   generation_id: string;
   report_id: string | null;
+  source_report_id?: string | null;
+  operation?: string;
+  error_code?: string | null;
   status: string;
   poll_after_ms?: number;
+  can_retry?: boolean;
+}
+export interface ChildGenerationStatus extends ChildGeneration {
+  child_id: string;
+  source_report_id: string | null;
+  operation: string;
+  error_code: string | null;
+  next_retry_at: string | null;
+  can_retry: boolean;
 }
 export interface ChildContentQuality {
   status: "ready" | "limited";

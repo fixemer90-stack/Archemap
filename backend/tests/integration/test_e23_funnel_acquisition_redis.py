@@ -199,7 +199,7 @@ async def test_requires_full_attested_elapsed_window(acquisition_redis: Redis) -
     assert await store.count_distinct(epoch, start.replace(tzinfo=None), end, covered_through=end) is None
 
 
-async def test_dashboard_reader_uses_only_dedicated_attested_store(
+async def test_dashboard_reader_updates_from_retained_observations_without_manual_dates(
     acquisition_redis: Redis, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.config import settings
@@ -216,18 +216,21 @@ async def test_dashboard_reader_uses_only_dedicated_attested_store(
     monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_REDIS_URL", f"unix://{endpoint}")
     monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_EPOCH_TOKEN", epoch.token)
     monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_EPOCH_STARTED_AT", epoch.started_at)
-    monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_COVERED_THROUGH", end)
     try:
-        assert await read_unique_browsers(epoch.started_at, end) is None
+        assert await read_unique_browsers(end) is None
         monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_READ_ENABLED", True)
         monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_REDIS_URL", None)
-        assert await read_unique_browsers(epoch.started_at, end) is None
+        assert await read_unique_browsers(end) is None
         monkeypatch.setattr(settings, "BUSINESS_ACQUISITION_REDIS_URL", f"unix://{endpoint}")
-        assert await read_unique_browsers(epoch.started_at, empty_end) == 0
-        assert await read_unique_browsers(epoch.started_at, end) == 1
-        assert await read_unique_browsers(epoch.started_at, end + timedelta(microseconds=1)) is None
+        assert await read_unique_browsers(empty_end) is None
+        assert await read_unique_browsers(end) == 1
+        assert await store.observe(epoch, str(uuid4()), admitted=True)
+        later = await _now(acquisition_redis)
+        assert await read_unique_browsers(later) == 2
+        assert await read_unique_browsers(later, start=end) == 1
+        assert await read_unique_browsers(end, start=end) is None
         assert await store.invalidate_epoch(epoch)
-        assert await read_unique_browsers(epoch.started_at, end) is None
+        assert await read_unique_browsers(end) is None
     finally:
         pool = funnel_acquisition._read_client(f"unix://{endpoint}")
         await pool.aclose()

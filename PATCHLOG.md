@@ -12,6 +12,34 @@ Append-only журнал изменений, фактически доставл
 - Статус `deployed` ставится только после readback production marker, health и профильных smoke-проверок.
 - Документационный коммит, добавляющий запись, не меняет SHA уже развёрнутого runtime.
 
+## 2026-12-07 · `4b0cd3e` · Child reader: убран разворот «Насколько уверенно это применять»
+
+- **Статус:** deployed (composite; только frontend)
+- **Окно:** `2026-12-07T21:38Z` → `2026-12-07T21:39Z`
+- **Runtime SHA:** `4b0cd3eb32f081f024059180b8625ad9e5f15e23`
+- **Предыдущий образ:** `sha256:9d1ecca45dd3ac61cddbfd61c78a763bcc55bfe34530a64eac55766350a16273` (rev `86417ce`)
+- **Новый образ:** `astrotype-e26-frontend:4b0cd3eb32f0` = `sha256:5c0f9dffd583f17c3cfd7954bbe0f5c861092d619a321813a20796096edce7c1`
+- **База:** без миграций
+- **Feature flags:** не менялись
+- **Backup:** не требовался
+
+### Изменено
+
+- В reader каждого раздела Child Report убран раскрывающийся блок «Насколько уверенно это применять» вместе с `confidence_note`.
+- Поле `confidence_note` остаётся в ответе API и сохранённых manifest: исторические отчёты и PDF не пересобираются.
+
+### Проверено
+
+- CI run [47919526032](https://github.com/fixemer90-stack/Archemap/actions/runs/47919526032): completed success.
+- E2E `e24-report-readers.spec.ts -g "Child: long text and disclosures"` — 7 passed (320–1440 px); раскрытие «Основания и ограничения» остаётся доступным с клавиатуры.
+- В собранном образе строка «Насколько уверенно» отсутствует; `https://astrotype.ru/`, `/login`, `/api/v1/health` — 200; frontend `Ready`, revision label `4b0cd3e`.
+
+### Rollback
+
+- `up -d --no-deps frontend` по той же цепочке Compose без `e26-frontend.json`; прежний образ `sha256:9d1ecca4…` сохранён.
+
+---
+
 ## 2026-12-07 · `ce7a9b3` · E26 Child narrative contract V6 на backend-сервисах
 
 - **Статус:** deployed (composite; только backend/worker/scheduler/refinement-monitor)

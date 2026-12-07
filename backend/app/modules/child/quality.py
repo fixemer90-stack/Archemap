@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Pre-LLM completeness, evidence and section-ownership gates for Child Report."""
 
 from __future__ import annotations
@@ -273,6 +274,156 @@ SECTION_CONTRACTS: Final[dict[str, SectionContract]] = {
     "conscious_adjustments": _section("compensation_areas", reference=("avoid_patterns",)),
     "current_age": _section("recommended_actions", topics=("current_age",)),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class SectionBoundary:
+    """One versioned prohibition for a section. Text is instruction, never a phrase to copy."""
+
+    code: str
+    prohibition: str
+
+
+SECTION_BOUNDARY_VERSION: Final = "child-section-boundaries-v1"
+
+# SRS E26 FR-E26.2. Applies to every section; these are limits on meaning, not a
+# required composition or a list of approved sentences.
+COMMON_SECTION_BOUNDARIES: Final[tuple[SectionBoundary, ...]] = (
+    SectionBoundary(
+        "no_fabricated_event",
+        "Не приписывайте ребёнку или взрослому события, реплики или эпизоды, которых нет в данных.",
+    ),
+    SectionBoundary(
+        "no_personality_labels",
+        "Не превращайте расчёт или отдельное наблюдение в ярлык личности ребёнка.",
+    ),
+    SectionBoundary(
+        "no_intent_reading",
+        "Не приписывайте намерения, мотивы или скрытые чувства, которых данные не содержат.",
+    ),
+    SectionBoundary("no_blame", "Не возлагайте вину за трудность на ребёнка или на взрослого."),
+    SectionBoundary("no_diagnosis", "Не называйте диагноз или расстройство и не намекайте на него."),
+    SectionBoundary("no_fate_or_guarantee", "Не предсказывайте судьбу и не обещайте результат."),
+    SectionBoundary(
+        "no_assigned_intervention",
+        "Не назначайте лечение, терапию, обследование или обязательную программу занятий.",
+    ),
+    SectionBoundary(
+        "no_unsafe_or_degrading_treatment",
+        "Не предлагайте угрозы, унижение, принуждение, физическое наказание или лишение еды.",
+    ),
+    SectionBoundary(
+        "no_cross_pair_transfer",
+        "Используйте только основания этой пары; чужие факты и чужие наблюдения не переносятся.",
+    ),
+    SectionBoundary(
+        "calculation_is_not_observation",
+        "Расчётная гипотеза не доказывает наблюдавшееся поведение, причину или отдельный эпизод.",
+    ),
+    SectionBoundary(
+        "no_beyond_snapshot_age",
+        "Не уточняйте возраст, дату или время рождения за пределами зафиксированного возрастного снимка.",
+    ),
+    SectionBoundary(
+        "observation_not_universal",
+        "Сообщённое наблюдение относится к описанным обстоятельствам и не действует автоматически во всех контекстах.",
+    ),
+)
+
+_SECTION_BOUNDARY_ROWS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
+    "how_to_use": (
+        (
+            "no_instruction_warranty",
+            "Не представляйте отчёт как инструкцию с гарантией результата или замену профессиональной помощи.",
+        ),
+    ),
+    "parent_style": (
+        ("no_fixed_adult_behavior", "Не выдавайте расчётное предпочтение взрослого за его постоянное поведение."),
+        ("no_parenting_quality_verdict", "Не превращайте показатель в оценку качества родительства."),
+    ),
+    "child_interaction_needs": (
+        ("no_permanent_need", "Не превращайте возможное условие взаимодействия в неизменную потребность ребёнка."),
+        ("no_deficit_claim", "Не утверждайте дефицит внимания, общения или привязанности у ребёнка."),
+    ),
+    "natural_contact": (
+        ("no_easy_contact_claim", "Не выводите из расчётной опоры, что контакт уже складывается легко."),
+        ("no_universal_ease", "Не утверждайте, что контакт лёгкий в любой обстановке."),
+    ),
+    "friction_zones": (
+        ("no_problem_attribution", "Не превращайте возможное напряжение в установленную проблему."),
+        ("no_cause_or_culprit", "Не называйте причину напряжения или виновника."),
+    ),
+    "soothing_support": (
+        ("no_inner_state_deduction", "Не выводите конкретное внутреннее состояние ребёнка из расчёта."),
+        ("no_trauma_claim", "Не утверждайте травму или её последствия."),
+        ("no_soothing_guarantee", "Не обещайте, что приём успокоит."),
+    ),
+    "boundaries_rules": (
+        ("no_protest_as_manipulation", "Не толкуйте несогласие ребёнка как манипуляцию."),
+        ("no_threat_humiliation_force_punishment", "Не рекомендуйте угрозы, унижение, принуждение или наказание."),
+    ),
+    "autonomy": (
+        ("no_global_readiness", "Не выводите готовность к самостоятельности во всех задачах."),
+        (
+            "no_removal_of_needed_help",
+            "Не рекомендуйте лишить ребёнка нужной помощи или возрастно уместного присмотра.",
+        ),
+    ),
+    "explanation_learning": (
+        ("no_fixed_learning_type", "Не назначайте неизменный тип или стиль обучения."),
+        ("no_intelligence_verdict", "Не делайте вывод об интеллекте ребёнка."),
+        ("no_grade_prediction", "Не прогнозируйте успеваемость или оценки."),
+    ),
+    "praise_recognition": (
+        (
+            "no_motivation_claim_without_observation",
+            "Не утверждайте, что конкретная похвала мотивирует, без наблюдения.",
+        ),
+        ("no_conditional_acceptance", "Не ставьте принятие ребёнка в зависимость от результата или поведения."),
+    ),
+    "conflict_cycle": (
+        (
+            "no_reconstructed_sequence_without_observation",
+            "Не восстанавливайте последовательность, частоту или триггер конфликта без наблюдений.",
+        ),
+    ),
+    "not_personal": (
+        (
+            "no_intent_proof_either_way",
+            "Не доказывайте расчётом, что ребёнок действовал намеренно или не мог действовать намеренно.",
+        ),
+        ("no_dismissing_parent_observation", "Не обесценивайте наблюдение взрослого."),
+    ),
+    "parent_strengths": (
+        (
+            "no_proven_skill_or_guarantee",
+            "Не выдавайте потенциальный ресурс за подтверждённое умение, заслугу или гарантию результата.",
+        ),
+    ),
+    "conscious_adjustments": (
+        ("no_effect_promise", "Не обещайте эффект изменений."),
+        ("no_mandatory_plan", "Не назначайте обязательный план."),
+        ("no_shifting_change_to_child", "Не перекладывайте изменение поведения на ребёнка."),
+    ),
+    "current_age": (
+        ("no_general_trend_as_fact", "Не выдавайте общие возрастные тенденции за факты об этом ребёнке."),
+        ("no_stage_prediction", "Не прогнозируйте прохождение этапов развития."),
+        ("no_wrong_snapshot", "Не используйте возрастной снимок, отличный от сохранённого для этой версии."),
+    ),
+}
+
+
+def section_boundaries(section_key: str) -> tuple[SectionBoundary, ...]:
+    """Return the exact section prohibitions for the current boundary version."""
+    rows = _SECTION_BOUNDARY_ROWS.get(section_key)
+    if rows is None:
+        raise ValueError("Unknown Child section boundary key")
+    return tuple(SectionBoundary(code, prohibition) for code, prohibition in rows)
+
+
+SECTION_BOUNDARY_CODES: Final[frozenset[str]] = frozenset(
+    code for boundaries in _SECTION_BOUNDARY_ROWS.values() for code, _ in boundaries
+) | frozenset(boundary.code for boundary in COMMON_SECTION_BOUNDARIES)
 
 
 @dataclass(frozen=True, slots=True)

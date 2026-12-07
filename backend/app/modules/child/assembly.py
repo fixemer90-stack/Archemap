@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -35,10 +35,14 @@ from app.modules.child.narrative import (
 )
 from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_prompt
 
+if TYPE_CHECKING:
+    from app.modules.child.narrative_v6 import ChildSegmentOutputV3
+
 _USAGE_INPUT_VERSIONS = {
     "child_section_render_input_v3",
     "child_section_render_input_v4",
     "child_section_render_input_v5",
+    "child_section_render_input_v6",
 }
 _OMISSION_DIAGNOSTIC_KEYS = {
     "provider",
@@ -297,7 +301,7 @@ def _verify_generation_metadata(
 
 def _validate_ready_output(
     *, row: models.ChildSegmentGeneration, section_input: ChildSectionRenderInput, guidance_facts: ChildGuidanceFacts
-) -> ChildSegmentOutput | ChildSegmentOutputV2:
+) -> ChildSegmentOutput | ChildSegmentOutputV2 | ChildSegmentOutputV3:
     if not section_input.owned_facts:
         raise ChildNarrativeValidationError("empty section cannot be ready")
     if not isinstance(row.diagnostics, Mapping):
@@ -305,13 +309,18 @@ def _validate_ready_output(
     raw_output = row.diagnostics.get("output")
     if not isinstance(raw_output, dict):
         raise ChildNarrativeValidationError("ready segment lacks structured output")
+    output_model: type[ChildSegmentOutput] | type[ChildSegmentOutputV2] | type[ChildSegmentOutputV3]
+    if section_input.contract_version == "child_section_render_input_v6":
+        from app.modules.child.narrative_v6 import ChildSegmentOutputV3
+
+        output_model = ChildSegmentOutputV3
+    elif section_input.contract_version in {"child_section_render_input_v4", "child_section_render_input_v5"}:
+        output_model = ChildSegmentOutputV2
+    else:
+        output_model = ChildSegmentOutput
     try:
         output = validate_segment_output(
-            output=(
-                ChildSegmentOutputV2
-                if section_input.contract_version in {"child_section_render_input_v4", "child_section_render_input_v5"}
-                else ChildSegmentOutput
-            ).model_validate(raw_output),
+            output=output_model.model_validate(raw_output),
             section_input=section_input,
             guidance_facts=guidance_facts,
         )
@@ -351,7 +360,12 @@ def assess_child_report_quality(
             if normalized:
                 owners.setdefault(normalized, set()).add(key)
     repeated = set().union(*(keys for keys in owners.values() if len(keys) > 1))
-    if contract_version in {"child_report_narrative_v3", "child_report_narrative_v4", "child_report_narrative_v5"}:
+    if contract_version in {
+        "child_report_narrative_v3",
+        "child_report_narrative_v4",
+        "child_report_narrative_v5",
+        "child_report_narrative_v6",
+    }:
         from app.modules.child.content_quality import repeated_content_scopes
 
         repeated.update(repeated_content_scopes(sections))
@@ -496,6 +510,7 @@ def assemble_child_report_payload(
         "child-section-prompt-v3": "child_report_narrative_v3",
         "child-section-prompt-v4": "child_report_narrative_v4",
         "child-section-prompt-v5": "child_report_narrative_v5",
+        "child-section-prompt-v6": "child_report_narrative_v6",
     }[selected_prompt_version]
     return {
         **(

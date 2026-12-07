@@ -17,6 +17,7 @@ from app.modules.child import models
 from app.modules.child.assembly import assemble_child_report_payload
 from app.modules.child.guidance_facts import ChildGuidanceFacts, ChildGuidanceFactsRepository
 from app.modules.child.narrative import (
+    CURRENT_CHILD_PROMPT_VERSION,
     ChildSegmentProvider,
     ChildTemplateRejectedError,
     DisabledChildSegmentProvider,
@@ -71,9 +72,13 @@ class ChildGenerationRunResult:
 
 def _full_generation_prompt_version(facts: ChildGuidanceFacts) -> str:
     # A resumed full generation may already own immutable V3 Guidance Facts.
-    # Their latest compatible citation envelope is V4, never the new V5 content.
+    # Their latest compatible citation envelope is V4, never the new content.
     if facts.contract_version == "child-guidance-facts-v3":
         return "child-section-prompt-v4"
+    if facts.contract_version == "child-guidance-facts-v4":
+        # New generations use the E26 free-narrative contract; historical
+        # reports keep their stored V5 prompt version and are never rewritten.
+        return CURRENT_CHILD_PROMPT_VERSION
     return prompt_version_for_input(build_child_section_inputs(facts)[0])
 
 
@@ -480,7 +485,8 @@ async def accept_narrative_retry_generation(
             "guidance_input_hash": _guidance_facts_input_hash(facts_row),
             **(
                 {"narrative_prompt_version": source_report.prompt_version}
-                if source_report.prompt_version in {"child-section-prompt-v4", "child-section-prompt-v5"}
+                if source_report.prompt_version
+                in {"child-section-prompt-v4", "child-section-prompt-v5", "child-section-prompt-v6"}
                 else {}
             ),
             "failed_section_pins": failed_section_pins,
@@ -904,7 +910,7 @@ async def run_claimed_narrative_retry(
         if report is None or facts_row is None:
             raise RuntimeError("Pinned narrative source lineage is unavailable")
         if (
-            report.prompt_version in {"child-section-prompt-v4", "child-section-prompt-v5"}
+            report.prompt_version in {"child-section-prompt-v4", "child-section-prompt-v5", "child-section-prompt-v6"}
             or "narrative_prompt_version" in payload
         ) and payload.get("narrative_prompt_version") != report.prompt_version:
             raise RuntimeError("Pinned narrative prompt version is corrupt")

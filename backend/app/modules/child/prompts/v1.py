@@ -31,6 +31,10 @@ SECTION_METADATA: Final[dict[str, tuple[str, str]]] = {
 def build_child_section_prompt(section_input: ChildSectionRenderInput) -> str:
     """Build one bounded prompt without raw chart, answers, or PII."""
 
+    if section_input.contract_version == "child_section_render_input_v6":
+        from app.modules.child.narrative_v6 import ChildSectionRenderInputV6, build_prompt_v6
+
+        return build_prompt_v6(ChildSectionRenderInputV6.model_validate(section_input.model_dump()))
     if section_input.contract_version == "child_section_render_input_v5":
         from app.modules.child.prompts.v5 import build_child_section_prompt_v5
 

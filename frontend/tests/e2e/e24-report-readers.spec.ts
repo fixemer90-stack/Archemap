@@ -183,7 +183,7 @@ for (const width of widths) {
         await body.evaluate((el) => el.clientWidth),
       );
       const details = page
-        .getByText("Насколько уверенно это применять", { exact: true })
+        .getByText("Основания и ограничения", { exact: true })
         .first();
       await details.focus();
       await page.keyboard.press("Enter");

@@ -305,10 +305,6 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
                   </ul>
                 </div>
               )}
-              <details>
-                <summary>Насколько уверенно это применять</summary>
-                <p className="child-muted">{section.confidence_note}</p>
-              </details>
             </section>
           ))}
           <section className={`child-panel ${styles.childPanel}`}>

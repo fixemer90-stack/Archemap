@@ -275,8 +275,8 @@ class StructuredChildProvider(Protocol):
         *,
         prompt: str,
         narrative_input: Any,
-        schema: type[ChildSegmentOutput] | type[ChildProviderOutputV2] | type[ChildProviderOutputV3],
-    ) -> ChildSegmentOutput | ChildProviderOutputV2 | ChildProviderOutputV3: ...
+        schema: type[ChildSegmentOutput] | type[ChildProviderOutputV2],
+    ) -> ChildSegmentOutput | ChildProviderOutputV2: ...
 
 
 class StructuredChildSegmentProviderAdapter:
@@ -296,7 +296,7 @@ class StructuredChildSegmentProviderAdapter:
         response = await self._provider.generate_structured(
             prompt=prompt,
             narrative_input=cast(Any, section_input),
-            schema=provider_output_schema(section_input),
+            schema=cast(Any, provider_output_schema(section_input)),
         )
         return response.model_dump(mode="json")
 

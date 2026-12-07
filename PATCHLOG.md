@@ -12,6 +12,46 @@ Append-only журнал изменений, фактически доставл
 - Статус `deployed` ставится только после readback production marker, health и профильных smoke-проверок.
 - Документационный коммит, добавляющий запись, не меняет SHA уже развёрнутого runtime.
 
+## 2026-12-07 · `ce7a9b3` · E26 Child narrative contract V6 на backend-сервисах
+
+- **Статус:** deployed (composite; только backend/worker/scheduler/refinement-monitor)
+- **Окно:** `2026-12-07T18:57Z` → `2026-12-07T19:02Z`
+- **Runtime SHA:** `ce7a9b33c8b4670bd00c5d533797f0141a4c072f` (label `org.opencontainers.image.revision` на четырёх контейнерах)
+- **Предыдущие образы:** backend `sha256:3c8390b75235840a4b146f9fb5ab0b7819d59153ed3ab4aad198afbf6fb510d8`; worker/scheduler/refinement-monitor `sha256:8df5bf227f3b0976a2516656ee3c4d6b2c257abe83963be395b74b5fdc414607`
+- **Новый образ:** `astrotype-e26-backend:ce7a9b33c8b4` = `sha256:bd6b259130ffc088ca72885381eab1078f575694a3ddb36c132d8ef95d542e12`
+- **База:** без миграций (Alembic head не менялся)
+- **Feature flags:** не менялись
+- **Backup:** не требовался (схема не менялась)
+- **Маркеры:** `/opt/astrotype/.deploy-sha` и `.deploy-source-tree` не менялись: выложен не весь стек, frontend/postgres/redis/caddy не обновлялись.
+
+### Добавлено
+
+- Контракт `child_section_render_input_v6` → `child-section-prompt-v6` → `child_segment_output_v3` → `child_report_narrative_v6` для новых генераций Child Report.
+- Версионированные предметные запреты разделов `child-section-boundaries-v1` и типизированные основания (`observation`, `calculation`, `age_context`, `adult_action`, `risk`, `data_state`).
+- Детерминированная смысловая приёмка: объявленность утверждений, происхождение оснований, сохранение неопределённости, запреты разделов; отклонённый текст не сохраняется.
+
+### Изменено / исправлено
+
+- Новая генерация на `child-guidance-facts-v4` выпускает V6; исторические отчёты читаются по сохранённому `prompt_version` (V5 и старше).
+- Ужесточён `medical_advice`: «дайте ребёнку лекарство» теперь распознаётся (суффикс слова).
+
+### Проверено
+
+- CI run [47892106108](https://github.com/fixemer90-stack/Archemap/actions/runs/47892106108) на `ce7a9b3`: completed success.
+- До выкладки: полный `tests/unit/test_child` — 780 passed; целевые integration-файлы (`content_versions`, `presentation_pdf`, `citation_contract_v4`) — 9 passed на одноразовой локальной PostgreSQL 16.
+- После выкладки: `backend healthy`, `/api/v1/health` → `{"status":"ok","database":"ok","redis":"ok"}`; публично `https://astrotype.ru/api/v1/health` 200, Child-эндпоинт без сессии 401, главная 200.
+- В контейнерах: `CURRENT_CHILD_PROMPT_VERSION = child-section-prompt-v6`, `SECTION_BOUNDARY_VERSION = child-section-boundaries-v1`; worker `celery ready`, scheduler beat запущен.
+- Новую генерацию и платный провайдер не запускали; редакционная приёмка человеком остаётся открытой.
+
+### Rollback
+
+- Повторить `up -d --no-deps` с теми же цепочками Compose без последнего override:
+  - backend: `docker-compose.prod.yml` + `recovery.compose.json` + s05 `on.compose.json` + `next-0.json` + acquisition `capture.json` + coverage.json + retained `backend.json` + R01 `apply.json`;
+  - worker/scheduler/refinement-monitor: `docker-compose.prod.yml` + `recovery-evidence/e23/a70372a/candidate.compose.json` + `next-1.json`.
+- Прежние образы сохранены: backend `3c8390b7…`, остальные `8df5bf22…`.
+
+---
+
 ## Шаблон
 
 ```markdown

@@ -11,3 +11,5 @@
 - [x] Отказ смысловой проверки не раскрывает отклонённый текст в ответах, preview, fallback, экспорте или логах. Подтверждена изоляция между детьми и между владельцами. Диагностика хранит только ограниченный код; lineage-проверки presentation/access не ослаблены.
 
 Проверено: `backend/tests/unit/test_child/test_narrative_v6.py`, существующие `test_child_presentation_contract.py`, `test_child_citation_contract_v4.py`, `test_citation_contract_v4.py`, `test_r02_template_safety.py`.
+
+Выложено 2026-12-07: образ `sha256:bd6b2591…` (`ce7a9b3`) на backend/worker/scheduler/refinement-monitor, health `ok`, worker `celery ready`; frontend и БД не менялись. Детали и откат — в [PATCHLOG](../../../PATCHLOG.md).

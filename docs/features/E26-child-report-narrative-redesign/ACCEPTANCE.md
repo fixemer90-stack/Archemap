@@ -46,7 +46,8 @@ cd backend
 - `test_narrative_v6.py`: 15 проверок, все прошли.
 - `test_e26_editorial_acceptance.py`: 3 проверки, все прошли.
 - Полный `tests/unit/test_child`: 780 проверок, все прошли (включая 15 контрактных и 3 редакционных проверки E26).
-- Integration-набор (PostgreSQL/Redis) в этом окружении не запускался: контейнеры не подняты.
+- Integration-набор: целевые файлы `test_child_content_versions.py`, `test_child_presentation_pdf.py`, `test_child_citation_contract_v4.py` — 9 проверок, все прошли на одноразовой локальной PostgreSQL 16; полный integration-джоба CI run [47892106108](https://github.com/fixemer90-stack/Archemap/actions/runs/47892106108) — success.
+- Выкладка 2026-12-07: backend/worker/scheduler/refinement-monitor на образе `ce7a9b3`; health `ok`, worker `celery ready`, scheduler beat запущен, публичный health 200, Child без сессии 401.
 - Реальный провайдер не вызывался; платный/live-прогон не выполнялся и требует отдельного разрешения.
 
 ## Что осталось для человека-редактора

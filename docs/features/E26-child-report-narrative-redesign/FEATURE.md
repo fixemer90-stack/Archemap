@@ -42,6 +42,8 @@
 
 2026-12-07 образ `sha256:bd6b2591…` (`ce7a9b3`) выложен на backend, worker, scheduler и refinement-monitor. Проверено: backend `healthy`, `/api/v1/health` → `status/database/redis ok`, публично health 200, Child без сессии 401, worker `celery ready`, scheduler beat запущен. Frontend, PostgreSQL, Redis и Caddy не менялись; маркеры `/opt/astrotype/.deploy-sha` не сдвигались, потому что выложен не весь стек. Детали и откат — в [PATCHLOG](../../../PATCHLOG.md).
 
+При первой проверке создания отчёта обнаружен 500: код ожидал таблицу `child_generation_request_aliases`, а прод находился на предыдущей ревизии. После backup (2,9 МБ, SHA-256 в PATCHLOG) применена миграция `e23s11a001 → e22r050001`; чтение replay/lineage повторно проверено без ошибок. Собственных миграций E26 нет.
+
 ## Решения и открытые вопросы
 
 ### Решения

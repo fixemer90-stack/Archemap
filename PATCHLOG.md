@@ -19,9 +19,9 @@ Append-only журнал изменений, фактически доставл
 - **Runtime SHA:** `ce7a9b33c8b4670bd00c5d533797f0141a4c072f` (label `org.opencontainers.image.revision` на четырёх контейнерах)
 - **Предыдущие образы:** backend `sha256:3c8390b75235840a4b146f9fb5ab0b7819d59153ed3ab4aad198afbf6fb510d8`; worker/scheduler/refinement-monitor `sha256:8df5bf227f3b0976a2516656ee3c4d6b2c257abe83963be395b74b5fdc414607`
 - **Новый образ:** `astrotype-e26-backend:ce7a9b33c8b4` = `sha256:bd6b259130ffc088ca72885381eab1078f575694a3ddb36c132d8ef95d542e12`
-- **База:** без миграций (Alembic head не менялся)
+- **База:** `e23s11a001` → `e22r050001` (применена ранее не выложенная миграция E22-R05 `child_generation_request_aliases`; собственных миграций E26 нет)
 - **Feature flags:** не менялись
-- **Backup:** не требовался (схема не менялась)
+- **Backup:** `/root/astrotype-pre-e26-alias-20261207T205150Z.dump`, 2 905 968 Б, SHA-256 `3db1fe02dc8b5bcfb419aa8551ccdb73a0d8254cdbeb7e4d93a058e4b9c09fe5`
 - **Маркеры:** `/opt/astrotype/.deploy-sha` и `.deploy-source-tree` не менялись: выложен не весь стек, frontend/postgres/redis/caddy не обновлялись.
 
 ### Добавлено
@@ -34,6 +34,7 @@ Append-only журнал изменений, фактически доставл
 
 - Новая генерация на `child-guidance-facts-v4` выпускает V6; исторические отчёты читаются по сохранённому `prompt_version` (V5 и старше).
 - Ужесточён `medical_advice`: «дайте ребёнку лекарство» теперь распознаётся (суффикс слова).
+- Исправлена регрессия выкладки: первый вариант релиза не применял ожидаемую кодом миграцию E22-R05, из-за чего `POST /api/v1/child/reports` отвечал 500 на `child_generation_request_aliases does not exist`. Миграция применена после backup; чтение replay/lineage проверено повторно.
 
 ### Проверено
 

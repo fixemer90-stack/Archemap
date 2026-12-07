@@ -13,6 +13,7 @@ from tests.unit.test_child.test_content_v2 import _middle_facts
 
 from app.modules.child import models
 from app.modules.child.assembly import assemble_child_report_payload
+from app.modules.child.guidance_facts import ChildGuidanceFacts
 from app.modules.child.narrative import (
     ChildNarrativeValidationError,
     build_child_section_inputs,
@@ -43,7 +44,7 @@ from app.modules.child.quality import (
 )
 
 
-def _facts():
+def _facts() -> ChildGuidanceFacts:
     return _middle_facts(contract_version="child-guidance-facts-v4")
 
 
@@ -104,9 +105,11 @@ def test_every_section_has_versioned_prohibitions_and_no_required_composition() 
 
 def test_projection_is_typed_and_carries_no_lineage_identifiers() -> None:
     facts = _facts()
-    inputs = build_inputs_v6(facts)
+    inputs = [ChildSectionRenderInputV6.model_validate(item.model_dump()) for item in build_inputs_v6(facts)]
     assert [item.contract_version for item in inputs] == [INPUT_VERSION_V6] * len(inputs)
-    assert inputs == build_inputs_v6(facts)  # deterministic, stable hash source
+    assert inputs == [
+        ChildSectionRenderInputV6.model_validate(item.model_dump()) for item in build_inputs_v6(facts)
+    ]  # deterministic, stable hash source
     dumped = " ".join(item.model_dump_json() for item in inputs)
     assert re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", dumped) is None
     assert "raw_chart" not in dumped and "raw_answers" not in dumped and "birth_time" not in dumped
@@ -152,9 +155,11 @@ def test_two_correct_texts_with_different_composition_pass(strategy: str) -> Non
                 "conditional": True,
             }
         ]
-    result = validate_v6_output(output=_output(section, claims), section_input=section)
+    output = _output(section, claims)
+    result = validate_v6_output(output=output, section_input=section)
     assert result.contract_version == OUTPUT_VERSION_V3
-    assert result.cited_fact_ids == list(dict.fromkeys(claim["fact_ids"][0] for claim in claims))
+    expected = list(dict.fromkeys(fact_id for claim in output.claims for fact_id in claim.fact_ids))
+    assert result.cited_fact_ids == expected
     assert set(result.cited_fact_ids) <= set(section.allowed_fact_ids)
 
 

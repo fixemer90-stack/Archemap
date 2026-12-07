@@ -85,7 +85,7 @@ Product report features:
 - `E20` — [Safe retirement of legacy Career v1](./E20-legacy-career-retirement/FEATURE.md) ([workflow](./E20-legacy-career-retirement/WORKFLOW.md), [SRS](../SRS/SRS-E20-legacy-career-retirement.md))
 - `E22` — [Astrotype Child Report](./E22-child-report/FEATURE.md) ([design](../design/astrotype_child_report_workflow%20%281%29.md), [workflow](./E22-child-report/WORKFLOW.md), [API](./E22-child-report/API.md), [SRS](../SRS/SRS-E22-child-report.md), [план исправлений](./E22-child-report/REMEDIATION-PLAN.md))
 - `E25` — [«Ромашка» загрузки и широкая вёрстка базового отчёта](./E25-self-report-text-loading/FEATURE.md); выложено и проверено на проде.
-- `E26` — [Переработка содержания Child Report](./E26-child-report-narrative-redesign/FEATURE.md) ([SRS](../SRS/SRS-E26-child-report-narrative-redesign.md)); запланировано.
+- `E26` — [Переработка содержания Child Report](./E26-child-report-narrative-redesign/FEATURE.md) ([SRS](../SRS/SRS-E26-child-report-narrative-redesign.md), [приёмка](./E26-child-report-narrative-redesign/ACCEPTANCE.md)); реализовано локально, редакционная приёмка и выкладка отдельно.
 
 Cross-cutting frontend features:
 

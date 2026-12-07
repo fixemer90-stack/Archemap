@@ -32,7 +32,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("_setup_database")]
 
 
 @pytest.mark.parametrize(
-    "prompt_version", ["child-section-prompt-v3", "child-section-prompt-v4", "child-section-prompt-v5"]
+    "prompt_version", ["child-section-prompt-v3", "child-section-prompt-v4", "child-section-prompt-v6"]
 )
 async def test_persisted_failed_praise_retry_keeps_version_diagnostics_and_api_pdf(
     db_session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, prompt_version: str
@@ -56,7 +56,7 @@ async def test_persisted_failed_praise_retry_keeps_version_diagnostics_and_api_p
 
     initial_provider = RedundantCitationProvider()
     with monkeypatch.context() as historical:
-        if not prompt_version.endswith("v5"):
+        if prompt_version != "child-section-prompt-v6":
             historical.setattr(
                 "app.modules.child.guidance_facts.CURRENT_GUIDANCE_FACTS_CONTRACT_VERSION", "child-guidance-facts-v3"
             )
@@ -85,7 +85,7 @@ async def test_persisted_failed_praise_retry_keeps_version_diagnostics_and_api_p
         select(models.ChildGuidanceFacts).where(models.ChildGuidanceFacts.generation_id == generation.generation_id)
     )
     assert facts is not None and facts.contract_version == (
-        "child-guidance-facts-v4" if prompt_version.endswith("v5") else "child-guidance-facts-v3"
+        "child-guidance-facts-v4" if prompt_version.endswith(("v5", "v6")) else "child-guidance-facts-v3"
     )
     facts_snapshot = deepcopy(facts.payload), deepcopy(facts.evidence_registry)
     accepted = await accept_narrative_retry_generation(

@@ -75,7 +75,10 @@ async def test_pair_synthesis_precedes_chapters_and_survives_recovery(
                 if key == "praise_recognition":
                     raw["body"] = BODY
             if key == failure and self is initial:
-                raw["section_key"] = "wrong"
+                if version == "child-section-prompt-v9":
+                    raw["body"] = "Это не диагноз, но у ребёнка СДВГ."  # noqa: RUF001
+                else:
+                    raw["section_key"] = "wrong"
             return raw
 
     initial = Recorder()
@@ -127,6 +130,6 @@ async def test_pair_synthesis_precedes_chapters_and_survives_recovery(
         sections = {s["key"]: s for s in view["sections"]}
         assert len(sections) == 15 and PAIR not in sections
         assert sections["praise_recognition"]["body"] == BODY
-        assert CONTEXT not in str(view)
+        assert CONTEXT not in str(view) and "СДВГ" not in str(view)
         html = render_child_report_html(view)
         assert CONTEXT not in html and all(line in html for line in BODY.splitlines() if line)

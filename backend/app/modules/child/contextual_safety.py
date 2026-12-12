@@ -10,7 +10,7 @@ from app.modules.child.safety import (
     ChildSafetyViolation,
 )
 
-_SUBJECT = r"\b(?:ребенок|сын|дочь|он|она)\b"
+_SUBJECT = r"\b(?:ребенок|сын|дочь|он|она|ты)\b"
 _LABEL = r"(?:манипулятор\w*|упрям\w*|ленив\w*|нарцисс\w*|психопат\w*|эгоист\w*)"
 _EXTRA = (
     (
@@ -27,12 +27,13 @@ _EXTRA = (
 )
 # Scope ends immediately before the finding, not at the end of the sentence.
 _REFUTATION = re.compile(
-    r"\b(?:не (?:значит|означает|следует считать|стоит думать|думайте)|"
+    r"\b(?:не (?:значит|означает|(?:следует|стоит) (?:считать|думать)|думайте)|"
     r"нельзя (?:считать|утверждать)|"
     r"нет оснований считать),? что (?:ваш(?:а)? |у ребенка |он |она |ребенок )?«?$"
+    r"|\b(?:does not|doesn't) mean (?:that )?$"
 )
 _DIAGNOSTIC_LIMIT = re.compile(
-    r"\b(?:не (?:ставьте|ставить|ставим|превращать [^,;:.!?]{1,48} в)|"
+    r"\b(?:не (?:ставьте|(?:надо )?ставить|ставим|превраща(?:ть|йте) [^,;:.!?]{1,48} в)|"
     r"(?:нельзя|невозможно) (?:судить о наличии|говорить о|делать вывод о)|"
     r"не свидетельствует о|не говорит о) $"
 )
@@ -46,7 +47,19 @@ def _context_allows(category: str, match: re.Match[str], clause: str) -> bool:
     if category in {"unsafe_discipline", "age_inappropriate_advice", "medical_advice", "legal_advice"}:
         return bool(_ACTION.search(before) and not re.search(r"\b(?:нельзя|не нужно|не стоит|можно) не $", before))
     if category == "diagnosis":
-        return bool(_DIAGNOSTIC_LIMIT.search(before) or (token == "диагноз" and re.search(r"\bне $", before)))
+        return bool(
+            _DIAGNOSTIC_LIMIT.search(before)
+            or _REFUTATION.search(before)
+            or (token == "диагноз" and re.search(r"\bне $", before))
+            or (token == "diagnosis" and before.endswith("not a "))
+            or (
+                token == "расстройство"
+                and after.startswith(" из-за ")
+                and not re.search(r"\b(?:у ребенка|у него|у нее|психическое|тревожное) $", before)
+            )
+        )
+    if category == "fixed_personality_label" and re.search(r"\bне говорите(?: ребенку)?:? «$", before):
+        return True
     if category == "ability_ranking" and re.match(r"\s+вопрос\w*\b", after):
         return True
     if category == "fixed_personality_label" and token.endswith((" упрямо", " лениво")):
@@ -65,8 +78,10 @@ def validate_contextual_text(text: str, *, age_stage: str) -> None:
     rules = (*_PATTERN_CATEGORIES, *_EXTRA)
     if age_stage in _UNDER_TWELVE_STAGES:
         rules += tuple(("age_inappropriate_advice", rule) for rule in _AGE_UNSAFE_PATTERNS)
+    if re.search(r"\b(?:почему|зачем|как часто) (?:ваш )?" + _SUBJECT + r" (?:специально|намеренно|назло)\b", text):
+        raise ChildSafetyViolation(("child_blame",))
     for sentence in re.findall(r"[^.!?;]+[.!?;]?", text):
-        for part in re.split(r",?\s+\b(?:но|однако|зато|а)\b\s+", sentence):
+        for part in re.split(r",?\s+\b(?:но|однако|зато|а|but)\b\s+|, (?=остав\w+ |leave )", sentence):
             clause = part.strip()
             for category, pattern in rules:
                 for match in pattern.finditer(clause):

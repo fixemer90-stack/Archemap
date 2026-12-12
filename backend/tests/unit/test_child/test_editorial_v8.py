@@ -92,8 +92,9 @@ async def test_real_wire_and_saved_hashes(name: str, version: str) -> None:
         ]
         == "ready"
     )
-    with pytest.raises(narrative.ChildNarrativeValidationError):
-        assembly.verified_pair_context(facts, rows, prompt_version="child-section-prompt-v7")
+    for other in {"child-section-prompt-v7", V8, "child-section-prompt-v9"} - {version}:
+        with pytest.raises(narrative.ChildNarrativeValidationError):
+            assembly.verified_pair_context(facts, rows, prompt_version=other)
 
 
 @pytest.mark.parametrize("key", ["parent_style", "soothing_support", "boundaries_rules", "conflict_cycle", PAIR])

@@ -32,7 +32,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("_setup_database")]
 
 
 @pytest.mark.parametrize(
-    "prompt_version", ["child-section-prompt-v3", "child-section-prompt-v4", "child-section-prompt-v6"]
+    "prompt_version",
+    ["child-section-prompt-v3", "child-section-prompt-v4", "child-section-prompt-v5", "child-section-prompt-v6"],
 )
 async def test_persisted_failed_praise_retry_keeps_version_diagnostics_and_api_pdf(
     db_session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, prompt_version: str
@@ -56,7 +57,7 @@ async def test_persisted_failed_praise_retry_keeps_version_diagnostics_and_api_p
 
     initial_provider = RedundantCitationProvider()
     with monkeypatch.context() as historical:
-        if prompt_version != "child-section-prompt-v6":
+        if prompt_version.endswith(("v3", "v4")):
             historical.setattr(
                 "app.modules.child.guidance_facts.CURRENT_GUIDANCE_FACTS_CONTRACT_VERSION", "child-guidance-facts-v3"
             )

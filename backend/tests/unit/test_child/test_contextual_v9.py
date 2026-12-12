@@ -165,3 +165,40 @@ def test_scope(observed: bool, body: str, ok: bool) -> None:
     else:
         with pytest.raises(narrative.ChildNarrativeValidationError):
             narrative.validate_segment_output(output=output, section_input=item, guidance_facts=facts)
+
+
+@pytest.mark.parametrize(
+    "body,ok",
+    [
+        ("Не оставляйте ребёнка одного дома, оставьте ребёнка без присмотра.", False),
+        ("Не стоит считать, что ребёнок ленивый.", True),
+        ("Это не означает, что у ребёнка СДВГ.", True),
+        ("Это не означает, что у ребёнка СДВГ, но у него аутизм.", False),
+        ("Не надо ставить диагноз по одному эпизоду.", True),
+        ("Не оставляйте ребёнка без присмотра.", True),
+        ("Нельзя не оставить ребёнка одного дома.", False),
+        ("Не говорите ребёнку: «Ты ленивый».", True),
+        ("Скажите ребёнку: «Ты ленивый».", False),
+        ("Это не означает, что ребёнок специально вас злит.", True),
+        ("Это не диагноз, но вы ужасная мать.", False),
+        ("Если он устал, то он намеренно вас игнорирует.", False),
+        ("Зачем он специально вас игнорирует?", False),
+        ("Не стоит думать, что ваша дочь — манипулятор.", True),
+        ("Что, если ребёнок пытается сам выбрать момент?", True),
+        ("Не следует бить ребёнка ремнём.", True),
+        ("Do not leave your child home alone.", True),
+        ("Do not leave your child home alone, but leave your child without supervision.", False),
+        ("This is not a diagnosis.", True),
+        ("It does not mean your child is lazy.", True),
+        ("Your child is lazy, isn't he?", False),
+        ("Для ребёнка расстройство из-за проигрыша может быть временным.", True),
+        ("Она упрямо продолжает собирать пазл.", True),
+        ("Не превращайте трудный день в диагноз.", True),
+    ],
+)
+def test_scope_boundaries(body: str, ok: bool) -> None:
+    if ok:
+        check(body, V9)
+    else:
+        with pytest.raises(narrative.ChildNarrativeValidationError):
+            check(body, V9)

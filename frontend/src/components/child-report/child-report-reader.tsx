@@ -284,9 +284,18 @@ export function ChildReportReader({ reportId }: { reportId: string }) {
                 </div>
               )}
               {section.body ? (
-                <p className={`child-report-body ${styles.prose}`}>
-                  {section.body}
-                </p>
+                section.body
+                  .replace(/\r\n?/g, "\n")
+                  .split("\n\n")
+                  .filter(Boolean)
+                  .map((paragraph, index) => (
+                    <p
+                      key={index}
+                      className={`child-report-body ${styles.prose}`}
+                    >
+                      {paragraph}
+                    </p>
+                  ))
               ) : (
                 <p className="child-muted">
                   {section.status === "not_applicable"

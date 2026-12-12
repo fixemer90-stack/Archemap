@@ -75,6 +75,36 @@ test("retry key survives ambiguous transport but rotates after confirmed termina
   expect(state.retryKeys[2]).not.toBe(state.retryKeys[1]);
 });
 
+test("reader preserves authored paragraphs and line breaks on reopen", async ({
+  page,
+}) => {
+  const paragraphs = ["А если иначе?", "Дать время.\nИли дать выбор?"];
+  const state = await mockE22Child(page, {
+    readerStatus: "ready",
+    sectionOverrides: {
+      natural_contact: { body: paragraphs.join("\r\n\r\n"), actions: [] },
+    },
+  });
+  await page.goto("/reports/child/report-a");
+  const prose = page.locator(
+    '[data-child-section="natural_contact"] p.child-report-body',
+  );
+  for (const reopen of [false, true]) {
+    if (reopen) await page.reload();
+    await expect(prose).toHaveCount(paragraphs.length);
+    expect(await prose.allInnerTexts()).toEqual(paragraphs);
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+  }
+  expect(state.creates).toEqual([]);
+  expect(state.retryKeys).toEqual([]);
+});
+
 test("ready reader renders every persisted section without an unavailable narrative message", async ({
   page,
 }) => {

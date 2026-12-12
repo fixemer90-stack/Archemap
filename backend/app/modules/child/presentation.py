@@ -94,8 +94,11 @@ def compose_child_report_presentation(
             prompt_version=report.prompt_version,
             historical_ready_generation_ids=frozenset(historical_ready_ids),
         )
-        inputs = build_child_section_inputs(facts, prompt_version=report.prompt_version)
-        pinned_inputs = build_child_section_inputs(facts, prompt_version=report.prompt_version, pinned=True)
+        # V7 prose has no template text. The deterministic preview stays on the
+        # facts' catalog projection, independent of the internal synthesis.
+        preview_version = None if report.prompt_version == "child-section-prompt-v7" else report.prompt_version
+        inputs = build_child_section_inputs(facts, prompt_version=preview_version)
+        pinned_inputs = build_child_section_inputs(facts, prompt_version=preview_version, pinned=True)
     except (ChildNarrativeValidationError, ChildSafetyViolation, KeyError, TypeError, ValueError) as exc:
         raise ChildLineageMismatchError("Child presentation artifacts failed validation") from exc
     narrative = {item["section_key"]: item for item in assembled["sections"]}

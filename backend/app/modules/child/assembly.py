@@ -37,12 +37,14 @@ from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_p
 
 if TYPE_CHECKING:
     from app.modules.child.narrative_v6 import ChildSegmentOutputV3
+    from app.modules.child.narrative_v7 import ChildSegmentOutputV4
 
 _USAGE_INPUT_VERSIONS = {
     "child_section_render_input_v3",
     "child_section_render_input_v4",
     "child_section_render_input_v5",
     "child_section_render_input_v6",
+    "child_section_render_input_v7",
 }
 _OMISSION_DIAGNOSTIC_KEYS = {
     "provider",
@@ -277,7 +279,12 @@ def _verify_generation_metadata(
 
     input_hash, prompt_hash = diagnostics.get("input_hash"), diagnostics.get("prompt_hash")
     expected_hashes = hashes(section_input)
-    if type(input_hash) is str and type(prompt_hash) is str and (input_hash, prompt_hash) != expected_hashes:
+    if (
+        section_input.contract_version != "child_section_render_input_v7"
+        and type(input_hash) is str
+        and type(prompt_hash) is str
+        and (input_hash, prompt_hash) != expected_hashes
+    ):
         if is_omission:
             historical = _historical_omission_input(reviewed=section_input, guidance_facts=guidance_facts)
         elif row.status == "ready" and historical_ready_citations is not None:
@@ -300,8 +307,12 @@ def _verify_generation_metadata(
 
 
 def _validate_ready_output(
-    *, row: models.ChildSegmentGeneration, section_input: ChildSectionRenderInput, guidance_facts: ChildGuidanceFacts
-) -> ChildSegmentOutput | ChildSegmentOutputV2 | ChildSegmentOutputV3:
+    *,
+    row: models.ChildSegmentGeneration,
+    section_input: ChildSectionRenderInput,
+    guidance_facts: ChildGuidanceFacts,
+    pair_context: str | None = None,
+) -> ChildSegmentOutput | ChildSegmentOutputV2 | ChildSegmentOutputV3 | ChildSegmentOutputV4:
     if not section_input.owned_facts:
         raise ChildNarrativeValidationError("empty section cannot be ready")
     if not isinstance(row.diagnostics, Mapping):
@@ -309,8 +320,23 @@ def _validate_ready_output(
     raw_output = row.diagnostics.get("output")
     if not isinstance(raw_output, dict):
         raise ChildNarrativeValidationError("ready segment lacks structured output")
-    output_model: type[ChildSegmentOutput] | type[ChildSegmentOutputV2] | type[ChildSegmentOutputV3]
-    if section_input.contract_version == "child_section_render_input_v6":
+    output_model: (
+        type[ChildSegmentOutput] | type[ChildSegmentOutputV2] | type[ChildSegmentOutputV3] | type[ChildSegmentOutputV4]
+    )
+    if section_input.contract_version == "child_section_render_input_v7":
+        from app.modules.child.narrative_v7 import ChildSegmentOutputV4
+
+        attempts = row.diagnostics.get("attempts")
+        if (
+            row.error_code is not None
+            or row.diagnostics.get("provider") == "disabled"
+            or type(attempts) is not int
+            or not 1 <= attempts <= section_input.maximum_attempts
+            or "error_type" in row.diagnostics
+        ):
+            raise ChildNarrativeValidationError("invalid ready segment")
+        output_model = ChildSegmentOutputV4
+    elif section_input.contract_version == "child_section_render_input_v6":
         from app.modules.child.narrative_v6 import ChildSegmentOutputV3
 
         output_model = ChildSegmentOutputV3
@@ -321,6 +347,7 @@ def _validate_ready_output(
     try:
         output = validate_segment_output(
             output=output_model.model_validate(raw_output),
+            pair_context=pair_context,
             section_input=section_input,
             guidance_facts=guidance_facts,
         )
@@ -365,6 +392,7 @@ def assess_child_report_quality(
         "child_report_narrative_v4",
         "child_report_narrative_v5",
         "child_report_narrative_v6",
+        "child_report_narrative_v7",
     }:
         from app.modules.child.content_quality import repeated_content_scopes
 
@@ -384,6 +412,65 @@ def assess_child_report_quality(
     }
 
 
+def _verify_failed_segment(
+    segment_row: models.ChildSegmentGeneration, section_input: ChildSectionRenderInput, metadata: Mapping[str, str]
+) -> None:
+    failed_attempts = segment_row.diagnostics.get("attempts")
+    disabled = segment_row.error_code == "child_narrative_disabled"
+    valid_attempts = type(failed_attempts) is int and (
+        (failed_attempts == 0 and metadata["provider"] == "disabled")
+        if disabled
+        else 1 <= failed_attempts <= section_input.maximum_attempts
+    )
+    if (
+        segment_row.content is not None
+        or segment_row.evidence_refs
+        or segment_row.error_code
+        not in {
+            "child_narrative_disabled",
+            "child_narrative_validation_failure",
+            "child_narrative_provider_failure",
+            "child_narrative_provider_outcome_unknown",
+        }
+        or not valid_attempts
+        or not _error_type_is_valid(segment_row.diagnostics.get("error_type"))
+        or "output" in segment_row.diagnostics
+        or "output_hash" in segment_row.diagnostics
+    ):
+        raise ChildNarrativeValidationError("invalid failed segment")
+
+
+def verified_pair_context(
+    guidance_facts: ChildGuidanceFacts,
+    segment_rows: Sequence[models.ChildSegmentGeneration],
+    *,
+    artifact_generation_id: UUID | None = None,
+) -> str | None:
+    """Only a verified internal result may condition the chapter projections."""
+    pairs = [row for row in segment_rows if row.section_key == "pair_synthesis"]
+    if not pairs:
+        return None
+    if len(pairs) != 1:
+        raise ChildNarrativeValidationError("duplicate pair synthesis")
+    row = pairs[0]
+    if row.child_profile_id != guidance_facts.child_id or row.generation_id not in {
+        guidance_facts.generation_id,
+        artifact_generation_id or guidance_facts.generation_id,
+    }:
+        raise ChildNarrativeValidationError("pair synthesis lineage mismatch")
+    from app.modules.child.narrative_v7 import build_pair_input
+
+    pair_input = build_pair_input(guidance_facts)
+    metadata = _verify_generation_metadata(row=row, section_input=pair_input, guidance_facts=guidance_facts)
+    if row.status == "failed":
+        _verify_failed_segment(row, pair_input, metadata)
+        return None
+    if row.status != "ready":
+        raise ChildNarrativeValidationError("invalid pair synthesis status")
+    _validate_ready_output(row=row, section_input=pair_input, guidance_facts=guidance_facts)
+    return row.content
+
+
 def assemble_child_report_payload(
     *,
     guidance_facts: ChildGuidanceFacts,
@@ -394,10 +481,23 @@ def assemble_child_report_payload(
 ) -> dict[str, Any]:
     """Assemble verified rows; opt into historical ready provenance only for stored generations."""
 
-    input_by_key = {
-        item.section_key: item
-        for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version, pinned=True)
-    }
+    context = None
+    is_v7 = prompt_version == "child-section-prompt-v7"
+    if is_v7:
+        if guidance_facts.contract_version != "child-guidance-facts-v4":
+            raise ChildNarrativeValidationError("invalid pair synthesis source version")
+        context = verified_pair_context(guidance_facts, segment_rows, artifact_generation_id=artifact_generation_id)
+        segment_rows = [row for row in segment_rows if row.section_key != "pair_synthesis"]
+        if context is None and segment_rows:
+            raise ChildNarrativeValidationError("chapters require verified pair synthesis")
+        inputs = (
+            build_child_section_inputs(guidance_facts, prompt_version=prompt_version, pinned=True, pair_context=context)
+            if context is not None
+            else []
+        )
+    else:
+        inputs = build_child_section_inputs(guidance_facts, prompt_version=prompt_version, pinned=True)
+    input_by_key = {item.section_key: item for item in inputs}
     output_generation_id = artifact_generation_id or guidance_facts.generation_id
     allowed_generation_ids = (
         {guidance_facts.generation_id}
@@ -420,12 +520,12 @@ def assemble_child_report_payload(
     omitted_sections: list[str] = []
     missing_sections: list[str] = []
     for section_key in SECTION_METADATA:
-        section_input = input_by_key[section_key]
         segment_row = row_by_key.get(section_key)
         if segment_row is None:
             missing_sections.append(section_key)
             continue
-        if segment_row.error_code == CHILD_TEMPLATE_REJECTION:
+        section_input = input_by_key[section_key]
+        if not is_v7 and segment_row.error_code == CHILD_TEMPLATE_REJECTION:
             diagnostics = segment_row.diagnostics
             if (
                 not section_input.owned_facts
@@ -452,7 +552,9 @@ def assemble_child_report_payload(
             )
             continue
         ready_output = (
-            _validate_ready_output(row=segment_row, section_input=section_input, guidance_facts=guidance_facts)
+            _validate_ready_output(
+                row=segment_row, section_input=section_input, guidance_facts=guidance_facts, pair_context=context
+            )
             if type(segment_row.status) is str and segment_row.status == "ready"
             else None
         )
@@ -471,29 +573,7 @@ def assemble_child_report_payload(
             section_generations.append({"section_key": section_key, "status": "not_applicable", **metadata})
             continue
         if segment_row.status == "failed":
-            failed_attempts = segment_row.diagnostics.get("attempts")
-            disabled = segment_row.error_code == "child_narrative_disabled"
-            valid_attempts = type(failed_attempts) is int and (
-                (failed_attempts == 0 and metadata["provider"] == "disabled")
-                if disabled
-                else 1 <= failed_attempts <= section_input.maximum_attempts
-            )
-            if (
-                segment_row.content is not None
-                or segment_row.evidence_refs
-                or segment_row.error_code
-                not in {
-                    "child_narrative_disabled",
-                    "child_narrative_validation_failure",
-                    "child_narrative_provider_failure",
-                    "child_narrative_provider_outcome_unknown",
-                }
-                or not valid_attempts
-                or not _error_type_is_valid(segment_row.diagnostics.get("error_type"))
-                or "output" in segment_row.diagnostics
-                or "output_hash" in segment_row.diagnostics
-            ):
-                raise ChildNarrativeValidationError("invalid failed segment")
+            _verify_failed_segment(segment_row, section_input, metadata)
             failed_sections.append(section_key)
             section_generations.append({"section_key": section_key, "status": segment_row.status, **metadata})
             continue
@@ -503,7 +583,7 @@ def assemble_child_report_payload(
 
     status = "ready" if not failed_sections and not missing_sections else "partial"
     current = guidance_facts.contract_version in SOURCE_PROFILE_CONTRACT_VERSIONS
-    selected_prompt_version = prompt_version_for_input(next(iter(input_by_key.values())))
+    selected_prompt_version = prompt_version or prompt_version_for_input(inputs[0])
     narrative_version = {
         "child-section-prompt-v1": "child_report_narrative_v1",
         "child-section-prompt-v2": "child_report_narrative_v2",
@@ -511,6 +591,7 @@ def assemble_child_report_payload(
         "child-section-prompt-v4": "child_report_narrative_v4",
         "child-section-prompt-v5": "child_report_narrative_v5",
         "child-section-prompt-v6": "child_report_narrative_v6",
+        "child-section-prompt-v7": "child_report_narrative_v7",
     }[selected_prompt_version]
     return {
         **(

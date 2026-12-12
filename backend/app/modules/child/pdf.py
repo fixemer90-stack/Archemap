@@ -31,7 +31,9 @@ def render_child_report_html(presentation: dict[str, Any]) -> str:
     blocks = []
     for index, section in enumerate(presentation["sections"], 1):
         body = section.get("body")
-        prose = "".join(f"<p>{escape(part)}</p>" for part in str(body).split("\n\n")) if body else ""
+        # Escape authored text before adding markup for its line breaks.
+        text = escape(body).replace("\r\n", "\n").replace("\r", "\n") if body else ""
+        prose = "".join("<p>" + part.replace("\n", "<br>") + "</p>" for part in text.split("\n\n") if part)
         actions = "".join(f"<li>{escape(action)}</li>" for action in section.get("actions", []))
         notice = ""
         if not body and section["status"] == "not_applicable":

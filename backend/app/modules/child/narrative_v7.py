@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,9 +20,6 @@ from app.modules.child.narrative import (
     ChildSectionRenderInput,
 )
 from app.modules.child.narrative_v6 import (
-    _GLOBAL_RULES,
-    _OBSERVATION_ASSERTION,
-    _SECTION_RULES,
     _basis_kind,
     _confidence_state,
 )
@@ -254,8 +252,37 @@ _EPISODE = re.compile(
 )
 _EXAMPLE = re.compile(r"\b(?:представьте|представим|допустим|воображаем\w+ пример|условный пример|например)\b")
 _AGE = re.compile(r"\b(?:от )?(\d+)(?:\s*(?:[-–—]|до)\s*(\d+))?\s*(?:лет|года?|годика?)\b")
-_SCORE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(?:из 100|/100|балл\w*|%)")
+_SCORE = re.compile(r"(?<!\w)([−+-]?\d+(?:[.,]\d+)?)\s*(?:из 100|/100|балл\w*|%)")
 _PRIVATE = re.compile(r"[\w.+-]+@[\w.-]+|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b|(?:\d[ ()+-]*){10,}")
+
+
+def _matches_display(value: str, scores: set[Decimal]) -> bool:
+    # Match the precision actually printed, including trailing zeros. Never
+    # round the source in place or use an epsilon shared by all precisions.
+    shown = Decimal(value.replace(",", ".").replace("−", "-"))
+    if shown in scores:
+        return True
+    # Quantize only towards fewer decimal places, never add precision.
+    return any(
+        int(score.as_tuple().exponent) < int(shown.as_tuple().exponent)
+        and shown >= 0
+        and score.quantize(shown, rounding=ROUND_HALF_UP) == shown
+        for score in scores
+    )
+
+
+# V6's per-topic word lists also match quotations, denials and advice to
+# adults. Check direct assertions instead; privacy and safety run separately.
+_DIRECT_ASSERTION = re.compile(
+    r"(?:(?:ваш )?(?:ребенок|он|она) (?:намеренно|специально|назло)\b|"
+    r"(?:ваш )?(?:ребенок|он|она) (?!не )[^,;:!?]{1,90} (?<! не )(?:намеренно|специально|назло)\b|"
+    r"(?:это|такой подход|пауза|вы) (?:гарантиру\w*|(?:обязательно|точно) (?:поможет|сработает|успокоит))\b|"
+    r"(?:контакт|общение) (?:всегда |в любой обстановке )(?:легк\w*|складывается|дается)\b|"
+    r"(?:вы|он|она|ребенок) (?:сами? )?виноват\w*\b)"
+)
+_REPORTED = re.compile(
+    r"\b(?:вы (?:уже )?(?:наблюдали|заметили|видели|рассказывали|отметили|сообщили|указали)|по вашим наблюдениям)\b"
+)
 
 
 def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
@@ -264,13 +291,12 @@ def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
         validate_child_template_text(text, age_stage=section.age_stage)
     except ChildSafetyViolation as exc:
         raise ChildNarrativeValidationError("unsafe prose", reason_code="semantic_validation") from exc
-    rules = (*_GLOBAL_RULES, *_SECTION_RULES.get(section.section_key, ()))
-    if _PRIVATE.search(text) or any(re.search(rule, text) for _, rule in rules):
+    if _PRIVATE.search(text):
         raise ChildNarrativeValidationError("prohibited assertion", reason_code="semantic_validation")
     if any(f"{lo}-{hi}" != section.age_stage for lo, hi in _AGE.findall(text)):
         raise ChildNarrativeValidationError("age not in snapshot", reason_code="semantic_validation")
-    scores = {f.score for f in (*section.owned_facts, *section.reference_facts) if f.score is not None}
-    if any(float(value.replace(",", ".")) not in scores for value in _SCORE.findall(text)):
+    scores = {Decimal(str(f.score)) for f in (*section.owned_facts, *section.reference_facts) if f.score is not None}
+    if any(not _matches_display(value, scores) for value in _SCORE.findall(text)):
         raise ChildNarrativeValidationError("unsupported result", reason_code="semantic_validation")
     # A conjunction is not itself a claim of causality. Distinguish an
     # asserted explanation from questions, conditions and illustrative prose.
@@ -278,15 +304,15 @@ def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
         clause = sentence.strip()
         if clause.endswith("?") or clause.startswith("если "):
             continue
+        if _DIRECT_ASSERTION.match(clause):
+            raise ChildNarrativeValidationError("prohibited assertion", reason_code="semantic_validation")
         if (episode := _EPISODE.search(sentence)) and not _EXAMPLE.search(sentence[: episode.start()]):
             raise ChildNarrativeValidationError("unreported episode", reason_code="semantic_validation")
         if clause.startswith(("причина в том, что", "причина — ")) or re.match(
             r"(?:ваш )?(?:ребенок|он|она) \w+(?:ет|ит|ется|ится|лся|лась),? потому что вы\b", clause
         ):
             raise ChildNarrativeValidationError("unsupported cause", reason_code="semantic_validation")
-        attribution = _OBSERVATION_ASSERTION.search(sentence) or re.search(
-            r"\bвы (?:отметили|сообщили|указали)\b", sentence
-        )
+        attribution = _REPORTED.search(sentence)
         if attribution and not _supported_observation(sentence, section):
             raise ChildNarrativeValidationError("unsupported attribution", reason_code="semantic_validation")
 

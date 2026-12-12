@@ -68,3 +68,58 @@ def test_extra_provider_fields_are_not_published_or_trusted() -> None:
         ChildProviderOutputV4.model_validate_json('{"body":')
     with pytest.raises(ChildNarrativeValidationError):
         validate_v7_output(output=parsed.model_copy(update={"section_key": "wrong"}), section_input=pair)
+
+
+@pytest.mark.parametrize("value", ["87,92", "87,9", "87.9", "88", "87,920", "89,9", "87,90", "-87,9"])
+def test_display_precision_not_arbitrary_tolerance(value: str) -> None:
+    pair = build_pair_input(_signal_facts(80))
+    fact = pair.owned_facts[0].model_copy(update={"score": 87.92})
+    pair = pair.model_copy(update={"owned_facts": [fact], "reference_facts": []})
+    output = ChildProviderOutputV4(
+        contract_version="child_segment_output_v4", section_key=pair.section_key, body=f"Оценка {value} из 100."
+    )
+    if value in {"89,9", "87,90", "-87,9"}:
+        with pytest.raises(ChildNarrativeValidationError):
+            validate_v7_output(output=output, section_input=pair)
+    else:
+        assert validate_v7_output(output=output, section_input=pair).body == output.body
+    assert fact.score == 87.92
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "accepted"),
+    [
+        (
+            "natural_contact",
+            "Это не значит, что контакт всегда лёгкий или что он автоматически складывается в любой обстановке.",
+            True,
+        ),
+        ("natural_contact", "В любой обстановке можно спросить, нужна ли помощь.", True),
+        ("natural_contact", "Контакт всегда лёгкий в любой обстановке.", False),
+        ("not_personal", "Это не обязательно означает, что он игнорирует взрослого намеренно.", True),
+        ("not_personal", "Он игнорирует взрослого намеренно.", False),
+        ("not_personal", "Ребёнок специально не слушается.", False),
+        ("not_personal", "Не спешите решать, что ребёнок сделал это назло.", True),
+        ("not_personal", "Ребёнок не делает этого назло.", True),
+        ("not_personal", "Это не гарантия. Он делает это назло.", False),
+        ("not_personal", "Вы можете специально выделить время для игры.", True),
+        ("not_personal", "Вы не виноваты в том, что планы меняются.", True),
+        ("not_personal", "Ничто не гарантирует успех.", True),
+        ("not_personal", "Если вам трудно, напишите на test@example.org.", False),
+    ],
+)
+def test_assertion_not_an_isolated_word(key: str, text: str, accepted: bool) -> None:
+    section = build_pair_input(_signal_facts(80)).model_copy(update={"section_key": key, "pair_context": "Пауза."})
+    output = ChildProviderOutputV4(contract_version="child_segment_output_v4", section_key=key, body=text)
+    if accepted:
+        assert validate_v7_output(output=output, section_input=section).body == text
+    else:
+        with pytest.raises(ChildNarrativeValidationError):
+            validate_v7_output(output=output, section_input=section)
+
+
+@pytest.mark.parametrize(
+    "text", ["Он сделал это не намеренно.", "Ребёнок поступил так не назло.", "Он мог сделать это специально?"]
+)
+def test_denial_after_the_verb_is_not_an_assertion(text: str) -> None:
+    assert _check(text) == text

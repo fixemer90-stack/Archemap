@@ -78,7 +78,7 @@ v2 foundation is not:
 | E23    | Business monitoring              | 🟡 Live funnel acceptance open         | The homepage document counter is live. Funnel code is in `main`; production activation and readback are separate. | [Feature](features/E23-business-monitoring/FEATURE.md) · [S11](features/E23-business-monitoring/S11-product-funnel.md) |
 | E24    | Mobile web optimization          | ✅ Accepted in agreed scope            | Mobile layout and reader checks shipped; iOS Safari was outside the accepted scope.                               | [Feature](features/E24-mobile-web-optimization/FEATURE.md)                                                             |
 | E25    | Self report reader improvements  | ✅ Deployed and verified               | Indicate text loading and restore wide desktop layout without changing the mobile layout.                         | [Feature](features/E25-self-report-text-loading/FEATURE.md)                                                            |
-| E26    | Child Report narrative redesign  | 🟡 V6 deployed; V8 local               | V7: 15/15, not deployed. S06 V8 local implementation; live review open.                                           | [Feature](features/E26-child-report-narrative-redesign/FEATURE.md)                                                     |
+| E26    | Child Report narrative redesign  | 🟡 V6 deployed; V8 local               | V7: 15/15, not deployed. V8: 15/15 after retry; editorial review open.                                            | [Feature](features/E26-child-report-narrative-redesign/FEATURE.md)                                                     |
 
 ---
 

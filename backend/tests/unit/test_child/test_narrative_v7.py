@@ -23,6 +23,33 @@ from app.modules.llm.providers.deepseek import DeepSeekProvider
 from app.modules.llm.providers.openrouter import OpenRouterProvider
 
 
+def test_changed_missing_and_contradictory_observation_reach_both_stages(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.unit.test_child import test_context_resolver as fixtures
+    from tests.unit.test_child.test_thematic_signals_v5 import _signal_facts
+
+    answers = fixtures._answers()
+    monkeypatch.setattr(fixtures, "_answers", lambda: answers)
+    answer = next(item for item in answers if item["question_key"] == "observation_soothing")
+    for option, state, meaning in (
+        ("space", "observation_opposes_interaction_expectation", "пространство"),
+        ("talk", "observation_confirms_interaction_expectation", "разговор"),
+        (None, "selected_observation_missing", "Нет наблюдения"),
+    ):
+        if option is not None:
+            answer["option"] = option
+        facts = _signal_facts(80.0, observations=option is not None)
+        chapter = next(
+            item
+            for item in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION)
+            if item.section_key == "soothing_support"
+        )
+        for stage in (build_pair_input(facts), chapter):
+            basis = [f for f in stage.model_dump()["owned_facts"] if f["topic"] == "soothing"]
+            assert len(basis) == 1 and basis[0]["signal_state"] == state
+            assert meaning in basis[0]["meaning"]
+            assert ("ИЛИ" in basis[0]["meaning"]) is (option is not None)
+
+
 @pytest.mark.asyncio
 async def test_pair_and_chapters_share_schema_and_separate_provenance() -> None:
     assert CURRENT_CHILD_PROMPT_VERSION == "child-section-prompt-v7"

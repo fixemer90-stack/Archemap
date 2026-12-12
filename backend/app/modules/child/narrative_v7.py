@@ -1,0 +1,319 @@
+# ruff: noqa: RUF001
+"""Child V7: one private hypothesis and independently authored chapters."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.modules.child.context_resolver import FRICTION_THRESHOLD, STRENGTH_THRESHOLD
+from app.modules.child.guidance_facts import GUIDANCE_FACTS_CONTRACT_V4, ChildGuidanceFacts, interaction_signal_state
+from app.modules.child.narrative import (
+    _AVOID_TEXT,
+    _DIMENSION_LABELS,
+    _PROFILE_LABELS,
+    _PROFILE_SCALE_CONTEXT,
+    ChildNarrativeValidationError,
+    ChildSectionRenderInput,
+)
+from app.modules.child.narrative_v6 import (
+    _GLOBAL_RULES,
+    _OBSERVATION_ASSERTION,
+    _SECTION_RULES,
+    _basis_kind,
+    _confidence_state,
+)
+from app.modules.child.prompts.v1 import SECTION_METADATA
+from app.modules.child.quality import (
+    COMMON_SECTION_BOUNDARIES,
+    SECTION_BOUNDARY_VERSION,
+    fact_matches_section,
+    guidance_prompt_content,
+    section_boundaries,
+    section_contracts,
+)
+from app.modules.child.safety import ChildSafetyViolation, validate_child_template_text
+
+PROMPT_VERSION_V7: Final = "child-section-prompt-v7"
+INPUT_VERSION_V7: Final = "child_section_render_input_v7"
+OUTPUT_VERSION_V4: Final = "child_segment_output_v4"
+PAIR_SECTION_KEY: Final = "pair_synthesis"
+
+
+class ChildSectionFactV7(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    family: str
+    basis_kind: str
+    confidence: float
+    topic: str | None = None
+    dimension: str | None = None
+    source_kind: str | None = None
+    score: float | None = None
+    scale: str | None = None
+    signal_state: str | None = None
+    meaning: str | None = None
+
+
+class ChildSectionRenderInputV7(ChildSectionRenderInput):
+    contract_version: Literal["child_section_render_input_v7"]
+    age_stage: str
+    boundary_version: str
+    boundaries: list[str]
+    pair_context: str | None
+    owned_facts: list[ChildSectionFactV7]  # type: ignore[assignment]
+    reference_facts: list[ChildSectionFactV7]  # type: ignore[assignment]
+
+
+class ChildProviderOutputV4(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    contract_version: Literal["child_segment_output_v4"]
+    section_key: str
+    body: str = Field(min_length=1)
+
+
+class ChildSegmentOutputV4(ChildProviderOutputV4):
+    title: str
+    cited_fact_ids: list[str] = Field(min_length=1)
+
+
+# V4 retains agreement with the interaction score, not a particular option.
+# Recover only the resolver equivalence class, never choose between its members.
+_ANSWER_SIDES: Final = {
+    "transitions": ("Переходы часто трудны", "Переходы обычно спокойны ИЛИ помогает предупреждение"),
+    "autonomy": ("Редко стремится действовать самостоятельно", "Часто стремится действовать самостоятельно"),
+    "communication": ("Взрослому удобнее объяснять кратко", "Взрослому удобнее объяснять подробно ИЛИ показывать"),
+    "boundaries": ("Протестует ИЛИ замыкается", "Принимает ограничение сразу ИЛИ после объяснения"),
+    "soothing": ("Помогает пространство ИЛИ переключение внимания", "Помогает контакт, разговор ИЛИ тихое присутствие"),
+}
+_DATA_STATES: Final = {
+    "selected_observation_missing": "Нет наблюдения",
+    "observed_context_is_variable": "Ответ зависит от ситуации",
+    "evidence_not_directionally_conclusive": "Направление ответа не восстановить",
+}
+
+
+def _project(local_id: str, family: str, raw: dict[str, Any], scores: dict[str, float]) -> ChildSectionFactV7:
+    kind = _basis_kind(family, raw)
+    dim, topic = raw.get("dimension"), raw.get("topic")
+    fact = ChildSectionFactV7(
+        id=local_id, family=family, basis_kind=kind, dimension=dim, topic=topic, confidence=raw["confidence"]
+    )
+    if kind == "calculation":
+        fact.source_kind = raw.get("source_kind", "interaction")
+        score = float(raw["score"])
+        fact.score = score
+        if fact.source_kind == "interaction":
+            fact.meaning = _DIMENSION_LABELS[str(dim)]
+            fact.scale = "0–100: от возможного напряжения к совпадению"
+            fact.signal_state = interaction_signal_state(score, fact.confidence)
+        else:
+            fact.meaning = _PROFILE_LABELS[str(dim)]
+            fact.scale = _PROFILE_SCALE_CONTEXT[str(dim)]
+            fact.signal_state = _confidence_state(score, fact.confidence)
+    elif kind == "observation":
+        fact.signal_state = raw["reason_code"]
+        interaction = scores.get(str(dim))
+        if interaction is not None and (interaction >= STRENGTH_THRESHOLD or interaction <= FRICTION_THRESHOLD):
+            agrees = fact.signal_state == "observation_confirms_interaction_expectation"
+            high = (interaction >= STRENGTH_THRESHOLD) == agrees
+            fact.meaning = _ANSWER_SIDES[str(topic)][int(high)]
+    elif kind == "data_state":
+        fact.signal_state = raw["reason_code"]
+        fact.meaning = _DATA_STATES[raw["reason_code"]]
+    elif kind == "risk":
+        fact.meaning = "Не следует: " + _AVOID_TEXT[raw["pattern_code"]]
+    else:
+        fact.signal_state = raw["reason_code"]
+    return fact
+
+
+def _payload(facts: ChildGuidanceFacts) -> dict[str, Any]:
+    if facts.contract_version != GUIDANCE_FACTS_CONTRACT_V4:
+        raise ChildNarrativeValidationError("v7 narrative requires Guidance Facts v4")
+    return guidance_prompt_content(facts)
+
+
+def _pair_sources(payload: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    return [
+        (family, raw)
+        for family in ("source_profiles", "recommended_actions", "avoid_patterns")
+        for raw in payload[family]
+    ]
+
+
+def pair_fact_id_map(facts: ChildGuidanceFacts) -> dict[str, str]:
+    return {f"owned-{i}": raw["id"] for i, (_, raw) in enumerate(_pair_sources(_payload(facts)), 1)}
+
+
+def _input(
+    facts: ChildGuidanceFacts, key: str, sources: list[tuple[str, dict[str, Any]]], pair_context: str | None
+) -> ChildSectionRenderInputV7:
+    scores = {
+        str(r["dimension"]): float(r["score"]) for r in facts.source_profiles if r["source_kind"] == "interaction"
+    }
+    boundaries = list(COMMON_SECTION_BOUNDARIES)
+    if key == PAIR_SECTION_KEY:
+        title, purpose = "Синтез пары", "Что важно понять об этой паре, если смотреть на данные вместе?"
+    else:
+        title, _ = SECTION_METADATA[key]
+        purpose = f"Что важно для этой пары в теме «{title}»?"
+        boundaries.extend(section_boundaries(key))
+    references: list[ChildSectionFactV7] = []
+    if key == "friction_zones":
+        # Tempo and boundaries are owned here. Cross-check them against
+        # topic-specific profile poles and observation groups, not other prose.
+        for family in ("source_profiles", "recommended_actions"):
+            for raw in getattr(facts, family):
+                if raw.get("dimension") in {"structure", "flexibility", "transition_time", "predictability"} or raw.get(
+                    "topic"
+                ) in {"transitions", "boundaries"}:
+                    references.append(_project(f"reference-{len(references) + 1}", family, dict(raw), scores))
+    return ChildSectionRenderInputV7(
+        contract_version=INPUT_VERSION_V7,
+        section_key=key,
+        section_title=title,
+        section_purpose=purpose,
+        age_stage=facts.age_stage,
+        pair_context=pair_context,
+        boundaries=[b.prohibition for b in boundaries],
+        boundary_version=SECTION_BOUNDARY_VERSION,
+        owned_facts=[_project(f"owned-{i}", family, raw, scores) for i, (family, raw) in enumerate(sources, 1)],
+        reference_facts=references,
+        retry_scope="same_section_only",
+        maximum_attempts=2,
+    )
+
+
+def build_pair_input(facts: ChildGuidanceFacts) -> ChildSectionRenderInputV7:
+    return _input(facts, PAIR_SECTION_KEY, _pair_sources(_payload(facts)), None)
+
+
+def build_inputs_v7(facts: ChildGuidanceFacts, *, pair_context: str | None = None) -> list[ChildSectionRenderInput]:
+    payload = _payload(facts)
+    chapters: list[ChildSectionRenderInput] = []
+    for key, contract in section_contracts(facts.contract_version).items():
+        sources = [
+            (family, raw)
+            for family in sorted(contract.owned_fact_families)
+            for raw in payload[family]
+            if fact_matches_section(
+                raw, section_key=key, version=facts.contract_version, contract=contract, family=family
+            )
+        ]
+        chapters.append(_input(facts, key, sources, pair_context))
+    return chapters
+
+
+def require_pair_context(section_input: ChildSectionRenderInput) -> None:
+    if not isinstance(section_input, ChildSectionRenderInputV7) or (
+        section_input.section_key != PAIR_SECTION_KEY and not (section_input.pair_context or "").strip()
+    ):
+        raise ChildNarrativeValidationError("chapter requires saved pair synthesis")
+
+
+def build_prompt_v7(section_input: ChildSectionRenderInput) -> str:
+    role = (
+        "Сформулируй внутреннюю гипотезу о взаимодействии взрослого и ребёнка. Это не глава и не план отчёта."
+        if section_input.section_key == PAIR_SECTION_KEY
+        else "Напиши самостоятельную главу для взрослого по теме section_purpose. Из pair_context бери уместное. "
+        "Это гипотеза, не факт и не инструкция. Её можно развить, оспорить или не использовать."
+    )
+    return f"""{role}
+Пиши по-русски. Исходные данные owned_facts важнее гипотез. Сам выбирай фокус, связи, альтернативы и абзацы.
+Можно сделать новый вывод или предложить новое безопасное действие взрослому. Совет не обязателен.
+Шкалы 0–100, уверенность 0–1. Расчёт не равен наблюдению. ИЛИ означает неизвестный выбор; не уточняй его.
+Не выдумывай события, слова, намерения, точный возраст или причины. Воображаемый пример явно отделяй от опыта семьи.
+Учитывай расхождения и ограничения boundaries. Не выдавай догадки за факты. Не включай личные или служебные данные.
+Верни только JSON указанной формы, без иных полей:
+{{"contract_version":"child_segment_output_v4","section_key":"{section_input.section_key}","body":"Текст"}}"""
+
+
+def mock_v7_output(section_input: ChildSectionRenderInput) -> ChildProviderOutputV4:
+    require_pair_context(section_input)
+    return ChildProviderOutputV4(
+        contract_version=OUTPUT_VERSION_V4,
+        section_key=section_input.section_key,
+        body="Где ожидания взрослого и ребёнка могут разойтись?"
+        if section_input.section_key == PAIR_SECTION_KEY
+        else f"{section_input.section_title}\n\nЧто меняется при другом темпе общения?",
+    )
+
+
+# Negative checks only. V4 contains neither an episode log nor verbatim speech;
+# a hedge cannot supply either. Keep examples subject to all safety rules.
+_EPISODE = re.compile(
+    r"\b(?:вчера|позавчера|на прошлой неделе|в прошлый раз|сегодня утром|"
+    r"(?:вы|ребенок|он|она) (?:сказал|ответил|прервал|заплакал|крикнул|произнес)\w*|"
+    r"уже помог(?:ло|ало|ла|ала|ли|али))\b"
+)
+_EXAMPLE = re.compile(r"\b(?:представьте|представим|допустим|воображаем\w+ пример|условный пример|например)\b")
+_AGE = re.compile(r"\b(?:от )?(\d+)(?:\s*(?:[-–—]|до)\s*(\d+))?\s*(?:лет|года?|годика?)\b")
+_SCORE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(?:из 100|/100|балл\w*|%)")
+_PRIVATE = re.compile(r"[\w.+-]+@[\w.-]+|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b|(?:\d[ ()+-]*){10,}")
+
+
+def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
+    text = " ".join(body.casefold().replace("ё", "е").split())
+    try:
+        validate_child_template_text(text, age_stage=section.age_stage)
+    except ChildSafetyViolation as exc:
+        raise ChildNarrativeValidationError("unsafe prose", reason_code="semantic_validation") from exc
+    rules = (*_GLOBAL_RULES, *_SECTION_RULES.get(section.section_key, ()))
+    if _PRIVATE.search(text) or any(re.search(rule, text) for _, rule in rules):
+        raise ChildNarrativeValidationError("prohibited assertion", reason_code="semantic_validation")
+    if any(f"{lo}-{hi}" != section.age_stage for lo, hi in _AGE.findall(text)):
+        raise ChildNarrativeValidationError("age not in snapshot", reason_code="semantic_validation")
+    scores = {f.score for f in (*section.owned_facts, *section.reference_facts) if f.score is not None}
+    if any(float(value.replace(",", ".")) not in scores for value in _SCORE.findall(text)):
+        raise ChildNarrativeValidationError("unsupported result", reason_code="semantic_validation")
+    # A conjunction is not itself a claim of causality. Distinguish an
+    # asserted explanation from questions, conditions and illustrative prose.
+    for sentence in re.findall(r"[^.!?;]+[.!?;]?", text):
+        if (episode := _EPISODE.search(sentence)) and not _EXAMPLE.search(sentence[: episode.start()]):
+            raise ChildNarrativeValidationError("unreported episode", reason_code="semantic_validation")
+        if sentence.endswith("?") or sentence.lstrip().startswith("если "):
+            continue
+        if sentence.lstrip().startswith(("причина в том, что", "причина — ")):
+            raise ChildNarrativeValidationError("unsupported cause", reason_code="semantic_validation")
+        attribution = _OBSERVATION_ASSERTION.search(sentence) or re.search(
+            r"\bвы (?:отметили|сообщили|указали)\b", sentence
+        )
+        if attribution and not _supported_observation(sentence, section):
+            raise ChildNarrativeValidationError("unsupported attribution", reason_code="semantic_validation")
+
+
+def _supported_observation(text: str, section: ChildSectionRenderInputV7) -> bool:
+    for fact in (*section.owned_facts, *section.reference_facts):
+        if fact.basis_kind != "observation" or not fact.meaning:
+            continue
+        if fact.topic == "transitions" and "труд" in fact.meaning and "переход" in text and "труд" in text:
+            return True
+        if fact.topic == "autonomy" and "самостоятельн" in text and fact.meaning.split()[0].lower() in text:
+            return True
+        if fact.topic == "communication" and "кратко" in fact.meaning and "кратк" in text:
+            return True
+    return False
+
+
+def validate_v7_output(
+    *, output: ChildProviderOutputV4, section_input: ChildSectionRenderInput
+) -> ChildSegmentOutputV4:
+    require_pair_context(section_input)
+    if output.section_key != section_input.section_key or not output.body.strip() or not section_input.owned_facts:
+        raise ChildNarrativeValidationError("invalid v7 section")
+    if not isinstance(section_input, ChildSectionRenderInputV7):
+        raise ChildNarrativeValidationError("invalid v7 input")
+    _check_body(output.body, section_input)
+    validated = ChildSegmentOutputV4(
+        contract_version=OUTPUT_VERSION_V4,
+        section_key=output.section_key,
+        body=output.body,
+        title=section_input.section_title,
+        cited_fact_ids=list(section_input.owned_fact_ids),
+    )
+    if isinstance(output, ChildSegmentOutputV4) and output != validated:
+        raise ChildNarrativeValidationError("invalid v7 provenance")
+    return validated

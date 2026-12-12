@@ -34,9 +34,10 @@ from app.modules.llm.usage import capture_provider_usage, validated_usage_aggreg
 
 if TYPE_CHECKING:
     from app.modules.child.narrative_v6 import ChildProviderOutputV3, ChildSegmentOutputV3
+    from app.modules.child.narrative_v7 import ChildProviderOutputV4, ChildSegmentOutputV4
 
 CHILD_PROMPT_VERSION: Final = "child-section-prompt-v1"
-CURRENT_CHILD_PROMPT_VERSION: Final = "child-section-prompt-v6"
+CURRENT_CHILD_PROMPT_VERSION: Final = "child-section-prompt-v7"
 SectionInputVersion = Literal[
     "child_section_render_input_v1",
     "child_section_render_input_v2",
@@ -44,6 +45,7 @@ SectionInputVersion = Literal[
     "child_section_render_input_v4",
     "child_section_render_input_v5",
     "child_section_render_input_v6",
+    "child_section_render_input_v7",
 ]
 _PROMPT_VERSIONS: Final[dict[SectionInputVersion, str]] = {
     "child_section_render_input_v1": CHILD_PROMPT_VERSION,
@@ -52,6 +54,7 @@ _PROMPT_VERSIONS: Final[dict[SectionInputVersion, str]] = {
     "child_section_render_input_v4": "child-section-prompt-v4",
     "child_section_render_input_v5": "child-section-prompt-v5",
     "child_section_render_input_v6": "child-section-prompt-v6",
+    "child_section_render_input_v7": "child-section-prompt-v7",
 }
 _INPUT_VERSIONS: Final[dict[str, SectionInputVersion]] = {
     "child-guidance-facts-v1": "child_section_render_input_v1",
@@ -245,7 +248,11 @@ class ChildSegmentOutputV2(ChildProviderOutputV2):
 
 def provider_output_schema(
     section_input: ChildSectionRenderInput,
-) -> type[ChildSegmentOutput] | type[ChildProviderOutputV2] | type[ChildProviderOutputV3]:
+) -> type[ChildSegmentOutput] | type[ChildProviderOutputV2] | type[ChildProviderOutputV3] | type[ChildProviderOutputV4]:
+    if section_input.contract_version == "child_section_render_input_v7":
+        from app.modules.child.narrative_v7 import ChildProviderOutputV4
+
+        return ChildProviderOutputV4
     if section_input.contract_version == "child_section_render_input_v6":
         from app.modules.child.narrative_v6 import ChildProviderOutputV3
 
@@ -328,6 +335,10 @@ class MockChildSegmentProvider:
         section_input: ChildSectionRenderInput,
     ) -> dict[str, Any]:
         del prompt
+        if section_input.contract_version == "child_section_render_input_v7":
+            from app.modules.child.narrative_v7 import mock_v7_output
+
+            return mock_v7_output(section_input).model_dump(mode="json")
         if section_input.contract_version == "child_section_render_input_v6":
             from app.modules.child.narrative_v6 import ChildSectionRenderInputV6, mock_v6_output
 
@@ -661,12 +672,20 @@ def _family_facts(payload: Mapping[str, Any], family: str) -> list[dict[str, Any
 
 
 def build_child_section_inputs(
-    guidance_facts: ChildGuidanceFacts, *, prompt_version: str | None = None, pinned: bool = False
+    guidance_facts: ChildGuidanceFacts,
+    *,
+    prompt_version: str | None = None,
+    pinned: bool = False,
+    pair_context: str | None = None,
 ) -> list[ChildSectionRenderInput]:
     """Project validated Guidance Facts into minimal, content-only provider inputs."""
 
     input_version: SectionInputVersion = _INPUT_VERSIONS[guidance_facts.contract_version]
     if prompt_version is not None:
+        if prompt_version == "child-section-prompt-v7":
+            from app.modules.child.narrative_v7 import build_inputs_v7
+
+            return build_inputs_v7(guidance_facts, pair_context=pair_context)
         if prompt_version == "child-section-prompt-v6":
             from app.modules.child.narrative_v6 import build_inputs_v6
 
@@ -734,12 +753,23 @@ def build_child_section_inputs(
 
 
 def _canonical_section_input(
-    *, guidance_facts: ChildGuidanceFacts, section_key: str, prompt_version: str | None = None, pinned: bool = False
+    *,
+    guidance_facts: ChildGuidanceFacts,
+    section_key: str,
+    prompt_version: str | None = None,
+    pinned: bool = False,
+    pair_context: str | None = None,
 ) -> ChildSectionRenderInput:
+    if prompt_version == "child-section-prompt-v7" and section_key == "pair_synthesis":
+        from app.modules.child.narrative_v7 import build_pair_input
+
+        return build_pair_input(guidance_facts)
     try:
         return next(
             item
-            for item in build_child_section_inputs(guidance_facts, prompt_version=prompt_version, pinned=pinned)
+            for item in build_child_section_inputs(
+                guidance_facts, prompt_version=prompt_version, pinned=pinned, pair_context=pair_context
+            )
             if item.section_key == section_key
         )
     except StopIteration as exc:
@@ -747,6 +777,10 @@ def _canonical_section_input(
 
 
 def _section_fact_id_map(*, guidance_facts: ChildGuidanceFacts, section_key: str) -> dict[str, str]:
+    if section_key == "pair_synthesis":
+        from app.modules.child.narrative_v7 import pair_fact_id_map
+
+        return pair_fact_id_map(guidance_facts)
     payload = guidance_prompt_content(guidance_facts)
     contract = section_contracts(guidance_facts.contract_version)[section_key]
     owned = [
@@ -783,6 +817,11 @@ def child_template_is_safe(candidate: ChildSectionFact, pinned: ChildSectionFact
 
 
 def _validate_dispatch_templates(section_input: ChildSectionRenderInput, *, guidance_facts: ChildGuidanceFacts) -> None:
+    if section_input.contract_version == "child_section_render_input_v7":
+        from app.modules.child.narrative_v7 import require_pair_context
+
+        require_pair_context(section_input)
+        return
     pinned = _canonical_section_input(
         guidance_facts=guidance_facts,
         section_key=section_input.section_key,
@@ -817,10 +856,26 @@ def _validate_dispatch_templates(section_input: ChildSectionRenderInput, *, guid
 
 def validate_segment_output(
     *,
-    output: ChildSegmentOutput | ChildProviderOutputV2 | ChildProviderOutputV3,
+    output: ChildSegmentOutput | ChildProviderOutputV2 | ChildProviderOutputV3 | ChildProviderOutputV4,
     section_input: ChildSectionRenderInput,
     guidance_facts: ChildGuidanceFacts,
-) -> ChildSegmentOutput | ChildSegmentOutputV2 | ChildSegmentOutputV3:
+    pair_context: str | None = None,
+) -> ChildSegmentOutput | ChildSegmentOutputV2 | ChildSegmentOutputV3 | ChildSegmentOutputV4:
+    from app.modules.child.narrative_v7 import ChildProviderOutputV4 as ProviderV4
+    from app.modules.child.narrative_v7 import validate_v7_output
+
+    if section_input.contract_version == "child_section_render_input_v7":
+        canonical_v7 = _canonical_section_input(
+            guidance_facts=guidance_facts,
+            section_key=section_input.section_key,
+            prompt_version=prompt_version_for_input(section_input),
+            pair_context=pair_context,
+        )
+        if section_input != canonical_v7 or not isinstance(output, ProviderV4):
+            raise ChildNarrativeValidationError("invalid v7 contract")
+        return validate_v7_output(output=output, section_input=section_input)
+    if isinstance(output, ProviderV4):
+        raise ChildNarrativeValidationError("unexpected v7 output", reason_code="output_schema")
     if section_input.contract_version == "child_section_render_input_v6":
         from app.modules.child.narrative_v6 import (
             ChildNarrativeV6ViolationError,
@@ -966,6 +1021,7 @@ def build_child_segment_intent(
     guidance_facts: ChildGuidanceFacts,
     lifecycle_token: UUID,
     prompt_version: str | None = None,
+    pair_context: str | None = None,
     artifact_generation_id: UUID | None = None,
 ) -> models.ChildSegmentGeneration:
     """Build a durable provider-call intent before the external side effect."""
@@ -974,6 +1030,7 @@ def build_child_segment_intent(
         guidance_facts=guidance_facts,
         section_key=section_input.section_key,
         prompt_version=prompt_version_for_input(section_input),
+        pair_context=pair_context,
     )
     if section_input != canonical or not canonical.owned_facts:
         raise ChildNarrativeValidationError("provider intent requires a canonical non-empty section")
@@ -1037,6 +1094,7 @@ async def run_child_segment_generation(
     section_input: ChildSectionRenderInput,
     guidance_facts: ChildGuidanceFacts,
     prompt_version: str | None = None,
+    pair_context: str | None = None,
     artifact_generation_id: UUID | None = None,
 ) -> models.ChildSegmentGeneration:
     """Generate one independently retryable section and return a persistable row."""
@@ -1045,6 +1103,7 @@ async def run_child_segment_generation(
         guidance_facts=guidance_facts,
         section_key=section_input.section_key,
         prompt_version=prompt_version_for_input(section_input),
+        pair_context=pair_context,
     )
     if section_input != canonical:
         raise ChildNarrativeValidationError("section input is not canonical")
@@ -1066,6 +1125,7 @@ async def run_child_segment_generation(
             section_key=canonical.section_key,
             prompt_version=expected_version,
             pinned=True,
+            pair_context=pair_context,
         )
     prompt_version = expected_version
     provider_name, model_name = _provider_identity(provider)
@@ -1115,6 +1175,7 @@ async def run_child_segment_generation(
             "child_section_render_input_v4",
             "child_section_render_input_v5",
             "child_section_render_input_v6",
+            "child_section_render_input_v7",
         }:
             with capture_provider_usage() as usage:
                 try:
@@ -1128,10 +1189,12 @@ async def run_child_segment_generation(
         parsed = provider_output_schema(canonical).model_validate(raw)
         output = validate_segment_output(
             output=parsed,
+            pair_context=pair_context,
             section_input=canonical,
             guidance_facts=guidance_facts,
         )
         output_payload = output.model_dump(mode="json")
+        refs = _section_fact_id_map(guidance_facts=guidance_facts, section_key=canonical.section_key)
         return _segment_row(
             guidance_facts=guidance_facts,
             section_input=canonical,
@@ -1139,13 +1202,7 @@ async def run_child_segment_generation(
             prompt_version=prompt_version,
             model_name=model_name,
             content=output.body,
-            evidence_refs=[
-                _section_fact_id_map(
-                    guidance_facts=guidance_facts,
-                    section_key=canonical.section_key,
-                )[reference]
-                for reference in output.cited_fact_ids
-            ],
+            evidence_refs=[refs[reference] for reference in output.cited_fact_ids],
             error_code=None,
             diagnostics=base_diagnostics
             | {"attempts": 1, "output_hash": _stable_hash(output_payload), "output": output_payload},
@@ -1159,6 +1216,7 @@ async def run_child_segment_generation(
             "child_section_render_input_v4",
             "child_section_render_input_v5",
             "child_section_render_input_v6",
+            "child_section_render_input_v7",
         }:
             # Persist only our bounded predicate code, never exception messages,
             # Pydantic input/context, provider output, or unsupported fact IDs.

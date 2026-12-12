@@ -260,9 +260,8 @@ def test_new_full_generation_keeps_historical_v3_facts_on_v4_prompt() -> None:
         _full_generation_prompt_version(_middle_facts(contract_version="child-guidance-facts-v3"))
         == "child-section-prompt-v4"
     )
-    # E26 supersedes V5 for new generations; V4 Guidance Facts are unchanged,
-    # so historical reports still read their stored V5 prompt version.
-    assert _full_generation_prompt_version(_signal_facts()) == "child-section-prompt-v6"
+    # S05 uses V7 only for new generations. V4 facts also back pinned V5 and V6 reports.
+    assert _full_generation_prompt_version(_signal_facts()) == "child-section-prompt-v7"
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 # SRS E26: Содержание Child Report без шаблонной прозы
 
-Статус: V6 поставлена; [S05 — свободная интерпретация и общий синтез пары](../features/E26-child-report-narrative-redesign/S05-free-interpretation.md) в работе. Редакционная приёмка открыта. [Feature E26](../features/E26-child-report-narrative-redesign/FEATURE.md) дополняет [SRS E22](SRS-E22-child-report.md), не меняя правила исторических версий.
+Статус: V6 поставлена; [S05 — свободная интерпретация и общий синтез пары](../features/E26-child-report-narrative-redesign/S05-free-interpretation.md) реализована в V7 без выкладки. Редакционная приёмка открыта. [Feature E26](../features/E26-child-report-narrative-redesign/FEATURE.md) дополняет [SRS E22](SRS-E22-child-report.md), не меняя правила исторических версий.
 
 ## Функциональные требования
 

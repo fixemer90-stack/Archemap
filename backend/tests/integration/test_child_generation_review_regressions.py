@@ -68,7 +68,12 @@ async def test_manual_recovery_completes_sections_missing_after_first_call_exhau
         clock += timedelta(seconds=30 * 2**attempt)
     assert failed.status == "narrative_failed"
     assert failed.report_id is not None
-    assert len(set(provider.section_keys)) == {"first": 1, "after_completed": 2, "disabled": 0}[failure_mode]
+    if failure_mode == "after_completed":
+        assert provider.section_keys[0] == "pair_synthesis"
+        assert provider.section_keys.count("pair_synthesis") == 1
+        assert len(set(provider.section_keys)) > 1
+    else:
+        assert set(provider.section_keys) == ({"pair_synthesis"} if failure_mode == "first" else set())
     if failure_mode == "disabled":
         assert failed.provider_calls == 0
     deterministic_models = (

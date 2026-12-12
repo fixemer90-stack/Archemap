@@ -48,7 +48,7 @@ async def test_persisted_child_presentation_keeps_ready_report_and_rejects_unlin
     result = await run_claimed_full_generation(db_session, claim=claim, provider=CountingProvider(), now=NOW)
     assert result.report_id is not None
     report = await db_session.get(models.ChildReport, result.report_id)
-    assert report is not None and report.prompt_version == "child-section-prompt-v6"
+    assert report is not None and report.prompt_version == "child-section-prompt-v7"
     facts_row = await db_session.scalar(
         select(models.ChildGuidanceFacts).where(
             models.ChildGuidanceFacts.generation_id == generation.generation_id,
@@ -62,9 +62,13 @@ async def test_persisted_child_presentation_keeps_ready_report_and_rejects_unlin
     assert manifest["status"] == "ready"
     assert manifest["quality"]["status"] in {"ready", "limited"}
     by_key = {item["key"]: item for item in manifest["sections"]}
-    assert "Расчётный показатель" in by_key["parent_style"]["body"]
-    assert "Расчётный показатель" in by_key["child_interaction_needs"]["body"]
-    assert "Расчётный показатель" in by_key["praise_recognition"]["body"]
+    rows = await repository.list_segment_generations(
+        child_profile_id=seed.child_id, generation_id=generation.generation_id
+    )
+    persisted = {row.section_key: row for row in rows}
+    assert persisted["pair_synthesis"].status == "ready" and "pair_synthesis" not in by_key
+    for key in ("parent_style", "child_interaction_needs", "praise_recognition"):
+        assert by_key[key]["body"] and by_key[key]["body"] == persisted[key].content
     core_age_id = manifest["metadata"]["age_snapshot_id"]
     assert manifest["age"]["age_snapshot_id"] == core_age_id
     assert len(manifest["sections"]) == 15
@@ -88,7 +92,7 @@ async def test_persisted_child_presentation_keeps_ready_report_and_rejects_unlin
     assert moderate
     for profile in moderate:
         section = by_key[INTERACTION_DESTINATIONS[profile["dimension"]]]
-        assert "выраженного перекоса нет" in section["body"]
+        assert profile["id"] in persisted[section["key"]].evidence_refs
     await db_session.commit()
     assert isinstance(db_session.bind, AsyncEngine)
     async with async_sessionmaker(db_session.bind, expire_on_commit=False)() as reader:

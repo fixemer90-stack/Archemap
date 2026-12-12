@@ -301,8 +301,18 @@ async def test_provider_intents_are_committed_and_recovery_preserves_completed_s
     first = await run(db_session, claim=claim, provider=provider, now=clock)
     assert first.status == "narrative_retry_waiting"
     assert first.report_id is not None
-    assert first.provider_calls == provider.calls == 2
-    completed_key, failed_key = provider.section_keys
+    # A full generation can have other chapter requests in flight at the first rejection.
+    assert first.provider_calls == provider.calls == len(set(observations)) >= 2
+    assert observations == provider.section_keys
+    completed_key, failed_key = observations[:2]
+    completed_keys = set(observations) - {failed_key}
+    if narrative_retry:
+        assert set(observations) == {"parent_style", "child_interaction_needs"}
+    else:
+        assert completed_key == "pair_synthesis"
+    generated = await repository.list_segment_generations(child_profile_id=seed.child_id, generation_id=generation_id)
+    assert {row.section_key for row in generated if row.status == "ready"} == completed_keys
+    assert {row.section_key for row in generated if row.status == "retry_waiting"} == {failed_key}
     completed = await db_session.scalar(
         select(models.ChildSegmentGeneration).where(
             models.ChildSegmentGeneration.generation_id == generation_id,
@@ -357,7 +367,7 @@ async def test_provider_intents_are_committed_and_recovery_preserves_completed_s
         await db_session.commit()
         recovery_provider = CountingProvider(fail=attempt == 2)
         recovered = await run(db_session, claim=claim, provider=recovery_provider, now=clock)
-        assert completed_key not in recovery_provider.section_keys
+        assert completed_keys.isdisjoint(recovery_provider.section_keys)
         if attempt == 2:
             assert recovered.status == "narrative_retry_waiting"
             assert recovery_provider.section_keys == [failed_key]
@@ -368,7 +378,7 @@ async def test_provider_intents_are_committed_and_recovery_preserves_completed_s
     await db_session.refresh(completed)
     assert (completed.id, completed.content, completed.diagnostics) == completed_identity
     assert await snapshot() == before
-    assert observations == [completed_key, failed_key]
+    assert observations == provider.section_keys
 
 
 @pytest.mark.asyncio

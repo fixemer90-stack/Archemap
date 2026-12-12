@@ -29,12 +29,12 @@ CONTEXT = "Разный темп перехода от решения к дей�
 BODY = "Если не спешить?" + "\n\n" + "Предложите ребёнку выбрать последний ход перед уходом."
 
 
-@pytest.mark.parametrize("version", ["child-section-prompt-v7", "child-section-prompt-v8"])
+@pytest.mark.parametrize("version", ["child-section-prompt-v7", "child-section-prompt-v8", "child-section-prompt-v9"])
 @pytest.mark.parametrize("failure", [None, PAIR, "praise_recognition"])
 async def test_pair_synthesis_precedes_chapters_and_survives_recovery(
     db_session: AsyncSession, failure: str | None, version: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if version == "child-section-prompt-v7":
+    if version != "child-section-prompt-v9":
         monkeypatch.setattr("app.modules.child.service._full_generation_prompt_version", lambda facts: version)
     seed, generation = await _seed_claimable_full_pipeline(db_session, idempotency_key="v7-synthesis")
     repo = ChildRepository(db_session)

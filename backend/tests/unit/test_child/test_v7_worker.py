@@ -146,7 +146,7 @@ async def test_pair_committed_before_bounded_parallel_chapters(monkeypatch: pyte
     assert [row["section_key"] for row in payload["sections"]] == [
         key for key in SECTION_METADATA if key in worker.calls
     ]
-    assert service._full_generation_prompt_version(worker.facts) == "child-section-prompt-v8"
+    assert service._full_generation_prompt_version(worker.facts) == "child-section-prompt-v9"
 
 
 @pytest.mark.asyncio

@@ -56,7 +56,9 @@ class ChildSectionFactV7(BaseModel):
 
 
 class ChildSectionRenderInputV7(ChildSectionRenderInput):
-    contract_version: Literal["child_section_render_input_v7", "child_section_render_input_v8"]
+    contract_version: Literal[
+        "child_section_render_input_v7", "child_section_render_input_v8", "child_section_render_input_v9"
+    ]
     age_stage: str
     boundary_version: str
     boundaries: list[str]
@@ -311,10 +313,52 @@ _REPORTED = re.compile(
 )
 
 
+_ATTRIBUTION = re.compile(
+    _REPORTED.pattern
+    + r"|\b(?:судя по вашим (?:ответам|словам)|по вашим (?:ответам|словам)|из ваших ответов|вы написали)\b"
+)
+
+
+def _check_sources(sentence: str, section: ChildSectionRenderInputV7) -> None:
+    # A conditional premise or a genuine question is not a reported answer.
+    # Scan each attribution independently, including those after a contrast.
+    for match in _ATTRIBUTION.finditer(sentence):
+        start = sentence[: match.start()].strip()
+        if match.group().startswith("вы ") and (
+            start in {"если", "что, если"} or (not start and sentence.endswith("?"))
+        ):
+            continue
+        claim = sentence[match.end() :].strip(" ,:—.!?«»")
+        # Never let a genuine answer license an added or inverted assertion.
+        if re.search(
+            r"\b(?:не|только|исключительно|всегда|никогда)\b|\bи (?:ваш |ребенок |он |она |вы )", claim
+        ) or not _supported_observation(claim, section):
+            raise ChildNarrativeValidationError("unsupported attribution", reason_code="semantic_validation")
+
+
+def _statements(text: str, section: ChildSectionRenderInputV7, contextual: bool) -> list[str]:
+    sentences = re.findall(r"[^.!?;]+[.!?;]?", text)
+    if not contextual:
+        return sentences
+    parts = []
+    for sentence in sentences:
+        for part in re.split(r",? (?:но|а|однако|зато) |, (?=то |вы |он |она |ребенок )", sentence.strip()):
+            clause = part.removeprefix("то ").strip()
+            _check_sources(clause, section)
+            parts.append(clause)
+    return parts
+
+
 def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
     text = " ".join(body.casefold().replace("ё", "е").split())
+    contextual = section.contract_version == "child_section_render_input_v9"
     try:
-        validate_child_template_text(text, age_stage=section.age_stage)
+        if contextual:
+            from app.modules.child.contextual_safety import validate_contextual_text
+
+            validate_contextual_text(text, age_stage=section.age_stage)
+        else:
+            validate_child_template_text(text, age_stage=section.age_stage)
     except ChildSafetyViolation as exc:
         raise ChildNarrativeValidationError("unsafe prose", reason_code="semantic_validation") from exc
     if _PRIVATE.search(text):
@@ -326,7 +370,7 @@ def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
         raise ChildNarrativeValidationError("unsupported result", reason_code="semantic_validation")
     # A conjunction is not itself a claim of causality. Distinguish an
     # asserted explanation from questions, conditions and illustrative prose.
-    for sentence in re.findall(r"[^.!?;]+[.!?;]?", text):
+    for sentence in _statements(text, section, contextual):
         clause = sentence.strip()
         if clause.endswith("?") or clause.startswith("если "):
             continue
@@ -339,7 +383,7 @@ def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
         ):
             raise ChildNarrativeValidationError("unsupported cause", reason_code="semantic_validation")
         attribution = _REPORTED.search(sentence)
-        if attribution and not _supported_observation(sentence, section):
+        if not contextual and attribution and not _supported_observation(sentence, section):
             raise ChildNarrativeValidationError("unsupported attribution", reason_code="semantic_validation")
 
 
@@ -385,10 +429,10 @@ def validate_v7_output(
         raise ChildNarrativeValidationError("invalid v7 section")
     if not isinstance(section_input, ChildSectionRenderInputV7):
         raise ChildNarrativeValidationError("invalid v7 input")
-    if section_input.contract_version == "child_section_render_input_v8":
+    if section_input.contract_version in {"child_section_render_input_v8", "child_section_render_input_v9"}:
         from app.modules.child.narrative_v8 import check_public_text
 
-        check_public_text(output.body)
+        check_public_text(output.body, v9=section_input.contract_version == "child_section_render_input_v9")
     _check_body(output.body, section_input)
     validated = ChildSegmentOutputV4(
         contract_version=OUTPUT_VERSION_V4,

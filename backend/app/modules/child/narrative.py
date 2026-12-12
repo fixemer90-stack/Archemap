@@ -38,9 +38,11 @@ if TYPE_CHECKING:
     from app.modules.child.narrative_v7 import ChildProviderOutputV4, ChildSegmentOutputV4
 
 CHILD_PROMPT_VERSION: Final = "child-section-prompt-v1"
-CURRENT_CHILD_PROMPT_VERSION: Final = "child-section-prompt-v8"
-PAIR_PROMPTS: Final = frozenset({"child-section-prompt-v7", "child-section-prompt-v8"})
-PAIR_INPUTS: Final = frozenset({"child_section_render_input_v7", "child_section_render_input_v8"})
+CURRENT_CHILD_PROMPT_VERSION: Final = "child-section-prompt-v9"
+PAIR_PROMPTS: Final = frozenset({"child-section-prompt-v7", "child-section-prompt-v8", "child-section-prompt-v9"})
+PAIR_INPUTS: Final = frozenset(
+    {"child_section_render_input_v7", "child_section_render_input_v8", "child_section_render_input_v9"}
+)
 SectionInputVersion = Literal[
     "child_section_render_input_v1",
     "child_section_render_input_v2",
@@ -50,6 +52,7 @@ SectionInputVersion = Literal[
     "child_section_render_input_v6",
     "child_section_render_input_v7",
     "child_section_render_input_v8",
+    "child_section_render_input_v9",
 ]
 _PROMPT_VERSIONS: Final[dict[SectionInputVersion, str]] = {
     "child_section_render_input_v1": CHILD_PROMPT_VERSION,
@@ -60,6 +63,7 @@ _PROMPT_VERSIONS: Final[dict[SectionInputVersion, str]] = {
     "child_section_render_input_v6": "child-section-prompt-v6",
     "child_section_render_input_v7": "child-section-prompt-v7",
     "child_section_render_input_v8": "child-section-prompt-v8",
+    "child_section_render_input_v9": "child-section-prompt-v9",
 }
 _INPUT_VERSIONS: Final[dict[str, SectionInputVersion]] = {
     "child-guidance-facts-v1": "child_section_render_input_v1",
@@ -293,7 +297,7 @@ class StructuredChildProvider(Protocol):
 
 
 def provider_materials(item: ChildSectionRenderInput) -> BaseModel:
-    if item.contract_version == "child_section_render_input_v8":
+    if item.contract_version in {"child_section_render_input_v8", "child_section_render_input_v9"}:
         from app.modules.child.narrative_v8 import author_materials
 
         return author_materials(item)
@@ -700,9 +704,16 @@ def build_child_section_inputs(
             from app.modules.child.narrative_v7 import build_inputs_v7
 
             chapters = build_inputs_v7(guidance_facts, pair_context=pair_context)
-            if prompt_version == "child-section-prompt-v8":
+            if prompt_version in {"child-section-prompt-v8", "child-section-prompt-v9"}:
                 return [
-                    item.model_copy(update={"contract_version": "child_section_render_input_v8"}) for item in chapters
+                    item.model_copy(
+                        update={
+                            "contract_version": "child_section_render_input_v9"
+                            if prompt_version == "child-section-prompt-v9"
+                            else "child_section_render_input_v8"
+                        }
+                    )
+                    for item in chapters
                 ]
             return chapters
         if prompt_version == "child-section-prompt-v6":
@@ -783,8 +794,14 @@ def _canonical_section_input(
         from app.modules.child.narrative_v7 import build_pair_input
 
         pair = build_pair_input(guidance_facts)
-        if prompt_version == "child-section-prompt-v8":
-            return pair.model_copy(update={"contract_version": "child_section_render_input_v8"})
+        if prompt_version in {"child-section-prompt-v8", "child-section-prompt-v9"}:
+            return pair.model_copy(
+                update={
+                    "contract_version": "child_section_render_input_v9"
+                    if prompt_version == "child-section-prompt-v9"
+                    else "child_section_render_input_v8"
+                }
+            )
         return pair
     try:
         return next(
@@ -1208,6 +1225,7 @@ async def run_child_segment_generation(
             "child_section_render_input_v6",
             "child_section_render_input_v7",
             "child_section_render_input_v8",
+            "child_section_render_input_v9",
         }:
             with capture_provider_usage() as usage:
                 try:
@@ -1250,6 +1268,7 @@ async def run_child_segment_generation(
             "child_section_render_input_v6",
             "child_section_render_input_v7",
             "child_section_render_input_v8",
+            "child_section_render_input_v9",
         }:
             # Persist only our bounded predicate code, never exception messages,
             # Pydantic input/context, provider output, or unsupported fact IDs.

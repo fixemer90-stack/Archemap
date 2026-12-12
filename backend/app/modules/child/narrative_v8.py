@@ -83,7 +83,10 @@ def _material(fact: ChildSectionFactV7) -> dict[str, Any]:
 
 
 def author_materials(item: ChildSectionRenderInput) -> AuthorMaterials:
-    if not isinstance(item, ChildSectionRenderInputV7) or item.contract_version != "child_section_render_input_v8":
+    if not isinstance(item, ChildSectionRenderInputV7) or item.contract_version not in {
+        "child_section_render_input_v8",
+        "child_section_render_input_v9",
+    }:
         raise ChildNarrativeValidationError("unexpected editorial contract")
     require_pair_context(item)
     pair = item.section_key == PAIR_SECTION_KEY
@@ -153,7 +156,14 @@ _TECHNICAL = re.compile(
 )
 
 
-def check_public_text(text: str) -> None:
+def check_public_text(text: str, *, v9: bool = False) -> None:
     normalized = unicodedata.normalize("NFKC", text).casefold().replace("\\_", "_")
-    if _TECHNICAL.search("".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")):
+    clean = "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
+    if _TECHNICAL.search(clean) or (
+        v9
+        and any(
+            k in clean
+            for k in ("child_section_render_input_v9", "child-section-prompt-v9", "child_report_narrative_v9")
+        )
+    ):
         raise ChildNarrativeValidationError("technical identifier in prose", reason_code="technical_identifier")

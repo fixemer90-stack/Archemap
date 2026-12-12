@@ -17,11 +17,11 @@ PAIR = "pair_synthesis"
 
 
 @pytest.mark.parametrize("name", ["deepseek", "openrouter"])
-async def test_real_wire_and_saved_hashes(name: str) -> None:
-    assert narrative.CURRENT_CHILD_PROMPT_VERSION == V8
+@pytest.mark.parametrize("version", [V8, "child-section-prompt-v9"])
+async def test_real_wire_and_saved_hashes(name: str, version: str) -> None:
     facts = _middle_facts(contract_version="child-guidance-facts-v4", parent_score=78.0)
     pair = narrative._canonical_section_input(
-        guidance_facts=facts, section_key=PAIR, prompt_version=V8, pair_context=None
+        guidance_facts=facts, section_key=PAIR, prompt_version=version, pair_context=None
     )
     cls = DeepSeekProvider if name == "deepseek" else OpenRouterProvider
     provider = cls(api_key="fixture", model="fixture-model-v1", timeout_seconds=5, max_retries=0)
@@ -43,7 +43,7 @@ async def test_real_wire_and_saved_hashes(name: str) -> None:
                 if key == PAIR
                 else next(
                     x
-                    for x in narrative.build_child_section_inputs(facts, prompt_version=V8, pair_context=context)
+                    for x in narrative.build_child_section_inputs(facts, prompt_version=version, pair_context=context)
                     if x.section_key == key
                 )
             )
@@ -78,7 +78,7 @@ async def test_real_wire_and_saved_hashes(name: str) -> None:
                 assert private not in str(messages)
             if key == PAIR:
                 assert "Общее понимание отношений" not in payload
-                context = assembly.verified_pair_context(facts, rows, prompt_version=V8)
+                context = assembly.verified_pair_context(facts, rows, prompt_version=version)
                 assert context == body
             else:
                 assert payload["Общее понимание отношений"] == context
@@ -87,7 +87,9 @@ async def test_real_wire_and_saved_hashes(name: str) -> None:
                     assert "Возрастной ориентир" in str(payload["Материалы этой главы"])
         assert len(route.calls) == 16
     assert (
-        assembly.assemble_child_report_payload(guidance_facts=facts, segment_rows=rows, prompt_version=V8)["status"]
+        assembly.assemble_child_report_payload(guidance_facts=facts, segment_rows=rows, prompt_version=version)[
+            "status"
+        ]
         == "ready"
     )
     with pytest.raises(narrative.ChildNarrativeValidationError):

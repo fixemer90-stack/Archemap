@@ -261,7 +261,7 @@ def test_new_full_generation_keeps_historical_v3_facts_on_v4_prompt() -> None:
         == "child-section-prompt-v4"
     )
     # S05 uses V7 only for new generations. V4 facts also back pinned V5 and V6 reports.
-    assert _full_generation_prompt_version(_signal_facts()) == "child-section-prompt-v8"
+    assert _full_generation_prompt_version(_signal_facts()) == "child-section-prompt-v9"
 
 
 @pytest.mark.parametrize(

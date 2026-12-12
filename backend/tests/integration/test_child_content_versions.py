@@ -272,13 +272,13 @@ async def test_legacy_read_and_new_full_report_repair_preserve_old_hashes_and_pu
     repaired = await run_claimed_full_generation(db_session, claim=repair_claim, provider=CountingProvider(), now=NOW)
     assert repaired.report_id is not None and repaired.report_id != legacy_report.id
     repaired_report = await db_session.get(models.ChildReport, repaired.report_id)
-    assert repaired_report is not None and repaired_report.prompt_version == "child-section-prompt-v8"
+    assert repaired_report is not None and repaired_report.prompt_version == "child-section-prompt-v9"
     repaired_assembly = await db_session.scalar(
         select(models.ChildReportAssembly).where(
             models.ChildReportAssembly.generation_id == repair.generation.generation_id
         )
     )
-    assert repaired_assembly is not None and repaired_assembly.contract_version == "child_report_narrative_v8"
+    assert repaired_assembly is not None and repaired_assembly.contract_version == "child_report_narrative_v9"
     await db_session.commit()
     assert isinstance(db_session.bind, AsyncEngine)
     sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)

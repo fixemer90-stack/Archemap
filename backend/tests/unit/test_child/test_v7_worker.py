@@ -22,7 +22,7 @@ PAIR = "pair_synthesis"
 
 class Worker:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.facts = _middle_facts(contract_version="child-guidance-facts-v4")
+        self.facts = _middle_facts(contract_version="child-guidance-facts-v4", parent_score=78.0)
         self.report = models.ChildReport(
             id=uuid4(),
             version=1,
@@ -140,7 +140,7 @@ async def test_pair_committed_before_bounded_parallel_chapters(monkeypatch: pyte
     assert 1 < worker.peak <= 4
     assert all(worker.checks)
     assert set(worker.rows) == {PAIR, *SECTION_METADATA}
-    assert result.provider_calls == len(worker.calls) == len(set(worker.calls))
+    assert result.provider_calls == len(worker.calls) == len(set(worker.calls)) == 1 + 15
     assert set(worker.calls) == {key for key, row in worker.rows.items() if row.status == "ready"}
     payload = worker.repo.checkpoint_generation_assembly.await_args.kwargs["payload"]
     assert [row["section_key"] for row in payload["sections"]] == [

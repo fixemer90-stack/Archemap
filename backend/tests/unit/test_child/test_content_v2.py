@@ -19,14 +19,16 @@ from app.modules.child.narrative import build_child_section_inputs
 from app.modules.child.quality import validate_guidance_facts
 
 
-def _middle_facts(*, contract_version: str = "child-guidance-facts-v2") -> ChildGuidanceFacts:
+def _middle_facts(
+    *, contract_version: str = "child-guidance-facts-v2", parent_score: float = 57.0
+) -> ChildGuidanceFacts:
     from uuid import uuid4
 
     from tests.unit.test_child.test_context_resolver import _answers, _scores
 
     from app.modules.child.context_resolver import resolve_context
 
-    base = _current_facts()
+    base = _current_facts(parent_score=parent_score)
     age = ResolverAgeSnapshot(base.age_snapshot_id, "3-6", date(2026, 10, 22), "child-age-mvp-1")
     scores: list[dict[str, Any]] = [
         {**item, "score": 53.0, "confidence": 0.7, "pattern": "moderate_tension"} for item in _scores()

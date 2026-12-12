@@ -68,13 +68,15 @@ class ChildSectionRenderInputV7(ChildSectionRenderInput):
 
 
 class ChildProviderOutputV4(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Only the three declared fields cross the provider boundary.
+    model_config = ConfigDict(extra="ignore", strict=True)
     contract_version: Literal["child_segment_output_v4"]
     section_key: str
     body: str = Field(min_length=1)
 
 
 class ChildSegmentOutputV4(ChildProviderOutputV4):
+    model_config = ConfigDict(extra="forbid", strict=True)
     title: str
     cited_fact_ids: list[str] = Field(min_length=1)
 

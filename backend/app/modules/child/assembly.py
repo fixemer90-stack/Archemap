@@ -302,6 +302,10 @@ def _verify_generation_metadata(
     expected_input, expected_prompt = expected_hashes
     if type(input_hash) is not str or input_hash != expected_input:
         raise ChildNarrativeValidationError("segment input hash mismatch")
+    if section_input.contract_version == "child_section_render_input_v7" and prompt_hash != expected_prompt:
+        from app.modules.child.narrative_v7 import original_prompt_v7
+
+        expected_prompt = _stable_hash({"prompt": original_prompt_v7(section_input)})
     if type(prompt_hash) is not str or prompt_hash != expected_prompt:
         raise ChildNarrativeValidationError("segment prompt hash mismatch")
     return {"provider": provider, "model": model, "prompt_version": row.prompt_version}

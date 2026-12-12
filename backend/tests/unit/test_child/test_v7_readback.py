@@ -202,3 +202,21 @@ async def test_ready_synthesis_requires_real_attempt_and_no_failure_marker() -> 
     pair.diagnostics["attempts"] = False
     with pytest.raises(ChildNarrativeValidationError):
         assembly.verified_pair_context(facts, [pair])
+
+
+@pytest.mark.asyncio
+async def test_original_v7_synthesis_stays_readable_after_prompt_revision() -> None:
+    from app.modules.child.narrative_v7 import build_pair_input, build_prompt_v7
+
+    facts = _middle_facts(contract_version="child-guidance-facts-v4")
+    pair = await _pair(facts)
+    original = "5d338c80135b1e2299e7506de1237ba67e1d4648fc55eb475e0e1242348dab12"
+    assert pair.content is not None
+    assert pair.diagnostics["prompt_hash"] != original
+    pair.diagnostics["prompt_hash"] = original
+    assert assembly.verified_pair_context(facts, [pair]) == pair.content
+    assert "методику" in build_prompt_v7(build_pair_input(facts))
+    chapter = build_child_section_inputs(facts, prompt_version=VERSION, pair_context=pair.content)[1]
+    prompt = build_prompt_v7(chapter)
+    assert "взрослому" in prompt and "pair_context" in prompt and "абзац" in prompt
+    assert chapter.section_key in prompt and pair.content not in prompt

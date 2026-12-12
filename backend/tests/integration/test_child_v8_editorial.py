@@ -47,6 +47,21 @@ async def test_leak_retries_only_the_rejected_segment(db_session: AsyncSession, 
             db_session, owner_user_id=seed.owner_id, report_id=result.report_id
         )
         assert "pair_context" not in str(view) and "pair_context" not in render_child_report_html(view)
+        if attempt == 1:
+            from io import BytesIO
+
+            from pypdf import PdfReader
+
+            from app.modules.child.pdf import render_child_report_pdf
+
+            calls = provider.calls
+            pages = PdfReader(BytesIO(render_child_report_pdf(view))).pages
+            text = "".join("".join(page.extract_text().split()).removesuffix(str(n)) for n, page in enumerate(pages, 1))
+            assert "pair_context" not in text and "Не публиковать".replace(" ", "") not in text
+            assert provider.calls == calls
+            if not persistent:
+                assert len(view["sections"]) == 15
+                assert all(s["body"] and "".join(s["body"].split()) in text for s in view["sections"])
         if attempt == 0:
             assert result.status == "narrative_retry_waiting"
             if target == "pair_synthesis":

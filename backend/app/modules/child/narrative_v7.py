@@ -246,6 +246,7 @@ def mock_v7_output(section_input: ChildSectionRenderInput) -> ChildProviderOutpu
 # a hedge cannot supply either. Keep examples subject to all safety rules.
 _EPISODE = re.compile(
     r"\b(?:вчера|позавчера|на прошлой неделе|в прошлый раз|сегодня утром|"
+    r"на выходных (?:ваш )?ребенок \w+л(?:а|ся|ась)?|"
     r"(?:вы|ребенок|он|она) (?:сказал|ответил|прервал|заплакал|крикнул|произнес)\w*|"
     r"уже помог(?:ло|ало|ла|ала|ли|али))\b"
 )
@@ -272,11 +273,14 @@ def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
     # A conjunction is not itself a claim of causality. Distinguish an
     # asserted explanation from questions, conditions and illustrative prose.
     for sentence in re.findall(r"[^.!?;]+[.!?;]?", text):
+        clause = sentence.strip()
+        if clause.endswith("?") or clause.startswith("если "):
+            continue
         if (episode := _EPISODE.search(sentence)) and not _EXAMPLE.search(sentence[: episode.start()]):
             raise ChildNarrativeValidationError("unreported episode", reason_code="semantic_validation")
-        if sentence.endswith("?") or sentence.lstrip().startswith("если "):
-            continue
-        if sentence.lstrip().startswith(("причина в том, что", "причина — ")):
+        if clause.startswith(("причина в том, что", "причина — ")) or re.match(
+            r"(?:ваш )?(?:ребенок|он|она) \w+(?:ет|ит|ется|ится|лся|лась),? потому что вы\b", clause
+        ):
             raise ChildNarrativeValidationError("unsupported cause", reason_code="semantic_validation")
         attribution = _OBSERVATION_ASSERTION.search(sentence) or re.search(
             r"\bвы (?:отметили|сообщили|указали)\b", sentence
@@ -286,8 +290,19 @@ def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
 
 
 def _supported_observation(text: str, section: ChildSectionRenderInputV7) -> bool:
+    # Only explicit attribution to an answer needs a matching observation.
+    # A grouped answer can be paraphrased but not narrowed to one of its options.
     for fact in (*section.owned_facts, *section.reference_facts):
         if fact.basis_kind != "observation" or not fact.meaning:
+            continue
+        if fact.meaning.casefold().replace("ё", "е") in text:
+            return True
+        if "ИЛИ" in fact.meaning:
+            if " или " not in text:
+                continue
+            alternatives = _ALTERNATIVES.get(fact.meaning, ())
+            if alternatives and all(stem in text for stem in alternatives):
+                return True
             continue
         if fact.topic == "transitions" and "труд" in fact.meaning and "переход" in text and "труд" in text:
             return True
@@ -296,6 +311,16 @@ def _supported_observation(text: str, section: ChildSectionRenderInputV7) -> boo
         if fact.topic == "communication" and "кратко" in fact.meaning and "кратк" in text:
             return True
     return False
+
+
+_ALTERNATIVES = {
+    _ANSWER_SIDES["soothing"][0]: ("пространств", "переключ"),
+    _ANSWER_SIDES["soothing"][1]: ("контакт", "разговор", "присутств"),
+    _ANSWER_SIDES["boundaries"][0]: ("протест", "замыка"),
+    _ANSWER_SIDES["boundaries"][1]: ("сразу", "объяснен", "ограничен"),
+    _ANSWER_SIDES["communication"][1]: ("подробн", "показ"),
+    _ANSWER_SIDES["transitions"][1]: ("спокойн", "предупрежд"),
+}
 
 
 def validate_v7_output(

@@ -110,3 +110,59 @@ def test_technical_markers_are_not_prose(key: str, token: str) -> None:
     )
     with pytest.raises(narrative.ChildNarrativeValidationError, match="technical"):
         narrative.validate_segment_output(output=output, section_input=item, guidance_facts=facts, pair_context=context)
+
+
+def test_author_sees_only_scoped_responses_not_a_promoted_hypothesis(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.unit.test_child import test_context_resolver as fixtures
+    from tests.unit.test_child.test_thematic_signals_v5 import _signal_facts
+
+    from app.modules.child.narrative_v8 import QUESTIONS, author_materials
+
+    assert list(QUESTIONS) == list(SECTION_METADATA) and len(set(QUESTIONS.values())) == 15
+    answers = fixtures._answers()
+    monkeypatch.setattr(fixtures, "_answers", lambda: answers)
+    answer = next(item for item in answers if item["question_key"] == "observation_soothing")
+    for option, meaning, relation in [
+        ("space", "пространство", "расходится"),
+        ("talk", "разговор", "согласуется"),
+        (None, "Нет наблюдения", None),
+    ]:
+        if option:
+            answer["option"] = option
+        facts = _signal_facts(80.0, observations=option is not None)
+        context = "Взрослый может ценить порядок."
+        inputs = {
+            x.section_key: x
+            for x in narrative.build_child_section_inputs(facts, prompt_version=V8, pair_context=context)
+        }
+        pair = narrative._canonical_section_input(guidance_facts=facts, section_key=PAIR, prompt_version=V8)
+        for item, field in [(pair, "Материалы пары"), (inputs["soothing_support"], "Материалы этой главы")]:
+            data = author_materials(item).root[field]
+            (response,) = [
+                f
+                for f in data
+                if f.get("Тема") == "успокоение" and f["Источник"] in {"Ответ взрослого", "Ограничение данных"}
+            ]
+            assert meaning in response["Содержание"]
+            if relation:
+                assert "ИЛИ" in response["Содержание"] and relation in response["Особенность"]
+            else:
+                assert response["Источник"] == "Ограничение данных"
+        age = author_materials(inputs["current_age"]).root
+        assert age["Общее понимание отношений"] == context
+        assert all(f["Источник"] == "Возрастной ориентир" for f in age["Материалы этой главы"])
+        assert "Ответ взрослого" not in str(age)
+
+
+async def test_old_synthesis_cannot_authorize_new_chapter() -> None:
+    from tests.unit.test_child.test_v7_readback import _pair
+
+    facts = _middle_facts(contract_version="child-guidance-facts-v4", parent_score=78.0)
+    row = await _pair(facts)
+    old = assembly.verified_pair_context(facts, [row])
+    assert old
+    chapter = narrative.build_child_section_inputs(facts, prompt_version=V8, pair_context=old)[0]
+    with pytest.raises(narrative.ChildNarrativeValidationError, match="verified pair"):
+        await narrative.run_child_segment_generation(
+            provider=narrative.MockChildSegmentProvider(), section_input=chapter, guidance_facts=facts, pair_context=old
+        )

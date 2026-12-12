@@ -60,9 +60,7 @@ async def test_persisted_failed_praise_retry_keeps_version_diagnostics_and_api_p
             historical.setattr(
                 "app.modules.child.guidance_facts.CURRENT_GUIDANCE_FACTS_CONTRACT_VERSION", "child-guidance-facts-v3"
             )
-            historical.setattr(
-                "app.modules.child.service._full_generation_prompt_version", lambda facts: prompt_version
-            )
+        historical.setattr("app.modules.child.service._full_generation_prompt_version", lambda facts: prompt_version)
         initial = await run_claimed_full_generation(db_session, claim=claim, provider=initial_provider, now=NOW)
     assert initial.status == "narrative_failed" and initial.report_id is not None
     report = await db_session.get(models.ChildReport, initial.report_id)

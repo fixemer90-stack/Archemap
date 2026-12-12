@@ -2,13 +2,18 @@
 """Offline tests of the pair/chapter writer contract."""
 
 import json
+from dataclasses import replace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
 import respx
+from tests.unit.test_child.test_child_safety_gates import _rehash_payload
 from tests.unit.test_child.test_narrative_v6 import _facts
 
+from app.modules.child import assembly, models
+from app.modules.child.guidance_facts import ChildGuidanceFacts
 from app.modules.child.narrative import (
     CURRENT_CHILD_PROMPT_VERSION,
     ChildNarrativeValidationError,
@@ -50,6 +55,74 @@ def test_changed_missing_and_contradictory_observation_reach_both_stages(monkeyp
             assert ("ИЛИ" in basis[0]["meaning"]) is (option is not None)
 
 
+def _saved_context(facts: ChildGuidanceFacts, row: models.ChildSegmentGeneration) -> str:
+    row.id = uuid4()
+    row.lifecycle_token = uuid4()
+    context = assembly.verified_pair_context(facts, [row])
+    assert context and context == row.content
+    return context
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drift", ["plain", "forged", "projection", "child", "generation", "retry", "facts"])
+async def test_chapter_requires_bound_pair_even_when_projection_matches(
+    drift: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    facts = _facts()
+    provider = MockChildSegmentProvider()
+    pair = await run_child_segment_generation(
+        provider=provider, section_input=build_pair_input(facts), guidance_facts=facts
+    )
+    context = _saved_context(facts, pair)
+    target = None
+    match drift:
+        case "plain":
+            context = str(context)
+        case "forged":
+            context = type(context)(str(context))
+        case "child":
+            facts = replace(_facts(), generation_id=facts.generation_id)
+        case "generation":
+            target = facts.generation_id
+            facts = replace(facts, generation_id=uuid4())
+        case "retry":
+            target = uuid4()
+        case "facts":
+            facts = replace(facts, parent_profile_id=uuid4())
+            payload = facts.to_payload()
+            _rehash_payload(payload)
+            registry = payload["evidence_registry"]
+            contract = next(v for v in registry.values() if v["source_type"] == "guidance_contract")
+            contract["contract_version"] = facts.contract_version
+            facts = replace(facts, input_hash=contract["input_hash"], evidence_registry=registry)
+    projected = "подмена" if drift == "projection" else context
+    chapter = next(
+        i
+        for i in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=projected)
+        if i.owned_facts
+    )
+    dispatch = AsyncMock()
+    monkeypatch.setattr(provider, "generate_segment", dispatch)
+    with pytest.raises(ChildNarrativeValidationError):
+        build_child_segment_intent(
+            provider=provider,
+            section_input=chapter,
+            guidance_facts=facts,
+            pair_context=context,
+            artifact_generation_id=target,
+            lifecycle_token=uuid4(),
+        )
+    with pytest.raises(ChildNarrativeValidationError):
+        await run_child_segment_generation(
+            provider=provider,
+            section_input=chapter,
+            guidance_facts=facts,
+            pair_context=context,
+            artifact_generation_id=target,
+        )
+    dispatch.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_pair_and_chapters_share_schema_and_separate_provenance() -> None:
     assert CURRENT_CHILD_PROMPT_VERSION == "child-section-prompt-v7"
@@ -60,12 +133,15 @@ async def test_pair_and_chapters_share_schema_and_separate_provenance() -> None:
     provider = MockChildSegmentProvider()
     row = await run_child_segment_generation(provider=provider, section_input=pair, guidance_facts=facts)
     assert row.status == "ready" and row.content
-    inputs = build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=row.content)
+    with pytest.raises(ChildNarrativeValidationError):
+        assembly.verified_pair_context(facts, [row])
+    context = _saved_context(facts, row)
+    inputs = build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=context)
     assert len(inputs) == 15 and pair.section_key not in {i.section_key for i in inputs}
     assert build_child_section_inputs(facts)[0].contract_version == "child_section_render_input_v5"
     chapter = next(i for i in inputs if i.owned_facts)
     result = await run_child_segment_generation(
-        provider=provider, section_input=chapter, guidance_facts=facts, pair_context=row.content
+        provider=provider, section_input=chapter, guidance_facts=facts, pair_context=context
     )
     for item, saved in ((pair, row), (chapter, result)):
         assert saved.status == "ready"
@@ -99,7 +175,10 @@ async def test_pair_and_chapters_share_schema_and_separate_provenance() -> None:
 @pytest.mark.asyncio
 async def test_openrouter_request_and_free_paragraphs(body: str) -> None:
     facts = _facts()
-    context = "Одинаково ли понимается конец игры?"
+    pair = await run_child_segment_generation(
+        provider=MockChildSegmentProvider(), section_input=build_pair_input(facts), guidance_facts=facts
+    )
+    context = _saved_context(facts, pair)
     chapter = next(
         i
         for i in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=context)

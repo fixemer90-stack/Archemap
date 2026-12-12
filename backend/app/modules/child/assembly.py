@@ -33,6 +33,7 @@ from app.modules.child.narrative import (
     prompt_version_for_input,
     validate_segment_output,
 )
+from app.modules.child.narrative_v7_context import VerifiedPairContext, _bind_verified_pair
 from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_prompt
 
 if TYPE_CHECKING:
@@ -445,7 +446,7 @@ def verified_pair_context(
     segment_rows: Sequence[models.ChildSegmentGeneration],
     *,
     artifact_generation_id: UUID | None = None,
-) -> str | None:
+) -> VerifiedPairContext | None:
     """Only a verified internal result may condition the chapter projections."""
     pairs = [row for row in segment_rows if row.section_key == "pair_synthesis"]
     if not pairs:
@@ -467,8 +468,10 @@ def verified_pair_context(
         return None
     if row.status != "ready":
         raise ChildNarrativeValidationError("invalid pair synthesis status")
-    _validate_ready_output(row=row, section_input=pair_input, guidance_facts=guidance_facts)
-    return row.content
+    if not isinstance(row.id, UUID) or not isinstance(row.lifecycle_token, UUID) or type(row.content) is not str:
+        raise ChildNarrativeValidationError("pair synthesis requires a saved provider result")
+    output = _validate_ready_output(row=row, section_input=pair_input, guidance_facts=guidance_facts)
+    return _bind_verified_pair(output.body, guidance_facts, artifact_generation_id)
 
 
 def assemble_child_report_payload(

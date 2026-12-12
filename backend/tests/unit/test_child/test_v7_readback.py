@@ -95,11 +95,14 @@ class _Prose(MockChildSegmentProvider):
 async def _pair(facts: ChildGuidanceFacts, *, disabled: bool = False) -> models.ChildSegmentGeneration:
     from app.modules.child.narrative_v7 import build_pair_input
 
-    return await run_child_segment_generation(
+    row = await run_child_segment_generation(
         provider=DisabledChildSegmentProvider() if disabled else MockChildSegmentProvider(),
         section_input=build_pair_input(facts),
         guidance_facts=facts,
     )
+    row.id = uuid4()
+    row.lifecycle_token = uuid4()
+    return row
 
 
 @pytest.mark.asyncio
@@ -130,17 +133,22 @@ async def test_retry_chapters_read_only_against_verified_synthesis_in_manifest_o
         if item.owned_facts
     ]
     retry = uuid4()
+    retry_context = assembly.verified_pair_context(facts, [pair], artifact_generation_id=retry)
+    assert retry_context == context
     rows = [
         await run_child_segment_generation(
             provider=_Prose() if idx == 0 else MockChildSegmentProvider(),
             section_input=item,
             guidance_facts=facts,
             artifact_generation_id=retry if idx == 0 else None,
-            pair_context=context,
+            pair_context=retry_context if idx == 0 else context,
         )
         for idx, item in enumerate(chapters[:2])
     ]
     assert [row.status for row in rows] == ["ready", "ready"]
+    for row in rows:
+        row.id = uuid4()
+        row.lifecycle_token = uuid4()
     reversed_rows = [rows[1], pair, rows[0]]
     result = assembly.assemble_child_report_payload(
         guidance_facts=facts, segment_rows=reversed_rows, prompt_version=VERSION, artifact_generation_id=retry

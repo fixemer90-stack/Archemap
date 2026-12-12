@@ -20,6 +20,7 @@ from app.modules.child.guidance_facts import (
     SOURCE_PROFILE_CONTRACT_VERSIONS,
     ChildGuidanceFacts,
 )
+from app.modules.child.narrative_v7_context import matches_verified_pair
 from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_prompt
 from app.modules.child.quality import fact_matches_section, guidance_prompt_content, section_contracts
 from app.modules.child.safety import (
@@ -1014,6 +1015,25 @@ def _segment_row(
     )
 
 
+def _canonical_dispatch_input(
+    section_input: ChildSectionRenderInput,
+    guidance_facts: ChildGuidanceFacts,
+    pair_context: str | None,
+    artifact_generation_id: UUID | None,
+) -> ChildSectionRenderInput:
+    version = prompt_version_for_input(section_input)
+    if version == "child-section-prompt-v7" and section_input.section_key != "pair_synthesis":
+        if not matches_verified_pair(pair_context, guidance_facts, artifact_generation_id):
+            raise ChildNarrativeValidationError("chapter requires verified pair synthesis for this generation")
+        pair_context = str(pair_context)
+    return _canonical_section_input(
+        guidance_facts=guidance_facts,
+        section_key=section_input.section_key,
+        prompt_version=version,
+        pair_context=pair_context,
+    )
+
+
 def build_child_segment_intent(
     *,
     provider: ChildSegmentProvider,
@@ -1026,12 +1046,7 @@ def build_child_segment_intent(
 ) -> models.ChildSegmentGeneration:
     """Build a durable provider-call intent before the external side effect."""
 
-    canonical = _canonical_section_input(
-        guidance_facts=guidance_facts,
-        section_key=section_input.section_key,
-        prompt_version=prompt_version_for_input(section_input),
-        pair_context=pair_context,
-    )
+    canonical = _canonical_dispatch_input(section_input, guidance_facts, pair_context, artifact_generation_id)
     if section_input != canonical or not canonical.owned_facts:
         raise ChildNarrativeValidationError("provider intent requires a canonical non-empty section")
     expected_version = prompt_version_for_input(canonical)
@@ -1099,12 +1114,7 @@ async def run_child_segment_generation(
 ) -> models.ChildSegmentGeneration:
     """Generate one independently retryable section and return a persistable row."""
 
-    canonical = _canonical_section_input(
-        guidance_facts=guidance_facts,
-        section_key=section_input.section_key,
-        prompt_version=prompt_version_for_input(section_input),
-        pair_context=pair_context,
-    )
+    canonical = _canonical_dispatch_input(section_input, guidance_facts, pair_context, artifact_generation_id)
     if section_input != canonical:
         raise ChildNarrativeValidationError("section input is not canonical")
     expected_version = prompt_version_for_input(canonical)

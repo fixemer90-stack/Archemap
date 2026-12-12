@@ -15,10 +15,11 @@ class VerifiedPairContext(str):
     _seal: bytes
 
 
-def _seal(body: str, facts: ChildGuidanceFacts, artifact_generation_id: UUID | None) -> bytes:
+def _seal(body: str, facts: ChildGuidanceFacts, artifact_generation_id: UUID | None, prompt_version: str) -> bytes:
     # to_payload includes child and parent IDs but omits generation, age stage and input hash.
     binding = (
         body,
+        prompt_version,
         facts.to_payload(),
         facts.input_hash,
         facts.age_stage,
@@ -29,15 +30,19 @@ def _seal(body: str, facts: ChildGuidanceFacts, artifact_generation_id: UUID | N
 
 
 def _bind_verified_pair(
-    body: str, facts: ChildGuidanceFacts, artifact_generation_id: UUID | None
+    body: str, facts: ChildGuidanceFacts, artifact_generation_id: UUID | None, prompt_version: str
 ) -> VerifiedPairContext:
     context = VerifiedPairContext(body)
-    context._seal = _seal(body, facts, artifact_generation_id)
+    context._seal = _seal(body, facts, artifact_generation_id, prompt_version)
     return context
 
 
-def matches_verified_pair(context: str | None, facts: ChildGuidanceFacts, artifact_generation_id: UUID | None) -> bool:
+def matches_verified_pair(
+    context: str | None, facts: ChildGuidanceFacts, artifact_generation_id: UUID | None, prompt_version: str
+) -> bool:
     if type(context) is not VerifiedPairContext:
         return False
     seal = getattr(context, "_seal", None)
-    return type(seal) is bytes and hmac.compare_digest(seal, _seal(context, facts, artifact_generation_id))
+    return type(seal) is bytes and hmac.compare_digest(
+        seal, _seal(context, facts, artifact_generation_id, prompt_version)
+    )

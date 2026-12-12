@@ -15,7 +15,6 @@ from tests.unit.test_child.test_narrative_v6 import _facts
 from app.modules.child import assembly, models
 from app.modules.child.guidance_facts import ChildGuidanceFacts
 from app.modules.child.narrative import (
-    CURRENT_CHILD_PROMPT_VERSION,
     ChildNarrativeValidationError,
     MockChildSegmentProvider,
     StructuredChildSegmentProviderAdapter,
@@ -23,7 +22,12 @@ from app.modules.child.narrative import (
     build_child_segment_intent,
     run_child_segment_generation,
 )
-from app.modules.child.narrative_v7 import ChildProviderOutputV4, build_pair_input, validate_v7_output
+from app.modules.child.narrative_v7 import (
+    PROMPT_VERSION_V7,
+    ChildProviderOutputV4,
+    build_pair_input,
+    validate_v7_output,
+)
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 from app.modules.llm.providers.openrouter import OpenRouterProvider
 
@@ -45,7 +49,7 @@ def test_changed_missing_and_contradictory_observation_reach_both_stages(monkeyp
         facts = _signal_facts(80.0, observations=option is not None)
         chapter = next(
             item
-            for item in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION)
+            for item in build_child_section_inputs(facts, prompt_version=PROMPT_VERSION_V7)
             if item.section_key == "soothing_support"
         )
         for stage in (build_pair_input(facts), chapter):
@@ -98,7 +102,7 @@ async def test_chapter_requires_bound_pair_even_when_projection_matches(
     projected = "подмена" if drift == "projection" else context
     chapter = next(
         i
-        for i in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=projected)
+        for i in build_child_section_inputs(facts, prompt_version=PROMPT_VERSION_V7, pair_context=projected)
         if i.owned_facts
     )
     dispatch = AsyncMock()
@@ -125,7 +129,7 @@ async def test_chapter_requires_bound_pair_even_when_projection_matches(
 
 @pytest.mark.asyncio
 async def test_pair_and_chapters_share_schema_and_separate_provenance() -> None:
-    assert CURRENT_CHILD_PROMPT_VERSION == "child-section-prompt-v7"
+    assert PROMPT_VERSION_V7 == "child-section-prompt-v7"
 
     facts = _facts()
     pair = build_pair_input(facts)
@@ -136,7 +140,7 @@ async def test_pair_and_chapters_share_schema_and_separate_provenance() -> None:
     with pytest.raises(ChildNarrativeValidationError):
         assembly.verified_pair_context(facts, [row])
     context = _saved_context(facts, row)
-    inputs = build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=context)
+    inputs = build_child_section_inputs(facts, prompt_version=PROMPT_VERSION_V7, pair_context=context)
     assert len(inputs) == 15 and pair.section_key not in {i.section_key for i in inputs}
     assert build_child_section_inputs(facts)[0].contract_version == "child_section_render_input_v5"
     chapter = next(i for i in inputs if i.owned_facts)
@@ -181,7 +185,7 @@ async def test_openrouter_request_and_free_paragraphs(body: str) -> None:
     context = _saved_context(facts, pair)
     chapter = next(
         i
-        for i in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=context)
+        for i in build_child_section_inputs(facts, prompt_version=PROMPT_VERSION_V7, pair_context=context)
         if i.section_key == "child_interaction_needs"
     )
     provider = OpenRouterProvider(api_key="test-key", model="fixture-model-v1", timeout_seconds=5, max_retries=0)
@@ -242,7 +246,7 @@ async def test_preview_or_wrong_context_cannot_authorize_dispatch(context: str |
     facts = _facts()
     chapter = next(
         i
-        for i in build_child_section_inputs(facts, prompt_version=CURRENT_CHILD_PROMPT_VERSION, pair_context=context)
+        for i in build_child_section_inputs(facts, prompt_version=PROMPT_VERSION_V7, pair_context=context)
         if i.owned_facts
     )
     provider = MockChildSegmentProvider()
@@ -264,7 +268,7 @@ async def test_preview_or_wrong_context_cannot_authorize_dispatch(context: str |
 def test_friction_context_includes_scoped_sources_without_reassigning_ownership() -> None:
     chapter = next(
         item
-        for item in build_child_section_inputs(_facts(), prompt_version=CURRENT_CHILD_PROMPT_VERSION)
+        for item in build_child_section_inputs(_facts(), prompt_version=PROMPT_VERSION_V7)
         if item.section_key == "friction_zones"
     )
     references = chapter.model_dump()["reference_facts"]

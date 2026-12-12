@@ -56,7 +56,7 @@ class ChildSectionFactV7(BaseModel):
 
 
 class ChildSectionRenderInputV7(ChildSectionRenderInput):
-    contract_version: Literal["child_section_render_input_v7"]
+    contract_version: Literal["child_section_render_input_v7", "child_section_render_input_v8"]
     age_stage: str
     boundary_version: str
     boundaries: list[str]
@@ -385,6 +385,10 @@ def validate_v7_output(
         raise ChildNarrativeValidationError("invalid v7 section")
     if not isinstance(section_input, ChildSectionRenderInputV7):
         raise ChildNarrativeValidationError("invalid v7 input")
+    if section_input.contract_version == "child_section_render_input_v8":
+        from app.modules.child.narrative_v8 import check_public_text
+
+        check_public_text(output.body)
     _check_body(output.body, section_input)
     validated = ChildSegmentOutputV4(
         contract_version=OUTPUT_VERSION_V4,

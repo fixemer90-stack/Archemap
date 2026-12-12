@@ -20,6 +20,7 @@ from app.modules.child.context_resolver import _AGE_ACTIONS
 from app.modules.child.guidance_facts import ChildGuidanceFacts, ChildGuidanceFactsRepository
 from app.modules.child.narrative import (
     _ACTION_TEXT,
+    PAIR_PROMPTS,
     ChildNarrativeValidationError,
     build_child_section_inputs,
     child_template_is_safe,
@@ -96,7 +97,7 @@ def compose_child_report_presentation(
         )
         # V7 prose has no template text. The deterministic preview stays on the
         # facts' catalog projection, independent of the internal synthesis.
-        preview_version = None if report.prompt_version == "child-section-prompt-v7" else report.prompt_version
+        preview_version = None if report.prompt_version in PAIR_PROMPTS else report.prompt_version
         inputs = build_child_section_inputs(facts, prompt_version=preview_version)
         pinned_inputs = build_child_section_inputs(facts, prompt_version=preview_version, pinned=True)
     except (ChildNarrativeValidationError, ChildSafetyViolation, KeyError, TypeError, ValueError) as exc:
@@ -307,7 +308,7 @@ async def build_child_report_presentation(
         )
     ).all()
     by_key = {row.section_key: row for row in rows if row.generation_id == report.generation_id}
-    if report.prompt_version == "child-section-prompt-v7" and "inherited_segments" in generation.operation_payload:
+    if report.prompt_version in PAIR_PROMPTS and "inherited_segments" in generation.operation_payload:
         pins = generation.operation_payload["inherited_segments"]
         if not isinstance(pins, dict) or generation.operation != ChildGenerationOperation.NARRATIVE_RETRY.value:
             raise ChildLineageMismatchError("Invalid inherited narrative scope")

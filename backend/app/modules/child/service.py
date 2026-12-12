@@ -20,12 +20,14 @@ from app.modules.child.assembly import assemble_child_report_payload
 from app.modules.child.guidance_facts import ChildGuidanceFacts, ChildGuidanceFactsRepository
 from app.modules.child.narrative import (
     CURRENT_CHILD_PROMPT_VERSION,
+    PAIR_PROMPTS,
     ChildSectionRenderInput,
     ChildSegmentProvider,
     ChildTemplateRejectedError,
     DisabledChildSegmentProvider,
     MockChildSegmentProvider,
     StructuredChildSegmentProviderAdapter,
+    _canonical_section_input,
     build_child_section_inputs,
     build_child_segment_intent,
     build_child_template_rejection,
@@ -439,7 +441,7 @@ async def accept_narrative_retry_generation(
         child_profile_id=child_profile_id, generation_id=source_generation.generation_id
     )
     inherited: dict[str, str] = {}
-    if source_report.prompt_version == _V7 and scope == "failed_sections":
+    if source_report.prompt_version in PAIR_PROMPTS and scope == "failed_sections":
         # Replays must resolve against the same snapshot even after publication.
         previous = await session.scalar(
             select(models.ChildGeneration.operation_payload).where(
@@ -572,11 +574,10 @@ async def _persist_rejected_template(
         await repository.persist_terminal_segment(row=rejection, claim_token=None)
 
 
-_V7 = "child-section-prompt-v7"
 _PAIR = "pair_synthesis"
 _CHAPTER_CONCURRENCY = 4
 _UNKNOWN = "child_narrative_provider_outcome_unknown"
-_PINNED_PROMPTS = {"child-section-prompt-v4", "child-section-prompt-v5", "child-section-prompt-v6", _V7}
+_PINNED_PROMPTS = {"child-section-prompt-v4", "child-section-prompt-v5", "child-section-prompt-v6", *PAIR_PROMPTS}
 
 
 def _retry_input_pins(
@@ -584,10 +585,10 @@ def _retry_input_pins(
 ) -> dict[str, Any]:
     keys = {row.section_key for row in rows}
     pins: dict[str, Any] = {}
-    if version == _V7:
+    if version in PAIR_PROMPTS:
         from app.modules.child.assembly import verified_pair_context
 
-        context = verified_pair_context(facts, rows)
+        context = verified_pair_context(facts, rows, prompt_version=version)
         pair = next((row for row in rows if row.section_key == _PAIR), None)
         if pair is None or pair.status not in {"ready", "failed"}:
             raise ChildLineageMismatchError("Source synthesis is not terminal")
@@ -646,17 +647,22 @@ class _SegmentWorker:
     ) -> str | None:
         existing = await self.rows()
         inherited = source or {}
-        if version == _V7 and scope is not None and not existing.keys() <= scope:
+        if version in PAIR_PROMPTS and scope is not None and not existing.keys() <= scope:
             raise ChildLineageMismatchError("Retry rows outside pinned scope")
         context = None
-        if version == _V7:
+        if version in PAIR_PROMPTS:
             from app.modules.child.assembly import verified_pair_context
-            from app.modules.child.narrative_v7 import build_pair_input
 
             if _PAIR not in inherited or inherited[_PAIR].status != "ready":
                 if existing.keys() - {_PAIR} and (_PAIR not in existing or existing[_PAIR].status != "ready"):
                     raise ChildLineageMismatchError("Chapters without a ready synthesis")
-                status = await self._stage(facts, [build_pair_input(facts)], existing, inherited, scope)
+                status = await self._stage(
+                    facts,
+                    [_canonical_section_input(guidance_facts=facts, section_key=_PAIR, prompt_version=version)],
+                    existing,
+                    inherited,
+                    scope,
+                )
                 if status is not None:
                     return status
                 existing = await self.rows()
@@ -665,6 +671,7 @@ class _SegmentWorker:
             context = verified_pair_context(
                 facts,
                 tuple((inherited | existing).values()),
+                prompt_version=version,
                 artifact_generation_id=self.claim.generation.generation_id,
             )
             if context is None:
@@ -695,10 +702,20 @@ class _SegmentWorker:
         generation_id = self.claim.generation.generation_id
         pending: set[asyncio.Task[models.ChildSegmentGeneration]] = set()
         waiting: set[str] = set()
+        # Claiming mutates the ORM rows. Snapshot the retry scope first so a
+        # repeated technical leak becomes terminal rather than looping.
+        resumed_keys = {key for key, prior in existing.items() if prior.status == "retry_waiting"}
         limit = _CHAPTER_CONCURRENCY if context is not None else 1
 
         async def save(row: models.ChildSegmentGeneration, *, dispatched: bool) -> None:
-            if row.error_code == "child_narrative_provider_failure":
+            retry_leak = (
+                row.prompt_version == "child-section-prompt-v8"
+                and row.error_code == "child_narrative_validation_failure"
+                and row.diagnostics.get("validation_reason") == "technical_identifier"
+                and row.section_key not in resumed_keys
+                and self.claim.generation.attempt_count < settings.CHILD_GENERATION_MAX_ATTEMPTS
+            )
+            if row.error_code == "child_narrative_provider_failure" or retry_leak:
                 await self.repository.mark_segment_retry_waiting(
                     generation_id=generation_id,
                     section_key=row.section_key,
@@ -1081,7 +1098,7 @@ async def run_claimed_narrative_retry(
         )
         if "inherited_segments" in payload:
             if (
-                report.prompt_version != _V7
+                report.prompt_version not in PAIR_PROMPTS
                 or retry_scope != "failed_sections"
                 or not isinstance(payload["inherited_segments"], dict)
             ):

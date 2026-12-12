@@ -2341,7 +2341,11 @@ class ChildRepository:
             )
             .values(
                 status="retry_waiting",
-                error_code="child_narrative_provider_failure",
+                error_code=(
+                    "child_narrative_validation_failure"
+                    if diagnostics.get("validation_reason") == "technical_identifier"
+                    else "child_narrative_provider_failure"
+                ),
                 diagnostics=diagnostics,
             )
             .returning(models.ChildSegmentGeneration)

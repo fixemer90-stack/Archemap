@@ -1,0 +1,112 @@
+# ruff: noqa: RUF001
+import json
+from uuid import uuid4
+
+import httpx
+import pytest
+import respx
+from tests.unit.test_child.test_content_v2 import _middle_facts
+
+from app.modules.child import assembly, narrative
+from app.modules.child.prompts.v1 import SECTION_METADATA, build_child_section_prompt
+from app.modules.llm.providers.deepseek import DeepSeekProvider
+from app.modules.llm.providers.openrouter import OpenRouterProvider
+
+V8 = "child-section-prompt-v8"
+PAIR = "pair_synthesis"
+
+
+@pytest.mark.parametrize("name", ["deepseek", "openrouter"])
+async def test_real_wire_and_saved_hashes(name: str) -> None:
+    assert narrative.CURRENT_CHILD_PROMPT_VERSION == V8
+    facts = _middle_facts(contract_version="child-guidance-facts-v4", parent_score=78.0)
+    pair = narrative._canonical_section_input(
+        guidance_facts=facts, section_key=PAIR, prompt_version=V8, pair_context=None
+    )
+    cls = DeepSeekProvider if name == "deepseek" else OpenRouterProvider
+    provider = cls(api_key="fixture", model="fixture-model-v1", timeout_seconds=5, max_retries=0)
+    adapter = narrative.StructuredChildSegmentProviderAdapter(
+        provider=provider, provider_name=name, model_name=provider.model_name
+    )
+    url = (
+        "https://api.deepseek.com/chat/completions"
+        if name == "deepseek"
+        else "https://openrouter.ai/api/v1/chat/completions"
+    )
+    context = None
+    rows = []
+    with respx.mock(assert_all_called=True) as router:
+        route = router.post(url)
+        for key in [PAIR, *SECTION_METADATA]:
+            item = (
+                pair
+                if key == PAIR
+                else next(
+                    x
+                    for x in narrative.build_child_section_inputs(facts, prompt_version=V8, pair_context=context)
+                    if x.section_key == key
+                )
+            )
+            body = "Рабочая версия о темпе." if key == PAIR else "Контекст и граница.\n\nЧто меняет наблюдение?"
+            response = dict(contract_version="child_segment_output_v4", section_key=key, body=body)
+            route.mock(
+                return_value=httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(response)}}]})
+            )
+            row = await narrative.run_child_segment_generation(
+                provider=adapter, section_input=item, guidance_facts=facts, pair_context=context
+            )
+            assert row.status == "ready" and row.content == body
+            row.id = uuid4()
+            row.lifecycle_token = uuid4()
+            rows.append(row)
+            messages = json.loads(route.calls[-1].request.content)["messages"]
+            payload = json.loads(messages[-1]["content"])
+            assert row.diagnostics["input_hash"] == narrative._stable_hash(payload)
+            assert messages[0]["content"] == build_child_section_prompt(item)
+            for private in [
+                "owned_facts",
+                "pair_context",
+                "reference_facts",
+                'boundaries"',
+                "owned-",
+                "source_kind",
+                "signal_state",
+                "approved_text",
+                str(facts.child_id),
+                str(facts.generation_id),
+            ]:
+                assert private not in str(messages)
+            if key == PAIR:
+                assert "Общее понимание отношений" not in payload
+                context = assembly.verified_pair_context(facts, rows, prompt_version=V8)
+                assert context == body
+            else:
+                assert payload["Общее понимание отношений"] == context
+                assert payload["Материалы этой главы"]
+                if key == "current_age":
+                    assert "Возрастной ориентир" in str(payload["Материалы этой главы"])
+        assert len(route.calls) == 16
+    assert (
+        assembly.assemble_child_report_payload(guidance_facts=facts, segment_rows=rows, prompt_version=V8)["status"]
+        == "ready"
+    )
+    with pytest.raises(narrative.ChildNarrativeValidationError):
+        assembly.verified_pair_context(facts, rows, prompt_version="child-section-prompt-v7")
+
+
+@pytest.mark.parametrize("key", ["parent_style", "soothing_support", "boundaries_rules", "conflict_cycle", PAIR])
+@pytest.mark.parametrize(
+    "token",
+    ["`pair_context`", "(owned_facts),", "reference_facts", "BOUNDARIES", "child_interaction_needs", "pair_synthesis"],
+)
+def test_technical_markers_are_not_prose(key: str, token: str) -> None:
+    facts = _middle_facts(contract_version="child-guidance-facts-v4", parent_score=78.0)
+    context = None if key == PAIR else "Версия."
+    item = narrative._canonical_section_input(
+        guidance_facts=facts, section_key=key, prompt_version=V8, pair_context=context
+    )
+    output = narrative.provider_output_schema(item).model_validate(
+        dict(contract_version="child_segment_output_v4", section_key=key, body=f"В {token} есть ответ.")
+    )
+    with pytest.raises(narrative.ChildNarrativeValidationError, match="technical"):
+        narrative.validate_segment_output(output=output, section_input=item, guidance_facts=facts, pair_context=context)

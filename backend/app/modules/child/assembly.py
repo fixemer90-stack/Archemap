@@ -14,6 +14,8 @@ from app.modules.child.guidance_facts import SOURCE_PROFILE_CONTRACT_VERSIONS, C
 from app.modules.child.narrative import (
     _VALIDATION_REASONS,
     CHILD_TEMPLATE_REJECTION,
+    PAIR_INPUTS,
+    PAIR_PROMPTS,
     ChildNarrativeValidationError,
     ChildSectionRenderInput,
     ChildSegmentOutput,
@@ -31,6 +33,7 @@ from app.modules.child.narrative import (
     build_child_section_inputs,
     child_template_is_safe,
     prompt_version_for_input,
+    provider_materials,
     validate_segment_output,
 )
 from app.modules.child.narrative_v7_context import VerifiedPairContext, _bind_verified_pair
@@ -46,6 +49,7 @@ _USAGE_INPUT_VERSIONS = {
     "child_section_render_input_v5",
     "child_section_render_input_v6",
     "child_section_render_input_v7",
+    "child_section_render_input_v8",
 }
 _OMISSION_DIAGNOSTIC_KEYS = {
     "provider",
@@ -276,12 +280,14 @@ def _verify_generation_metadata(
         raise ChildNarrativeValidationError("segment retry scope mismatch")
 
     def hashes(item: ChildSectionRenderInput) -> tuple[str, str]:
-        return _stable_hash(item.model_dump(mode="json")), _stable_hash({"prompt": build_child_section_prompt(item)})
+        return _stable_hash(provider_materials(item).model_dump(mode="json")), _stable_hash(
+            {"prompt": build_child_section_prompt(item)}
+        )
 
     input_hash, prompt_hash = diagnostics.get("input_hash"), diagnostics.get("prompt_hash")
     expected_hashes = hashes(section_input)
     if (
-        section_input.contract_version != "child_section_render_input_v7"
+        section_input.contract_version not in PAIR_INPUTS
         and type(input_hash) is str
         and type(prompt_hash) is str
         and (input_hash, prompt_hash) != expected_hashes
@@ -328,7 +334,7 @@ def _validate_ready_output(
     output_model: (
         type[ChildSegmentOutput] | type[ChildSegmentOutputV2] | type[ChildSegmentOutputV3] | type[ChildSegmentOutputV4]
     )
-    if section_input.contract_version == "child_section_render_input_v7":
+    if section_input.contract_version in PAIR_INPUTS:
         from app.modules.child.narrative_v7 import ChildSegmentOutputV4
 
         attempts = row.diagnostics.get("attempts")
@@ -398,6 +404,7 @@ def assess_child_report_quality(
         "child_report_narrative_v5",
         "child_report_narrative_v6",
         "child_report_narrative_v7",
+        "child_report_narrative_v8",
     }:
         from app.modules.child.content_quality import repeated_content_scopes
 
@@ -450,6 +457,7 @@ def verified_pair_context(
     segment_rows: Sequence[models.ChildSegmentGeneration],
     *,
     artifact_generation_id: UUID | None = None,
+    prompt_version: str = "child-section-prompt-v7",
 ) -> VerifiedPairContext | None:
     """Only a verified internal result may condition the chapter projections."""
     pairs = [row for row in segment_rows if row.section_key == "pair_synthesis"]
@@ -463,9 +471,11 @@ def verified_pair_context(
         artifact_generation_id or guidance_facts.generation_id,
     }:
         raise ChildNarrativeValidationError("pair synthesis lineage mismatch")
-    from app.modules.child.narrative_v7 import build_pair_input
-
-    pair_input = build_pair_input(guidance_facts)
+    if prompt_version not in PAIR_PROMPTS:
+        raise ChildNarrativeValidationError("invalid synthesis version")
+    pair_input = _canonical_section_input(
+        guidance_facts=guidance_facts, section_key="pair_synthesis", prompt_version=prompt_version
+    )
     metadata = _verify_generation_metadata(row=row, section_input=pair_input, guidance_facts=guidance_facts)
     if row.status == "failed":
         _verify_failed_segment(row, pair_input, metadata)
@@ -475,7 +485,7 @@ def verified_pair_context(
     if not isinstance(row.id, UUID) or not isinstance(row.lifecycle_token, UUID) or type(row.content) is not str:
         raise ChildNarrativeValidationError("pair synthesis requires a saved provider result")
     output = _validate_ready_output(row=row, section_input=pair_input, guidance_facts=guidance_facts)
-    return _bind_verified_pair(output.body, guidance_facts, artifact_generation_id)
+    return _bind_verified_pair(output.body, guidance_facts, artifact_generation_id, prompt_version)
 
 
 def assemble_child_report_payload(
@@ -489,11 +499,14 @@ def assemble_child_report_payload(
     """Assemble verified rows; opt into historical ready provenance only for stored generations."""
 
     context = None
-    is_v7 = prompt_version == "child-section-prompt-v7"
-    if is_v7:
+    uses_pair = prompt_version in PAIR_PROMPTS
+    if uses_pair:
+        assert prompt_version is not None
         if guidance_facts.contract_version != "child-guidance-facts-v4":
             raise ChildNarrativeValidationError("invalid pair synthesis source version")
-        context = verified_pair_context(guidance_facts, segment_rows, artifact_generation_id=artifact_generation_id)
+        context = verified_pair_context(
+            guidance_facts, segment_rows, artifact_generation_id=artifact_generation_id, prompt_version=prompt_version
+        )
         segment_rows = [row for row in segment_rows if row.section_key != "pair_synthesis"]
         if context is None and segment_rows:
             raise ChildNarrativeValidationError("chapters require verified pair synthesis")
@@ -532,7 +545,7 @@ def assemble_child_report_payload(
             missing_sections.append(section_key)
             continue
         section_input = input_by_key[section_key]
-        if not is_v7 and segment_row.error_code == CHILD_TEMPLATE_REJECTION:
+        if not uses_pair and segment_row.error_code == CHILD_TEMPLATE_REJECTION:
             diagnostics = segment_row.diagnostics
             if (
                 not section_input.owned_facts
@@ -599,6 +612,7 @@ def assemble_child_report_payload(
         "child-section-prompt-v5": "child_report_narrative_v5",
         "child-section-prompt-v6": "child_report_narrative_v6",
         "child-section-prompt-v7": "child_report_narrative_v7",
+        "child-section-prompt-v8": "child_report_narrative_v8",
     }[selected_prompt_version]
     return {
         **(

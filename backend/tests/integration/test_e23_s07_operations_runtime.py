@@ -336,8 +336,8 @@ async def test_atomic_projection_fences_replay_and_digest_pins_moscow_window(
     )
     async with s07_sessions.begin() as session:
         assert not await create_daily_digest(session, now=NOW)
-        for index, event in enumerate((inside, known, known, outside)):
-            await _seed(session, event, recorded_at=NOW - timedelta(seconds=4 - index))
+        for index, business_event in enumerate((inside, known, known, outside)):
+            await _seed(session, business_event, recorded_at=NOW - timedelta(seconds=4 - index))
     async with s07_sessions() as uncommitted:
         assert await project_business_events(uncommitted, now=NOW) == 3
         await uncommitted.rollback()

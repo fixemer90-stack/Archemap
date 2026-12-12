@@ -434,30 +434,48 @@ async def accept_narrative_retry_generation(
     )
     if facts_row is None:
         raise ChildLineageMismatchError("Source guidance facts are unavailable")
-    failed_segments = tuple(
-        (
-            await session.scalars(
-                select(models.ChildSegmentGeneration)
-                .where(
-                    models.ChildSegmentGeneration.generation_id == source_generation.generation_id,
-                    models.ChildSegmentGeneration.status.in_(
-                        ["failed", "ready", "not_applicable"] if scope == "narrative_all" else ["failed"]
-                    ),
-                )
-                .order_by(models.ChildSegmentGeneration.section_key, models.ChildSegmentGeneration.id)
-            )
-        ).all()
-    )
-    if not failed_segments:
-        raise ChildLineageMismatchError("Source generation has no failed narrative sections")
-    failed_section_pins = []
-    for segment in failed_segments:
-        pin = _source_segment_pin(segment)
-        failed_section_pins.append(pin | {"pin_hash": _source_segment_pin_hash(pin)})
     repository = ChildRepository(session)
     source_segments = await repository.list_segment_generations(
         child_profile_id=child_profile_id, generation_id=source_generation.generation_id
     )
+    inherited: dict[str, str] = {}
+    if source_report.prompt_version == _V7 and scope == "failed_sections":
+        # Replays must resolve against the same snapshot even after publication.
+        previous = await session.scalar(
+            select(models.ChildGeneration.operation_payload).where(
+                models.ChildGeneration.owner_user_id == owner_user_id,
+                models.ChildGeneration.operation == ChildGenerationOperation.NARRATIVE_RETRY.value,
+                models.ChildGeneration.source_report_id == source_report_id,
+                models.ChildGeneration.idempotency_key == idempotency_key,
+            )
+        )
+        if (
+            previous is None
+            and await session.scalar(
+                select(models.ChildReportAssembly.id)
+                .where(
+                    models.ChildReportAssembly.report_id == source_report_id,
+                    models.ChildReportAssembly.status == "ready",
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            raise ChildLineageMismatchError("Source narrative is already ready")
+        source_segments, inherited = await repository.v7_retry_sources(
+            report=source_report,
+            owner_user_id=owner_user_id,
+            original=source_segments,
+            pins=previous.get("inherited_segments", {}) if previous is not None else None,
+        )
+    allowed = {"failed", "ready", "not_applicable"} if scope == "narrative_all" else {"failed"}
+    failed_section_pins = []
+    for segment in source_segments:
+        if segment.status in allowed:
+            pin = _source_segment_pin(segment)
+            failed_section_pins.append(pin | {"pin_hash": _source_segment_pin_hash(pin)})
+    if not failed_section_pins:
+        raise ChildLineageMismatchError("Source generation has no failed narrative sections")
     guidance_facts = await ChildGuidanceFactsRepository(session).load_domain_facts(
         owner_user_id=owner_user_id,
         child_profile_id=child_profile_id,
@@ -487,6 +505,7 @@ async def accept_narrative_retry_generation(
                 else {}
             ),
             "failed_section_pins": failed_section_pins,
+            **({"inherited_segments": inherited} if inherited else {}),
             **input_pins,
             **({"scope": scope} if scope == "narrative_all" else {}),
         },
@@ -1060,6 +1079,22 @@ async def run_claimed_narrative_retry(
             child_profile_id=generation.child_profile_id,
             generation_id=source_generation_id,
         )
+        if "inherited_segments" in payload:
+            if (
+                report.prompt_version != _V7
+                or retry_scope != "failed_sections"
+                or not isinstance(payload["inherited_segments"], dict)
+            ):
+                raise ChildLineageMismatchError("Invalid inherited narrative scope")
+            source_segments, _ = await repository.v7_retry_sources(
+                report=report,
+                owner_user_id=generation.owner_user_id,
+                original=source_segments,
+                pins=payload["inherited_segments"],
+            )
+            assemble_child_report_payload(
+                guidance_facts=guidance_facts, segment_rows=source_segments, prompt_version=report.prompt_version
+            )
         source_by_id = {str(row.id): row for row in source_segments}
         all_source_by_key = {row.section_key: row for row in source_segments}
         pinned_source_by_key: dict[str, models.ChildSegmentGeneration] = {}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -2126,6 +2127,82 @@ class ChildRepository:
             )
         ).scalars()
         return tuple(rows.all())
+
+    async def v7_retry_sources(
+        self,
+        *,
+        report: models.ChildReport,
+        owner_user_id: UUID,
+        original: Sequence[models.ChildSegmentGeneration],
+        pins: dict[str, str] | None = None,
+    ) -> tuple[tuple[models.ChildSegmentGeneration, ...], dict[str, str]]:
+        """Discover terminal failed-only deltas once; replay only the exact pinned rows."""
+        generation = models.ChildGeneration
+        segment = models.ChildSegmentGeneration
+        query = (
+            select(segment)
+            .join(generation, generation.generation_id == segment.generation_id)
+            .where(
+                generation.owner_user_id == owner_user_id,
+                generation.child_profile_id == report.child_profile_id,
+                generation.source_report_id == report.id,
+                generation.operation == ChildGenerationOperation.NARRATIVE_RETRY.value,
+                generation.status == ChildGenerationStatus.NARRATIVE_FAILED.value,
+                generation.operation_payload["source_generation_id"].astext == str(report.generation_id),
+                generation.operation_payload["source_report_id"].astext == str(report.id),
+                generation.operation_payload["source_report_version"].astext == str(report.version),
+                generation.operation_payload["narrative_prompt_version"].astext == report.prompt_version,
+                func.coalesce(generation.operation_payload["scope"].astext, "failed_sections") == "failed_sections",
+                segment.child_profile_id == report.child_profile_id,
+                segment.status.in_(("ready", "not_applicable", "failed")),
+            )
+            .order_by(generation.created_at, generation.id, segment.section_key)
+            .execution_options(populate_existing=True)
+        )
+        if pins is not None:
+            try:
+                ids = [UUID(key) for key in pins]
+            except ValueError as exc:
+                raise ChildLineageMismatchError("Invalid inherited narrative pin") from exc
+            query = query.where(segment.id.in_(ids))
+        by_key = {row.section_key: row for row in original}
+        for row in await self.session.scalars(query):
+            prior = by_key.get(row.section_key)
+            if prior is not None and (
+                prior.status != "failed" or prior.error_code == "child_narrative_provider_outcome_unknown"
+            ):
+                raise ChildLineageMismatchError("Conflicting narrative retry artifacts")
+            by_key[row.section_key] = row
+
+        inherited: dict[str, str] = {}
+        for key, row in by_key.items():
+            if row.generation_id == report.generation_id:
+                continue
+            # Pin the artifact contract, not audit timestamps or future columns.
+            values = {
+                "id": row.id,
+                "child_profile_id": row.child_profile_id,
+                "generation_id": row.generation_id,
+                "section_key": row.section_key,
+                "status": row.status,
+                "prompt_version": row.prompt_version,
+                "model": row.model,
+                "content": row.content,
+                "evidence_refs": row.evidence_refs,
+                "error_code": row.error_code,
+                "lifecycle_token": row.lifecycle_token,
+                "diagnostics": row.diagnostics,
+            }
+            inherited[str(row.id)] = hashlib.sha256(
+                json.dumps(values, sort_keys=True, default=str).encode()
+            ).hexdigest()
+            # Assembly accepts only the deterministic source and current attempt.
+            # Project checked deltas into its source view, never attach or write
+            # these transient objects. The pin above binds the actual producer.
+            by_key[key] = segment(**(values | {"generation_id": report.generation_id}))
+        if pins is not None and pins != inherited:
+            raise ChildLineageMismatchError("Pinned narrative retry artifacts are unavailable or changed")
+        return tuple(by_key[key] for key in sorted(by_key)), inherited
 
     async def claim_segment_intent(
         self,

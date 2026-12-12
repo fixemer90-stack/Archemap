@@ -26,7 +26,7 @@ from app.modules.child.narrative import (
 )
 from app.modules.child.prompts.v1 import SECTION_METADATA
 from app.modules.child.quality import validate_guidance_facts
-from app.modules.child.repository import ChildLineageMismatchError
+from app.modules.child.repository import ChildLineageMismatchError, ChildRepository
 from app.modules.child.safety import ChildSafetyViolation, validate_child_template_text
 from app.modules.child.status import ChildGenerationOperation
 from app.modules.child.template_policy import pinned_child_age_action
@@ -307,6 +307,14 @@ async def build_child_report_presentation(
         )
     ).all()
     by_key = {row.section_key: row for row in rows if row.generation_id == report.generation_id}
+    if report.prompt_version == "child-section-prompt-v7" and "inherited_segments" in generation.operation_payload:
+        pins = generation.operation_payload["inherited_segments"]
+        if not isinstance(pins, dict) or generation.operation != ChildGenerationOperation.NARRATIVE_RETRY.value:
+            raise ChildLineageMismatchError("Invalid inherited narrative scope")
+        source, _ = await ChildRepository(session).v7_retry_sources(
+            report=report, owner_user_id=owner_user_id, original=tuple(by_key.values()), pins=pins
+        )
+        by_key = {row.section_key: row for row in source}
     by_key.update({row.section_key: row for row in rows if row.generation_id == generation.generation_id})
     child_timezone = await session.scalar(
         select(models.ChildProfile.timezone).where(models.ChildProfile.id == child_id)

@@ -19,3 +19,4 @@ venv/
 .gitignore
 Dockerfile*
 README.md
+app/modules/tarot/resources/guidebooks/

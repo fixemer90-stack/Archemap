@@ -1,0 +1,20 @@
+# Opt-in overlay for local, staging, or production Compose. Does not enable Tarot.
+x-tarot-guidebook: &tarot-guidebook
+  type: bind
+  source: ${E27_GUIDEBOOK_HOST_DIR:?Set E27_GUIDEBOOK_HOST_DIR to a private snapshot directory}
+  target: /run/astrotype/tarot-guidebooks
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  backend:
+    environment:
+      TAROT_GUIDEBOOK_RESOURCE_ROOT: /run/astrotype/tarot-guidebooks
+    volumes:
+      - *tarot-guidebook
+  worker:
+    environment:
+      TAROT_GUIDEBOOK_RESOURCE_ROOT: /run/astrotype/tarot-guidebooks
+    volumes:
+      - *tarot-guidebook

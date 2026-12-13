@@ -68,7 +68,8 @@ docker-compose.override.yml
 Desktop.ini
 backend/.venv
 
-# ── Local agent/runtime artifacts ───────────────────────────────────────────
+# ── Local agent/runtime artifacts ────────────────────────────────────────────
+backend/app/modules/tarot/resources/guidebooks/
 .hermes/
 backups/
 frontend/AGENTS.md

@@ -63,3 +63,37 @@ def test_wrong_page_count_fails_before_mapping(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(importer, "SOURCE_SHA256", sha256(source.read_bytes()).hexdigest())
     with pytest.raises(importer.SourceError, match="189 pages"):
         importer.verified_reading_layouts(source, load_deck())
+
+
+def test_check_compares_without_replacing_resource(tmp_path: Path) -> None:
+    output = tmp_path / "guidebook.json"
+    importer.write_or_check(output, b"old", check=False)
+    importer.write_or_check(output, b"old", check=True)
+    with pytest.raises(importer.SourceError, match="differs"):
+        importer.write_or_check(output, b"new", check=True)
+    assert output.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_failed_build_leaves_resource_unchanged(tmp_path: Path) -> None:
+    output, source = tmp_path / "guidebook.json", tmp_path / "wrong.pdf"
+    output.write_bytes(b"old")
+    source.write_bytes(b"wrong")
+    with pytest.raises(SystemExit, match="2"):
+        importer.main(["--source", str(source), "--output", str(output)])
+    assert output.read_bytes() == b"old"
+    assert set(tmp_path.iterdir()) == {output, source}
+
+
+def test_failed_atomic_replace_cleans_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = tmp_path / "guidebook.json"
+    output.write_bytes(b"old")
+
+    def fail(_self: Path, _target: Path) -> Path:
+        raise OSError("replacement denied")
+
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(importer.SourceError, match="Could not read or write"):
+        importer.write_or_check(output, b"new", check=False)
+    assert output.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [output]

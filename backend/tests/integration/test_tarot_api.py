@@ -7,7 +7,7 @@ import signal
 import sys
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -30,7 +30,7 @@ from app.modules.tarot import repository, schemas, service
 from app.modules.tarot.interpret import interpret
 from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
 from app.modules.tarot.prompts import build_saved_messages
-from app.modules.tarot.worker import claim, mark_dispatch, settle
+from app.modules.tarot.worker import Lease, claim, mark_dispatch, settle
 from app.modules.users.models import User
 from tests.integration.test_tarot_provider import ENDPOINTS, _reply
 from tests.integration.test_tarot_storage import _graph, _owner, _profile, _reading
@@ -204,6 +204,7 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
     assert {route for route in paths if "/tarot/" in route} == {
         f"{BASE}/overview",
         f"{BASE}/readings/{{reading_id}}",
+        f"{BASE}/readings/{{reading_id}}/retry",
         f"{BASE}/context/confirm",
         f"{BASE}/readings",
         f"{BASE}/daily",
@@ -428,6 +429,122 @@ async def test_atomic_admission_and_replay(
                     assert saved.usage is not None and saved.usage["http_attempts"] == 1
                 else:
                     assert saved.dispatch_at is None
+            if mode == "unknown":
+                retry_url = f"{BASE}/readings/{id_}/retry"
+                args = {"expected_attempt": 1}
+                retry_keys = [str(uuid4()), str(uuid4())]
+                early = await a.post(retry_url, json=args, headers={"Idempotency-Key": retry_keys[0]})
+                assert early.status_code == 429 and early.json()["detail"]["code"] == "retry_wait"
+                failed_read = (await a.get(f"{BASE}/readings/{id_}")).json()
+                assert early.json()["detail"]["retry_after"] == failed_read["failure"]["retry_after"]
+                assert saved.lease_token is not None and saved.dispatch_at is not None
+                failed_stamp = (saved.lease_token, saved.dispatch_at, saved.finished_at, saved.error_code, saved.usage)
+                original_http = route.calls.last.request.content
+                async with sessions.begin() as writer:
+                    subject = await writer.get(PersonProfile, profile)
+                    assert subject is not None
+                    subject.longitude += 1
+                    foreign = await _owner(writer)
+                    await _verified(writer, foreign)
+                outsider = {
+                    "Authorization": f"Bearer {create_access_token(str(foreign))[0]}",
+                    "Idempotency-Key": retry_keys[0],
+                }
+                assert (await a.post(retry_url, json=args, headers=outsider)).status_code == 404
+
+                real_clock = repository.clock
+
+                async def tomorrow(db: AsyncSession) -> datetime:
+                    return await real_clock(db) + timedelta(days=1)
+
+                monkeypatch.setattr(repository, "clock", tomorrow)
+                assert (await a.get(f"{BASE}/overview")).json()["question_id"] is None
+                with monkeypatch.context() as m:
+                    m.setattr(settings, "LLM_MODEL", "different-model")
+                    denied = await a.post(retry_url, json=args, headers={"Idempotency-Key": retry_keys[0]})
+                    assert denied.status_code == 503
+                with monkeypatch.context() as m:
+                    m.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path / "absent"))
+                    denied = await a.post(retry_url, json=args, headers={"Idempotency-Key": retry_keys[0]})
+                    assert denied.status_code == 503
+
+                async with sessions() as fence:
+                    await fence.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})
+                    race = [
+                        asyncio.create_task(client.post(retry_url, json=args, headers={"Idempotency-Key": key}))
+                        for client, key in zip((a, b), retry_keys, strict=True)
+                    ]
+                    try:
+                        async with asyncio.timeout(6):
+                            while (
+                                await fence.scalar(
+                                    text(
+                                        "SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                        "AND locktype IN ('tuple','transactionid')"
+                                    )
+                                )
+                            ) != 2:
+                                assert not any(task.done() for task in race)
+                                await asyncio.sleep(0.025)
+                    finally:
+                        await fence.rollback()
+                        outcomes = await asyncio.wait_for(asyncio.gather(*race), timeout=10)
+                assert sorted(r.status_code for r in outcomes) == [202, 409]
+                winner_retry = next(i for i, reply in enumerate(outcomes) if reply.status_code == 202)
+                assert outcomes[1 - winner_retry].json()["detail"]["code"] == "retry_conflict"
+                second = {**body, "attempt": 2}
+                assert outcomes[winner_retry].json() == second
+                accepted_key = {"Idempotency-Key": retry_keys[winner_retry]}
+                assert not await settle(sessions, Lease(attempt_id, saved.lease_token), body="late while queued")
+                assert (await b.post(retry_url, json={"expected_attempt": 2}, headers=accepted_key)).json()["detail"][
+                    "code"
+                ] == "key_conflict"
+                with monkeypatch.context() as m:
+                    m.setattr(settings, "TAROT_GENERATION_ENABLED", False)
+                    replay_retry = await b.post(retry_url, json=args, headers=accepted_key)
+                    assert replay_retry.status_code == 200 and replay_retry.json() == second
+                async with sessions() as reader:
+                    attempts = list(
+                        await reader.scalars(
+                            select(TarotAttempt).where(TarotAttempt.reading_id == id_).order_by(TarotAttempt.no)
+                        )
+                    )
+                    assert len(attempts) == 2 and attempts[0].id == attempt_id
+                    assert attempts[1].dispatch_at is None and attempts[1].input_digest == attempts[0].input_digest
+                    assert (
+                        await reader.scalar(
+                            select(func.count()).select_from(TarotRequest).where(TarotRequest.reading_id == id_)
+                        )
+                        == 2
+                    )
+                with respx.mock(assert_all_called=True) as mock_retry:
+                    success = mock_retry.post(ENDPOINTS["deepseek"]).respond(
+                        json=_reply(json.dumps({"body": "Explicit retry result"}))
+                    )
+                    await interpret(sessions, attempts[0].id)
+                    await interpret(sessions, attempts[1].id)
+                    assert success.call_count == 1 and success.calls.last.request.content == original_http
+                assert not await settle(sessions, Lease(attempt_id, saved.lease_token), body="late previous result")
+                async with sessions() as reader:
+                    old = await reader.get(TarotAttempt, attempt_id)
+                    assert old is not None and old.state == "failed"
+                    assert (
+                        old.lease_token,
+                        old.dispatch_at,
+                        old.finished_at,
+                        old.error_code,
+                        old.usage,
+                    ) == failed_stamp
+                final = await a.get(f"{BASE}/readings/{id_}")
+                assert final.json() == {**second, "state": "ready", "body": "Explicit retry result"}
+                replay_ready = await a.post(retry_url, json=args, headers=accepted_key)
+                assert replay_ready.status_code == 200 and replay_ready.json() == final.json()
+                refused_ready = await a.post(
+                    retry_url,
+                    json={"expected_attempt": 2},
+                    headers={"Idempotency-Key": str(uuid4())},
+                )
+                assert refused_ready.status_code == 409 and refused_ready.json()["detail"]["code"] == "retry_conflict"
             return
         async with sessions() as fence:
             await fence.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})

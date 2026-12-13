@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.dependencies import get_current_user, get_db
-from app.modules.tarot import context, repository, schemas, service
+from app.modules.tarot import context, repository, retry, schemas, service
 from app.modules.tarot.models import TarotAttempt, TarotJournal, TarotReading
 from app.modules.tarot.projection import NatalProjectionError
 
@@ -127,10 +127,7 @@ def _reading(row: TarotReading, journal: TarotJournal, attempt: TarotAttempt) ->
     failure = None
     if row.state == "failed":
         code = attempt.error_code if attempt.error_code in _FAILURES else "provider_error"
-        after = (attempt.finished_at or row.updated_at) + timedelta(seconds=30)
-        if code == "outcome_unknown" and attempt.lease_until is not None:
-            after = max(after, attempt.lease_until)
-        failure = {"code": code, "retry_after": after}
+        failure = {"code": code, "retry_after": retry.retry_after(row, attempt)}
     return schemas.Reading.model_validate(
         {
             "id": row.id,
@@ -180,6 +177,31 @@ async def create_reading(
 @router.post("/daily", response_model=schemas.Reading, status_code=202, responses={200: {"model": schemas.Reading}})
 async def create_daily(payload: schemas.Daily, key: Key, db: DB, owner: Owner, response: Response) -> schemas.Reading:
     return await _admit(payload, key, db, owner, response)
+
+
+@router.post(
+    "/readings/{reading_id}/retry",
+    response_model=schemas.Reading,
+    status_code=202,
+    responses={200: {"model": schemas.Reading}, 429: {"model": schemas.TarotError}},
+)
+async def retry_interpretation(
+    reading_id: UUID,
+    payload: schemas.Retry,
+    key: Key,
+    db: DB,
+    owner: Owner,
+    response: Response,
+) -> schemas.Reading:
+    try:
+        result, created = await retry.retry_reading(db, owner, reading_id, key, payload.expected_attempt)
+        reading = _reading(*result)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    response.status_code = 202 if created else 200
+    return reading
 
 
 @router.post("/context/confirm", response_model=schemas.Confirmed)

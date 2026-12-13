@@ -3,6 +3,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -11,7 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.core.security import create_access_token
@@ -24,6 +25,7 @@ from app.modules.profiles.models import PersonProfile
 from app.modules.tarot import repository, schemas, service
 from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
 from app.modules.tarot.prompts import build_saved_messages
+from app.modules.tarot.worker import claim, mark_dispatch, settle
 from app.modules.users.models import User
 from tests.integration.test_tarot_storage import _graph, _owner, _profile, _reading
 from tests.unit.test_tarot_guidebook_runtime import _build
@@ -337,3 +339,60 @@ async def test_atomic_admission_and_replay(
         )
         for model in (TarotJournal, TarotAttempt):
             assert await s.scalar(select(func.count()).select_from(model).where(model.reading_id == id_)) == 1
+
+        monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", True)
+        attempt_id = await s.scalar(select(TarotAttempt.id).where(TarotAttempt.reading_id == id_))
+        assert attempt_id is not None and s.bind is not None
+        sessions = async_sessionmaker(s.bind, expire_on_commit=False)
+        async with sessions() as fence:
+            await fence.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})
+            tasks_to_claim = [asyncio.create_task(claim(sessions, attempt_id)) for _ in range(2)]
+            try:
+                async with asyncio.timeout(6):
+                    while True:
+                        waiting = await fence.scalar(
+                            text(
+                                "SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                "AND locktype IN ('tuple','transactionid')"
+                            )
+                        )
+                        if waiting == 2:
+                            break
+                        assert not any(task.done() for task in tasks_to_claim)
+                        await asyncio.sleep(0.025)
+            finally:
+                await fence.rollback()
+                receipts = await asyncio.wait_for(asyncio.gather(*tasks_to_claim), timeout=10)
+        leases = [lease for lease in receipts if lease is not None]
+        assert len(leases) == 1
+        lease = leases[0]
+        assert not await settle(sessions, lease, body="premature")
+        monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", False)
+        assert not await mark_dispatch(sessions, lease)
+        monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", True)
+        assert await mark_dispatch(sessions, lease)
+        assert not await mark_dispatch(sessions, lease)
+        assert not await settle(sessions, replace(lease, token=uuid4()), body="late")
+        if mode == "daily":
+            async with sessions.begin() as writer:
+                attempt = await writer.get(TarotAttempt, attempt_id)
+                assert attempt is not None and attempt.dispatch_at is not None
+                attempt.lease_until = await repository.clock(writer)
+            assert not await settle(sessions, lease, body="expired")
+            async with sessions() as reader:
+                after = await reader.get(TarotReading, id_)
+                assert after is not None and after.state == "running" and after.body is None
+            return
+        if mode == "key":
+            async with sessions.begin() as writer:
+                account = await writer.get(User, owner)
+                assert account is not None
+                await writer.delete(account)
+            assert not await settle(sessions, lease, body="deleted")
+            async with sessions() as reader:
+                assert await reader.get(TarotReading, id_) is None
+            return
+        assert await settle(sessions, lease, body="Validated fixture")
+        assert not await settle(sessions, lease, body="overwrite")
+        ready = await a.get(f"{BASE}/readings/{id_}")
+        assert ready.json() == {**body, "state": "ready", "body": "Validated fixture"}

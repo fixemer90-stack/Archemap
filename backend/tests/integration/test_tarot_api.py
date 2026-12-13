@@ -1,7 +1,10 @@
 """Read and confirm through the mounted Tarot API on socket-only services."""
 
 import asyncio
+import json
 import os
+import signal
+import sys
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import date, timedelta
@@ -10,6 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import respx
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -23,10 +27,12 @@ from app.modules.auth.service import AuthService
 from app.modules.charts.service import ChartService
 from app.modules.profiles.models import PersonProfile
 from app.modules.tarot import repository, schemas, service
+from app.modules.tarot.interpret import interpret
 from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
 from app.modules.tarot.prompts import build_saved_messages
 from app.modules.tarot.worker import claim, mark_dispatch, settle
 from app.modules.users.models import User
+from tests.integration.test_tarot_provider import ENDPOINTS, _reply
 from tests.integration.test_tarot_storage import _graph, _owner, _profile, _reading
 from tests.unit.test_tarot_guidebook_runtime import _build
 
@@ -204,7 +210,20 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
     }
 
 
-@pytest.mark.parametrize("mode,expected", [("slot", [202, 429]), ("key", [202, 409]), ("daily", [200, 202])])
+@pytest.mark.parametrize(
+    "mode,expected",
+    [
+        ("slot", [202, 429]),
+        ("key", [202, 409]),
+        ("daily", [200, 202]),
+        ("transport", [202, 429]),
+        ("unknown", [202, 429]),
+        ("corrupt", [202, 429]),
+        ("celery", [202, 429]),
+        ("celery-pre", [202, 429]),
+        ("celery-post", [202, 429]),
+    ],
+)
 async def test_atomic_admission_and_replay(
     tarot_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
@@ -344,6 +363,72 @@ async def test_atomic_admission_and_replay(
         attempt_id = await s.scalar(select(TarotAttempt.id).where(TarotAttempt.reading_id == id_))
         assert attempt_id is not None and s.bind is not None
         sessions = async_sessionmaker(s.bind, expire_on_commit=False)
+        if mode.startswith("celery"):
+            if mode != "celery":
+                interrupted = await claim(sessions, attempt_id)
+                assert interrupted is not None
+                if mode == "celery-post":
+                    assert await mark_dispatch(sessions, interrupted)
+                async with sessions.begin() as writer:
+                    expired = await writer.get(TarotAttempt, attempt_id)
+                    assert expired is not None
+                    expired.lease_until = await repository.clock(writer)
+            unknown = mode == "celery-post"
+            await _live_celery(sessions, attempt_id, tmp_path, digest, unknown=unknown)
+            ready = await a.get(f"{BASE}/readings/{id_}")
+            if unknown:
+                assert ready.json()["failure"]["code"] == "outcome_unknown" and ready.json()["body"] is None
+            else:
+                assert ready.json() == {**body, "state": "ready", "body": "Celery fixture"}
+            return
+        if mode in {"transport", "unknown", "corrupt"}:
+            if mode == "corrupt":
+                async with sessions.begin() as writer:
+                    invalid = await writer.get(TarotAttempt, attempt_id)
+                    assert invalid is not None
+                    invalid.input_digest = b"x" * 32
+            entered, release = asyncio.Event(), asyncio.Event()
+            observations: list[tuple[bool, str]] = []
+
+            async def provider_response(request: httpx.Request) -> httpx.Response:
+                async with sessions() as reader:
+                    saved = await reader.get(TarotAttempt, attempt_id)
+                    if saved is not None:
+                        observations.append((saved.dispatch_at is not None, saved.state))
+                entered.set()
+                await release.wait()
+                if mode == "unknown":
+                    raise httpx.ReadError("synthetic response loss", request=request)
+                return httpx.Response(200, json=_reply(json.dumps({"body": "Validated fixture"})))
+
+            with respx.mock(assert_all_called=False) as mock:
+                route = mock.post(ENDPOINTS["deepseek"]).mock(side_effect=provider_response)
+                if mode == "corrupt":
+                    await interpret(sessions, attempt_id)
+                    assert route.call_count == 0
+                else:
+                    task = asyncio.create_task(interpret(sessions, attempt_id))
+                    try:
+                        await asyncio.wait_for(entered.wait(), 8)
+                        await asyncio.wait_for(interpret(sessions, attempt_id), 8)
+                    finally:
+                        release.set()
+                        await asyncio.wait_for(task, 8)
+                    await interpret(sessions, attempt_id)
+                    assert route.call_count == 1 and observations == [(True, "running")]
+            async with sessions() as reader:
+                saved = await reader.get(TarotAttempt, attempt_id)
+                assert saved is not None
+                assert (
+                    saved.error_code
+                    == {"transport": None, "unknown": "outcome_unknown", "corrupt": "source_unavailable"}[mode]
+                )
+                assert saved.state == ("ready" if mode == "transport" else "failed")
+                if mode != "corrupt":
+                    assert saved.usage is not None and saved.usage["http_attempts"] == 1
+                else:
+                    assert saved.dispatch_at is None
+            return
         async with sessions() as fence:
             await fence.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})
             tasks_to_claim = [asyncio.create_task(claim(sessions, attempt_id)) for _ in range(2)]
@@ -396,3 +481,72 @@ async def test_atomic_admission_and_replay(
         assert not await settle(sessions, lease, body="overwrite")
         ready = await a.get(f"{BASE}/readings/{id_}")
         assert ready.json() == {**body, "state": "ready", "body": "Validated fixture"}
+
+
+async def _live_celery(
+    sessions: async_sessionmaker[AsyncSession],
+    attempt_id: UUID,
+    root: Path,
+    digest: str,
+    *,
+    unknown: bool,
+) -> None:
+    socket = settings.REDIS_URL.removeprefix("unix://").split("?", 1)[0]
+    env = {
+        **os.environ,
+        "CELERY_BROKER_URL": f"redis+socket://{socket}?virtual_host=2",
+        "CELERY_RESULT_BACKEND": "cache+memory://",
+        "TAROT_ENABLED": "true",
+        "TAROT_GENERATION_ENABLED": "true",
+        "LLM_ENABLED": "true",
+        "LLM_PROVIDER": "deepseek",
+        "LLM_API_KEY": "synthetic-not-used",
+        "LLM_MODEL": "fixture-model",
+        "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
+        "TAROT_GUIDEBOOK_RESOURCE_ROOT": str(root),
+    }
+    processes: list[asyncio.subprocess.Process] = []
+    logs = [root / f"{name}.log" for name in ("worker", "beat")]
+    try:
+        for role, log in zip(("worker", "beat"), logs, strict=True):
+            with log.open("wb") as output:
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-m",
+                    "tests.integration.tarot_celery_smoke",
+                    role,
+                    str(root),
+                    env=env,
+                    stdout=output,
+                    stderr=output,
+                    start_new_session=True,
+                )
+                processes.append(process)
+        async with asyncio.timeout(45):
+            while True:
+                assert all(process.returncode is None for process in processes)
+                async with sessions() as reader:
+                    row = await reader.get(TarotAttempt, attempt_id)
+                    assert row is not None
+                    if unknown and row.state == "failed":
+                        assert row.error_code == "outcome_unknown" and row.dispatch_at is not None
+                        break
+                    if not unknown and row.state == "ready":
+                        assert row.usage is not None and row.usage["http_attempts"] == 1
+                        break
+                    assert row.state not in {"ready", "failed"}
+                await asyncio.sleep(0.2)
+    except (AssertionError, TimeoutError):
+        pytest.fail("\n".join(log.read_text(errors="replace")[-4000:] for log in logs if log.exists()))
+    finally:
+        for process in reversed(processes):
+            if process.returncode is None:
+                process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), 8)
+            except TimeoutError:
+                os.killpg(process.pid, signal.SIGKILL)
+                await process.wait()
+    counter = root / "http.count"
+    assert (counter.read_text().splitlines() if counter.exists() else []) == ([] if unknown else ["send"])
+    assert "tarot.interpret" in logs[0].read_text() and "Scheduler: Sending due task" in logs[1].read_text()

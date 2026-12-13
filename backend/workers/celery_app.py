@@ -44,8 +44,15 @@ app.conf.update(
         "profiles.monitor_birth_data_refinements": {"queue": "birth-data-monitor"},
         "analytics.project_business_events": {"queue": "celery"},
         "analytics.evaluate_business_operations": {"queue": "celery"},
+        "tarot.interpret": {"queue": "celery"},
+        "tarot.reconcile": {"queue": "celery"},
     },
     beat_schedule={
+        **(
+            {"reconcile-tarot-attempts": {"task": "tarot.reconcile", "schedule": 30.0, "options": {"expires": 60}}}
+            if settings.TAROT_ENABLED
+            else {}
+        ),
         **(
             {
                 "project-business-events": {

@@ -14,6 +14,7 @@ from workers.tasks import (
     reconciliation,
     renewals,
     reports,
+    tarot,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "reconciliation",
     "renewals",
     "reports",
+    "tarot",
 ]

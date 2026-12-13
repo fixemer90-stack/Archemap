@@ -1,6 +1,7 @@
 """Single-attempt providers for Tarot, isolated from other report adapters."""
 
 import json
+from collections.abc import Awaitable, Callable
 
 import httpx
 
@@ -34,7 +35,12 @@ class TarotChatProvider:
         self._timeout_seconds = timeout_seconds
         self._max_request_bytes = max_request_bytes
 
-    async def generate(self, messages: TarotMessages) -> str:
+    async def generate(
+        self,
+        messages: TarotMessages,
+        *,
+        before_send: Callable[[httpx.Request], Awaitable[None]] | None = None,
+    ) -> str:
         payload = {
             "model": self._model,
             "response_format": {"type": "json_object"},
@@ -52,7 +58,9 @@ class TarotChatProvider:
         async with track_http_attempt(self._provider, self._model) as tracking:
             try:
                 async with httpx.AsyncClient(
-                    timeout=self._timeout_seconds, event_hooks={"request": [tracking.admit]}, follow_redirects=False
+                    timeout=self._timeout_seconds,
+                    event_hooks={"request": [tracking.admit] if before_send is None else [before_send, tracking.admit]},
+                    follow_redirects=False,
                 ) as client:
                     response = await client.post(_ENDPOINTS[self._provider], headers=headers, content=content)
                     tracking.received = True

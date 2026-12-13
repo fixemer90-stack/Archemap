@@ -99,7 +99,8 @@ AGE = (
 
 
 def test_original_age_chapter_keeps_historical_policy() -> None:
-    assert narrative.CURRENT_CHILD_PROMPT_VERSION == V9
+    assert narrative.CURRENT_CHILD_PROMPT_VERSION == "child-section-prompt-v10"
+    check(AGE, narrative.CURRENT_CHILD_PROMPT_VERSION)
     with pytest.raises(narrative.ChildNarrativeValidationError, match="unsafe prose"):
         check(AGE, V8)
     check(AGE, V9)
@@ -152,11 +153,14 @@ def test_unsafe_assertions(body: str, key: str) -> None:
         (False, "Если нужна передышка, вы вчера сказали это ребёнку.", False),
     ],
 )
-def test_scope(observed: bool, body: str, ok: bool) -> None:
+@pytest.mark.parametrize("version", [V9, narrative.CURRENT_CHILD_PROMPT_VERSION])
+def test_scope(version: str, observed: bool, body: str, ok: bool) -> None:
     from tests.unit.test_child.test_thematic_signals_v5 import _signal_facts
 
     facts = _signal_facts(80, observations=observed)
-    item = narrative._canonical_section_input(guidance_facts=facts, section_key="pair_synthesis", prompt_version=V9)
+    item = narrative._canonical_section_input(
+        guidance_facts=facts, section_key="pair_synthesis", prompt_version=version
+    )
     output = narrative.provider_output_schema(item).model_validate(
         dict(contract_version="child_segment_output_v4", section_key=item.section_key, body=body)
     )
@@ -196,9 +200,10 @@ def test_scope(observed: bool, body: str, ok: bool) -> None:
         ("Не превращайте трудный день в диагноз.", True),
     ],
 )
-def test_scope_boundaries(body: str, ok: bool) -> None:
+@pytest.mark.parametrize("version", [V9, narrative.CURRENT_CHILD_PROMPT_VERSION])
+def test_scope_boundaries(version: str, body: str, ok: bool) -> None:
     if ok:
-        check(body, V9)
+        check(body, version)
     else:
         with pytest.raises(narrative.ChildNarrativeValidationError):
-            check(body, V9)
+            check(body, version)

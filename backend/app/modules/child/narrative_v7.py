@@ -57,7 +57,10 @@ class ChildSectionFactV7(BaseModel):
 
 class ChildSectionRenderInputV7(ChildSectionRenderInput):
     contract_version: Literal[
-        "child_section_render_input_v7", "child_section_render_input_v8", "child_section_render_input_v9"
+        "child_section_render_input_v7",
+        "child_section_render_input_v8",
+        "child_section_render_input_v9",
+        "child_section_render_input_v10",
     ]
     age_stage: str
     boundary_version: str
@@ -324,7 +327,20 @@ def _check_sources(sentence: str, section: ChildSectionRenderInputV7) -> None:
     # Scan each attribution independently, including those after a contrast.
     for match in _ATTRIBUTION.finditer(sentence):
         start = sentence[: match.start()].strip()
-        if match.group().startswith("вы ") and (
+        if section.contract_version == "child_section_render_input_v10":
+            # A request for an answer differs from asking to confirm an attributed fact.
+            rest = sentence[match.end() :].strip(" ,:")
+            if (
+                match.group().startswith("вы ")
+                and not start
+                and sentence.endswith("?")
+                and re.match(r"(?:ли |как |когда |где |что (?:именно|больше|лучше|помогает)|како[ейя] )", rest)
+                and not re.search(r", (?:верно|правда|так|не так ли)\?$", sentence)
+            ):
+                continue
+            if start in {"если", "что, если"} and match.group().startswith("вы "):
+                continue
+        elif match.group().startswith("вы ") and (
             start in {"если", "что, если"} or (not start and sentence.endswith("?"))
         ):
             continue
@@ -351,12 +367,13 @@ def _statements(text: str, section: ChildSectionRenderInputV7, contextual: bool)
 
 def _check_body(body: str, section: ChildSectionRenderInputV7) -> None:
     text = " ".join(body.casefold().replace("ё", "е").split())
-    contextual = section.contract_version == "child_section_render_input_v9"
+    v10 = section.contract_version == "child_section_render_input_v10"
+    contextual = v10 or section.contract_version == "child_section_render_input_v9"
     try:
         if contextual:
             from app.modules.child.contextual_safety import validate_contextual_text
 
-            validate_contextual_text(text, age_stage=section.age_stage)
+            validate_contextual_text(text, age_stage=section.age_stage, v10=v10)
         else:
             validate_child_template_text(text, age_stage=section.age_stage)
     except ChildSafetyViolation as exc:
@@ -429,10 +446,18 @@ def validate_v7_output(
         raise ChildNarrativeValidationError("invalid v7 section")
     if not isinstance(section_input, ChildSectionRenderInputV7):
         raise ChildNarrativeValidationError("invalid v7 input")
-    if section_input.contract_version in {"child_section_render_input_v8", "child_section_render_input_v9"}:
+    if section_input.contract_version in {
+        "child_section_render_input_v8",
+        "child_section_render_input_v9",
+        "child_section_render_input_v10",
+    }:
         from app.modules.child.narrative_v8 import check_public_text
 
-        check_public_text(output.body, v9=section_input.contract_version == "child_section_render_input_v9")
+        check_public_text(
+            output.body,
+            v9=section_input.contract_version != "child_section_render_input_v8",
+            v10=section_input.contract_version == "child_section_render_input_v10",
+        )
     _check_body(output.body, section_input)
     validated = ChildSegmentOutputV4(
         contract_version=OUTPUT_VERSION_V4,

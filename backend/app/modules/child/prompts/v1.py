@@ -31,7 +31,11 @@ SECTION_METADATA: Final[dict[str, tuple[str, str]]] = {
 def build_child_section_prompt(section_input: ChildSectionRenderInput) -> str:
     """Build one bounded prompt without raw chart, answers, or PII."""
 
-    if section_input.contract_version in {"child_section_render_input_v8", "child_section_render_input_v9"}:
+    if section_input.contract_version in {
+        "child_section_render_input_v8",
+        "child_section_render_input_v9",
+        "child_section_render_input_v10",
+    }:
         from app.modules.child.narrative_v8 import build_prompt_v8
 
         return build_prompt_v8(section_input)

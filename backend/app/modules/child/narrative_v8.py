@@ -86,6 +86,7 @@ def author_materials(item: ChildSectionRenderInput) -> AuthorMaterials:
     if not isinstance(item, ChildSectionRenderInputV7) or item.contract_version not in {
         "child_section_render_input_v8",
         "child_section_render_input_v9",
+        "child_section_render_input_v10",
     }:
         raise ChildNarrativeValidationError("unexpected editorial contract")
     require_pair_context(item)
@@ -156,14 +157,24 @@ _TECHNICAL = re.compile(
 )
 
 
-def check_public_text(text: str, *, v9: bool = False) -> None:
+def check_public_text(text: str, *, v9: bool = False, v10: bool = False) -> None:
     normalized = unicodedata.normalize("NFKC", text).casefold().replace("\\_", "_")
     clean = "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
-    if _TECHNICAL.search(clean) or (
-        v9
-        and any(
-            k in clean
-            for k in ("child_section_render_input_v9", "child-section-prompt-v9", "child_report_narrative_v9")
+    if (
+        _TECHNICAL.search(clean)
+        or (
+            v10
+            and any(
+                k in clean
+                for k in ("child_section_render_input_v10", "child-section-prompt-v10", "child_report_narrative_v10")
+            )
+        )
+        or (
+            v9
+            and any(
+                k in clean
+                for k in ("child_section_render_input_v9", "child-section-prompt-v9", "child_report_narrative_v9")
+            )
         )
     ):
         raise ChildNarrativeValidationError("technical identifier in prose", reason_code="technical_identifier")

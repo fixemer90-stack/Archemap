@@ -17,7 +17,7 @@ PAIR = "pair_synthesis"
 
 
 @pytest.mark.parametrize("name", ["deepseek", "openrouter"])
-@pytest.mark.parametrize("version", [V8, "child-section-prompt-v9"])
+@pytest.mark.parametrize("version", [V8, "child-section-prompt-v9", "child-section-prompt-v10"])
 async def test_real_wire_and_saved_hashes(name: str, version: str) -> None:
     facts = _middle_facts(contract_version="child-guidance-facts-v4", parent_score=78.0)
     pair = narrative._canonical_section_input(
@@ -92,7 +92,7 @@ async def test_real_wire_and_saved_hashes(name: str, version: str) -> None:
         ]
         == "ready"
     )
-    for other in {"child-section-prompt-v7", V8, "child-section-prompt-v9"} - {version}:
+    for other in {"child-section-prompt-v7", V8, "child-section-prompt-v9", "child-section-prompt-v10"} - {version}:
         with pytest.raises(narrative.ChildNarrativeValidationError):
             assembly.verified_pair_context(facts, rows, prompt_version=other)
 

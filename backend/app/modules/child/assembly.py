@@ -51,6 +51,7 @@ _USAGE_INPUT_VERSIONS = {
     "child_section_render_input_v7",
     "child_section_render_input_v8",
     "child_section_render_input_v9",
+    "child_section_render_input_v10",
 }
 _OMISSION_DIAGNOSTIC_KEYS = {
     "provider",
@@ -407,6 +408,7 @@ def assess_child_report_quality(
         "child_report_narrative_v7",
         "child_report_narrative_v8",
         "child_report_narrative_v9",
+        "child_report_narrative_v10",
     }:
         from app.modules.child.content_quality import repeated_content_scopes
 
@@ -616,6 +618,7 @@ def assemble_child_report_payload(
         "child-section-prompt-v7": "child_report_narrative_v7",
         "child-section-prompt-v8": "child_report_narrative_v8",
         "child-section-prompt-v9": "child_report_narrative_v9",
+        "child-section-prompt-v10": "child_report_narrative_v10",
     }[selected_prompt_version]
     return {
         **(

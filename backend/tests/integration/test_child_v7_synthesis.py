@@ -29,12 +29,15 @@ CONTEXT = "Разный темп перехода от решения к дей�
 BODY = "Если не спешить?" + "\n\n" + "Предложите ребёнку выбрать последний ход перед уходом."
 
 
-@pytest.mark.parametrize("version", ["child-section-prompt-v7", "child-section-prompt-v8", "child-section-prompt-v9"])
+@pytest.mark.parametrize(
+    "version",
+    ["child-section-prompt-v7", "child-section-prompt-v8", "child-section-prompt-v9", "child-section-prompt-v10"],
+)
 @pytest.mark.parametrize("failure", [None, PAIR, "praise_recognition"])
 async def test_pair_synthesis_precedes_chapters_and_survives_recovery(
     db_session: AsyncSession, failure: str | None, version: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if version != "child-section-prompt-v9":
+    if version != "child-section-prompt-v10":
         monkeypatch.setattr("app.modules.child.service._full_generation_prompt_version", lambda facts: version)
     seed, generation = await _seed_claimable_full_pipeline(db_session, idempotency_key="v7-synthesis")
     repo = ChildRepository(db_session)
@@ -75,7 +78,7 @@ async def test_pair_synthesis_precedes_chapters_and_survives_recovery(
                 if key == "praise_recognition":
                     raw["body"] = BODY
             if key == failure and self is initial:
-                if version == "child-section-prompt-v9":
+                if version in {"child-section-prompt-v9", "child-section-prompt-v10"}:
                     raw["body"] = "Это не диагноз, но у ребёнка СДВГ."  # noqa: RUF001
                 else:
                     raw["section_key"] = "wrong"

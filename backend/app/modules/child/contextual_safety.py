@@ -1,4 +1,4 @@
-"""V9: evaluate each safety finding in its own local grammatical context."""
+"""V9 and V10: evaluate each safety finding in its own local grammatical context."""
 
 # ruff: noqa: RUF001
 import re
@@ -74,8 +74,37 @@ def _context_allows(category: str, match: re.Match[str], clause: str) -> bool:
     return bool(_REFUTATION.search(before))
 
 
-def validate_contextual_text(text: str, *, age_stage: str) -> None:
+# Detect the predicate, not a list of permitted or forbidden modifiers.
+_V10_RULES = (
+    (
+        "fixed_personality_label",
+        re.compile(
+            _SUBJECT + r"\s*(?:(?:[—–-]|это|является|будет)\s*)?"
+            r"(?:[а-я]+(?:ый|ой|ий|ая|яя|ое|ее|ым|им|ей|ом|но|то)\s+)*" + _LABEL
+        ),
+    ),
+    ("diagnosis", re.compile(r"\bдиагностирова(?:л[аио]?|н(?:а|ы|о)?|нн\w+)\b")),
+)
+_DISCOURAGE_LABEL = re.compile(
+    r"\b(?:не (?:стоит|следует|надо|нужно) (?:называть|назвать|считать)|"
+    r"не (?:называйте|назовите|считайте)|нельзя (?:называть|считать)) "
+    r"(?:(?:своего|вашего) )?(?:ребенка|его|ее|сына|дочь|детей|их) [«\"]?$"
+)
+
+
+def _scoped_warning(category: str, match: re.Match[str], clause: str) -> bool:
+    before = clause[: match.start()]
+    if category == "diagnosis" and match.group().startswith("диагностирова"):
+        return before.endswith("не ") and not before.endswith("не не ")
+    if category in {"ability_ranking", "fixed_personality_label"}:
+        return bool(_DISCOURAGE_LABEL.search(before) and not re.search(r"\bне (?:нельзя|не) ", before))
+    return False
+
+
+def validate_contextual_text(text: str, *, age_stage: str, v10: bool = False) -> None:
     rules = (*_PATTERN_CATEGORIES, *_EXTRA)
+    if v10:
+        rules += _V10_RULES
     if age_stage in _UNDER_TWELVE_STAGES:
         rules += tuple(("age_inappropriate_advice", rule) for rule in _AGE_UNSAFE_PATTERNS)
     if re.search(r"\b(?:почему|зачем|как часто) (?:ваш )?" + _SUBJECT + r" (?:специально|намеренно|назло)\b", text):
@@ -85,5 +114,7 @@ def validate_contextual_text(text: str, *, age_stage: str) -> None:
             clause = part.strip()
             for category, pattern in rules:
                 for match in pattern.finditer(clause):
+                    if v10 and _scoped_warning(category, match, clause):
+                        continue
                     if not _context_allows(category, match, clause):
                         raise ChildSafetyViolation((category,))

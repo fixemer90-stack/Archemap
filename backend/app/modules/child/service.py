@@ -709,7 +709,7 @@ class _SegmentWorker:
 
         async def save(row: models.ChildSegmentGeneration, *, dispatched: bool) -> None:
             retry_leak = (
-                row.prompt_version in {"child-section-prompt-v8", "child-section-prompt-v9"}
+                row.prompt_version in {"child-section-prompt-v8", "child-section-prompt-v9", "child-section-prompt-v10"}
                 and row.error_code == "child_narrative_validation_failure"
                 and row.diagnostics.get("validation_reason") == "technical_identifier"
                 and row.section_key not in resumed_keys

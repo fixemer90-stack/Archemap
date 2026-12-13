@@ -86,7 +86,7 @@ Product report features:
 - `E22` — [Astrotype Child Report](./E22-child-report/FEATURE.md) ([design](../design/astrotype_child_report_workflow%20%281%29.md), [workflow](./E22-child-report/WORKFLOW.md), [API](./E22-child-report/API.md), [SRS](../SRS/SRS-E22-child-report.md), [план исправлений](./E22-child-report/REMEDIATION-PLAN.md))
 - `E25` — [«Ромашка» загрузки и широкая вёрстка базового отчёта](./E25-self-report-text-loading/FEATURE.md); выложено и проверено на проде.
 - `E26` — [Переработка содержания Child Report](./E26-child-report-narrative-redesign/FEATURE.md) ([SRS](../SRS/SRS-E26-child-report-narrative-redesign.md), [приёмка](./E26-child-report-narrative-redesign/ACCEPTANCE.md)); V10 на проде, редакционная приёмка открыта. [S08 — обновление существующих отчётов](./E26-child-report-narrative-redesign/S08-narrative-upgrade.md) отложено.
-- `E27` — [Нейротаро](./E27-tarot/FEATURE.md) ([SRS](../SRS/SRS-E27-tarot.md)); [технический проект и аудит](./E27-tarot/READINESS.md), разработка не начата.
+- `E27` — [Нейротаро](./E27-tarot/FEATURE.md) ([SRS](../SRS/SRS-E27-tarot.md)); [колода и выбор карт](./E27-tarot/S01-deck.md) проверены локально, [интеграция и выпуск](./E27-tarot/READINESS.md) не подтверждены.
 
 Cross-cutting frontend features:
 

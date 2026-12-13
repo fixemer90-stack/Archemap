@@ -11,7 +11,7 @@
 ## Файлы
 
 - Создать `backend/app/modules/tarot/{router,schemas,service,repository,context}.py`. Зарегистрировать router в `backend/app/api/v1/__init__.py`. Настройки видимости и генерации — `backend/app/config.py`.
-- Использовать `backend/app/dependencies.py`, модели profiles/charts и расчёт из `backend/app/modules/auth/service.py` как источник, не переписывать регистрацию.
+- Использовать `backend/app/dependencies.py`, модели profiles/charts и расчёт из `backend/app/modules/auth/service.py` как источник вычисления, не переписывать регистрацию. По [P0](READINESS.md#p0-проверка-на-синтетических-данных) последний `ChartSnapshot` не гарантирует полноту: отдельный перерасчёт сохраняет пустые `birth_data` и `features`. Проверять и пересчитывать по текущим данным подтверждённого профиля; не склеивать снимки.
 - Добавить `backend/tests/integration/test_tarot_{api,admission,context}.py` и примеры DTO в `contracts/fixtures/tarot/`.
 
 ## Что сделать

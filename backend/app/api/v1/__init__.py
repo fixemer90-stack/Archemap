@@ -22,6 +22,7 @@ from app.modules.reconciliation.router import router as reconciliation_router
 from app.modules.reports.router import router as reports_router
 from app.modules.rules.router import router as rules_router
 from app.modules.subscriptions.router import router as subscriptions_router
+from app.modules.tarot.router import router as tarot_router
 from app.modules.users.router import router as users_router
 from app.modules.webhooks.router import router as webhooks_router
 
@@ -47,3 +48,4 @@ api_router.include_router(career_router)
 api_router.include_router(child_router)
 api_router.include_router(rules_router)
 api_router.include_router(reports_router)
+api_router.include_router(tarot_router)

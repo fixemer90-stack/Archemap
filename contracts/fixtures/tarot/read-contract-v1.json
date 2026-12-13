@@ -1,0 +1,48 @@
+{
+  "create": { "question": "  Что я упускаю?\n", "spread": "single" },
+  "daily": {},
+  "retry": { "expected_attempt": 1 },
+  "overview": {
+    "generation_enabled": false,
+    "day_msk": "2026-12-13",
+    "resets_at": "2026-12-14T00:00:00+03:00",
+    "profile_status": "confirm",
+    "profiles": [
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "label": "Тестовый профиль"
+      }
+    ],
+    "question_id": "00000000-0000-4000-8000-000000000001",
+    "daily_id": null
+  },
+  "reading": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "kind": "question",
+    "spread": "single",
+    "question": "  Что я упускаю?\n",
+    "day_msk": "2026-12-13",
+    "created_at": "2026-12-13T10:00:00+03:00",
+    "cards": [
+      {
+        "position": 1,
+        "label": "Ответ на вопрос",
+        "id": "M09",
+        "name": "Отшельник",
+        "reversed": true
+      }
+    ],
+    "state": "queued",
+    "attempt": 1,
+    "body": null,
+    "failure": null,
+    "journal": { "revision": 1, "note": null, "favorite": false }
+  },
+  "error": {
+    "detail": {
+      "code": "profile_required",
+      "action": "confirm",
+      "profile_id": "00000000-0000-4000-8000-000000000002"
+    }
+  }
+}

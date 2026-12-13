@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -134,6 +134,11 @@ class Settings(BaseSettings):
 
     OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: str = ""
     OTEL_SERVICE_NAME: str = "archemap-api"
+
+    # ── Tarot read surface and confirmed natal cache ───────────────────
+    TAROT_ENABLED: bool = False
+    TAROT_CONTEXT_HMAC_KEY: SecretStr | None = None
+    TAROT_CONTEXT_HMAC_KEY_VERSION: str = "v1"
 
     # ── Birth-data refinement rollout ─────────────────────────────────
     BIRTH_DATA_REFINEMENT_ENABLED: bool = False

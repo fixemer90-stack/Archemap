@@ -1,13 +1,16 @@
 """Read and confirm through the mounted Tarot API on socket-only services."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from datetime import date, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -18,9 +21,12 @@ from app.main import app
 from app.modules.auth.service import AuthService
 from app.modules.charts.service import ChartService
 from app.modules.profiles.models import PersonProfile
-from app.modules.tarot.models import TarotContext, TarotReading
+from app.modules.tarot import repository, schemas, service
+from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
+from app.modules.tarot.prompts import build_saved_messages
 from app.modules.users.models import User
 from tests.integration.test_tarot_storage import _graph, _owner, _profile, _reading
+from tests.unit.test_tarot_guidebook_runtime import _build
 
 pytest_plugins = ("tests.integration.test_tarot_storage",)
 BASE = "/api/v1/tarot"
@@ -191,4 +197,143 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
         f"{BASE}/overview",
         f"{BASE}/readings/{{reading_id}}",
         f"{BASE}/context/confirm",
+        f"{BASE}/readings",
+        f"{BASE}/daily",
     }
+
+
+@pytest.mark.parametrize("mode,expected", [("slot", [202, 429]), ("key", [202, 409]), ("daily", [200, 202])])
+async def test_atomic_admission_and_replay(
+    tarot_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: str,
+    expected: list[int],
+) -> None:
+    s = tarot_session
+    owner = await _owner(s)
+    await _verified(s, owner)
+    profile = await _profile(s, owner)
+    await s.commit()
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    for name, value in {
+        "TAROT_ENABLED": True,
+        "TAROT_GENERATION_ENABLED": True,
+        "LLM_ENABLED": True,
+        "LLM_PROVIDER": "deepseek",
+        "LLM_API_KEY": "synthetic-not-used",
+        "LLM_MODEL": "fixture-model",
+        "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    auth = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+    url = f"{BASE}/daily" if mode == "daily" else f"{BASE}/readings"
+    keys = [str(uuid4()), str(uuid4())]
+    if mode == "key":
+        keys[1] = keys[0]
+    bodies = (
+        [{}, {}]
+        if mode == "daily"
+        else [
+            {"question": " A\n", "spread": "single"},
+            {"question": "B", "spread": "situation"},
+        ]
+    )
+    async with (
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=auth) as a,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=auth) as b,
+    ):
+        confirmed = await a.post(f"{BASE}/context/confirm", json={"profile_id": str(profile)})
+        assert confirmed.status_code == 200
+        if mode == "slot":
+            monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", "0" * 64)
+            denied = await a.post(url, json=bodies[0], headers={"Idempotency-Key": keys[0]})
+            assert denied.status_code == 503 and denied.json()["detail"]["code"] == "generation_unavailable"
+            assert await s.get(TarotRequest, (owner, UUID(keys[0]))) is None
+            monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", digest)
+            original = service.admit
+
+            async def fail_after_flush(db: AsyncSession, *args: object) -> None:
+                reading, _ = await original(db, owner, UUID(keys[0]), schemas.Create.model_validate(bodies[0]))
+                assert reading[0].id and reading[2].id
+                raise SQLAlchemyError("synthetic failure after all inserts")
+
+            with monkeypatch.context() as m:
+                m.setattr(service, "admit", fail_after_flush)
+                failed = await a.post(url, json=bodies[0], headers={"Idempotency-Key": keys[0]})
+                assert failed.status_code == 503 and failed.json()["detail"]["code"] == "storage_unavailable"
+            assert await s.get(TarotRequest, (owner, UUID(keys[0]))) is None
+            assert (
+                await s.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 0
+            )
+        await s.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})
+        pid = await s.scalar(text("SELECT pg_backend_pid()"))
+        tasks = [
+            asyncio.create_task(client.post(url, json=body, headers={"Idempotency-Key": key}))
+            for client, body, key in zip((a, b), bodies, keys, strict=True)
+        ]
+        try:
+            async with asyncio.timeout(6):
+                while True:
+                    blocked = await s.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype IN ('tuple','transactionid') "
+                            "AND pid <> :pid"
+                        ),
+                        {"pid": pid},
+                    )
+                    if blocked == 2:
+                        break
+                    assert not any(t.done() for t in tasks)
+                    await asyncio.sleep(0.025)
+        finally:
+            await s.rollback()
+            result = await asyncio.wait_for(asyncio.gather(*tasks), timeout=12)
+        assert sorted(r.status_code for r in result) == expected, [r.text for r in result]
+        winner = next(i for i, r in enumerate(result) if r.status_code == 202)
+        body = result[winner].json()
+        id_ = UUID(body["id"])
+        assert body["state"] == "queued" and body["question"] == bodies[winner].get("question")
+        persisted = await s.get(TarotReading, id_)
+        assert persisted is not None
+        rebuilt = build_saved_messages(
+            spread=persisted.spread,
+            question=persisted.question,
+            cards=persisted.cards,
+            natal=persisted.natal,
+            guidebook_version=persisted.guidebook_version,
+            resource_sha256=persisted.resource_sha256,
+            prompt_version=persisted.prompt_version,
+        )
+        assert (
+            service.fingerprint_input(
+                rebuilt, persisted.guidebook_version, persisted.resource_sha256, persisted.prompt_version
+            )
+            == persisted.input_digest
+        )
+        if mode == "daily":
+            assert result[1 - winner].json() == body
+        elif mode == "slot":
+            assert result[1 - winner].json()["detail"]["reading_id"] == str(id_)
+        monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", False)
+
+        def unexpected_draw(*args: object) -> None:
+            pytest.fail("replay and GET must not draw")
+
+        async def unexpected_clock(*args: object) -> None:
+            pytest.fail("a request replay must not consult today's clock")
+
+        with monkeypatch.context() as m:
+            m.setattr(service, "draw", unexpected_draw)
+            m.setattr(repository, "clock", unexpected_clock)
+            reopened = await a.get(f"{BASE}/readings/{id_}")
+            assert reopened.status_code == 200 and reopened.json() == body
+            replay = await a.post(url, json=bodies[winner], headers={"Idempotency-Key": keys[winner]})
+            assert replay.status_code == 200 and replay.json() == body
+        assert await s.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 1
+        assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == (
+            2 if mode == "daily" else 1
+        )
+        for model in (TarotJournal, TarotAttempt):
+            assert await s.scalar(select(func.count()).select_from(model).where(model.reading_id == id_)) == 1

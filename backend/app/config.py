@@ -137,6 +137,8 @@ class Settings(BaseSettings):
 
     # ── Tarot read surface and confirmed natal cache ───────────────────
     TAROT_ENABLED: bool = False
+    TAROT_GENERATION_ENABLED: bool = False
+    TAROT_GUIDEBOOK_RESOURCE_SHA256: str = ""
     TAROT_CONTEXT_HMAC_KEY: SecretStr | None = None
     TAROT_CONTEXT_HMAC_KEY_VERSION: str = "v1"
 

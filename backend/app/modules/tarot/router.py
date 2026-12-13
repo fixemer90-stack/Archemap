@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.dependencies import get_current_user, get_db
-from app.modules.tarot import context, repository, schemas
-from app.modules.tarot.models import TarotReading
+from app.modules.tarot import context, repository, schemas, service
+from app.modules.tarot.models import TarotAttempt, TarotJournal, TarotReading
 from app.modules.tarot.projection import NatalProjectionError
 
 _MSK = ZoneInfo("Europe/Moscow")
@@ -58,6 +58,10 @@ class TarotRoute(APIRoute):
                 response = JSONResponse({"detail": {"code": "invalid_input"}}, status_code=422)
             except HTTPException as exc:
                 response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+            except service.AdmissionError as exc:
+                response = JSONResponse(
+                    {"detail": exc.detail.model_dump(mode="json", exclude_none=True)}, status_code=exc.status
+                )
             except SQLAlchemyError:
                 # Avoid emitting driver diagnostics that can contain stored questions or birth data.
                 response = JSONResponse({"detail": {"code": "storage_unavailable"}}, status_code=503)
@@ -75,6 +79,7 @@ router = APIRouter(
 )
 Owner = Annotated[UUID, Depends(get_current_user)]
 DB = Annotated[AsyncSession, Depends(get_db)]
+Key = Annotated[UUID, Header(alias="Idempotency-Key")]
 
 
 @router.get("/overview", response_model=schemas.Overview)
@@ -100,7 +105,7 @@ async def overview(db: DB, owner: Owner) -> schemas.Overview:
         .all()
     )
     return schemas.Overview(
-        generation_enabled=False,  # Enable only when admission is implemented and explicitly enabled.
+        generation_enabled=service.generation_enabled(),
         day_msk=day,
         resets_at=datetime.combine(day + timedelta(days=1), time(), tzinfo=_MSK),
         profile_status=status,
@@ -115,7 +120,10 @@ async def read_reading(reading_id: UUID, db: DB, owner: Owner) -> schemas.Readin
     result = await repository.owned_reading(db, owner, reading_id)
     if result is None:
         raise _problem(404, "not_found")
-    row, journal, attempt = result
+    return _reading(*result)
+
+
+def _reading(row: TarotReading, journal: TarotJournal, attempt: TarotAttempt) -> schemas.Reading:
     failure = None
     if row.state == "failed":
         code = attempt.error_code if attempt.error_code in _FAILURES else "provider_error"
@@ -141,6 +149,37 @@ async def read_reading(reading_id: UUID, db: DB, owner: Owner) -> schemas.Readin
             "journal": {"revision": journal.revision, "note": journal.note, "favorite": journal.favorite},
         }
     )
+
+
+async def _admit(
+    payload: schemas.Create | schemas.Daily, key: UUID, db: DB, owner: Owner, response: Response
+) -> schemas.Reading:
+    try:
+        result, created = await service.admit(db, owner, key, payload)
+        reading = _reading(*result)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    response.status_code = 202 if created else 200
+    return reading
+
+
+@router.post(
+    "/readings",
+    response_model=schemas.Reading,
+    status_code=202,
+    responses={200: {"model": schemas.Reading}, 429: {"model": schemas.TarotError}},
+)
+async def create_reading(
+    payload: schemas.Create, key: Key, db: DB, owner: Owner, response: Response
+) -> schemas.Reading:
+    return await _admit(payload, key, db, owner, response)
+
+
+@router.post("/daily", response_model=schemas.Reading, status_code=202, responses={200: {"model": schemas.Reading}})
+async def create_daily(payload: schemas.Daily, key: Key, db: DB, owner: Owner, response: Response) -> schemas.Reading:
+    return await _admit(payload, key, db, owner, response)
 
 
 @router.post("/context/confirm", response_model=schemas.Confirmed)

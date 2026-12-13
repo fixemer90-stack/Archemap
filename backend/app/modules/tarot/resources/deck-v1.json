@@ -1,0 +1,704 @@
+[
+  {
+    "index": 0,
+    "id": "M00",
+    "name": "Шут",
+    "source_png": "0 a_highly_detailed_sci_fi_fantasy_illustration_iden_2_batch_2.png",
+    "source_sha256": "0d1f65fa9323e9e9de34bc032e2e67eab223be55b74ddf1e71b1a5fd171bc4ed",
+    "source_code": "MAJ.00",
+    "source_page": 13
+  },
+  {
+    "index": 1,
+    "id": "M01",
+    "name": "Маг",
+    "source_png": "1 THE_MAGICIAN_I_FLYNN_992x1586.png",
+    "source_sha256": "5dfda883f7dd74ffe54908741a900d7a1dce47da96b4350bb27161084d0457f5",
+    "source_code": "MAJ.01",
+    "source_page": 15
+  },
+  {
+    "index": 2,
+    "id": "M02",
+    "name": "Верховная Жрица",
+    "source_png": "2 THE_HIGH_PRIESTESS_II_ORACLE_992x1586.png",
+    "source_sha256": "1378274f57f9dd107a48442e01a9af3c68349a420819d7641bfc1d15551daaf3",
+    "source_code": "MAJ.02",
+    "source_page": 17
+  },
+  {
+    "index": 3,
+    "id": "M03",
+    "name": "Императрица",
+    "source_png": "3 THE_EMPRESS_III_typography_corrected.png",
+    "source_sha256": "48a5bf8955c6f3070e1655469cfe1f85ff328484adebd03458f81e423d7aec5b",
+    "source_code": "MAJ.03",
+    "source_page": 19
+  },
+  {
+    "index": 4,
+    "id": "M04",
+    "name": "Император",
+    "source_png": "4 THE_EMPEROR_IV_typography_matched.png",
+    "source_sha256": "6d4c9ce37da888eddba915bdd4c4cddc4452180a800653ca90a0c41aeea02b2e",
+    "source_code": "MAJ.04",
+    "source_page": 21
+  },
+  {
+    "index": 5,
+    "id": "M05",
+    "name": "Иерофант",
+    "source_png": "5 a_photorealistic_fantasy_cinematic_scene_identical_7_batch_7.png",
+    "source_sha256": "33a7f7ec8de2ab2f55067831d1d90a112a6bcc323903e2de74b13daf9e12272e",
+    "source_code": "MAJ.05",
+    "source_page": 23
+  },
+  {
+    "index": 6,
+    "id": "M06",
+    "name": "Влюблённые",
+    "source_png": "6 a_highly_detailed_identical_scene_and_layout_as_th_8_batch_8.png",
+    "source_sha256": "55e972db408df4b9e8ccdb03706053cb26478aa2edfb5c678db0821719f6bf9c",
+    "source_code": "MAJ.06",
+    "source_page": 25
+  },
+  {
+    "index": 7,
+    "id": "M07",
+    "name": "Колесница",
+    "source_png": "7 VII_THE_CHARIOT_manifest_v3.1_992x1586.png",
+    "source_sha256": "f47f6a813f6edb7a75220924aa2c97aec12d91c5b436269f1d47df12844c89d8",
+    "source_code": "MAJ.07",
+    "source_page": 27
+  },
+  {
+    "index": 8,
+    "id": "M08",
+    "name": "Сила",
+    "source_png": "8 VIII_THE_STRENGTH_manifest_v3.1_992x1586.png",
+    "source_sha256": "17b74a4df7732f9e136a303bc9460f210a0963a446c50b280ea3a7d8b75e1be7",
+    "source_code": "MAJ.08",
+    "source_page": 29
+  },
+  {
+    "index": 9,
+    "id": "M09",
+    "name": "Отшельник",
+    "source_png": "9 The_Hermit_IX_v1.5_992x1586.png",
+    "source_sha256": "f71cae3f3f023a710756d655c22a481f67d96a215eb045f076e83e41ece31b18",
+    "source_code": "MAJ.09",
+    "source_page": 31
+  },
+  {
+    "index": 10,
+    "id": "M10",
+    "name": "Колесо Фортуны",
+    "source_png": "10 Колесо Фортуны_ Цифровая Орбита.png",
+    "source_sha256": "fde66c3116990537ccdce5759216461deb0a0932b968d10874d4d5550b9ed24a",
+    "source_code": "MAJ.10",
+    "source_page": 33
+  },
+  {
+    "index": 11,
+    "id": "M11",
+    "name": "Справедливость",
+    "source_png": "11 XI_THE_JUSTICE_v1.5_aligned.png",
+    "source_sha256": "8a8a62f8252f036d2c5dd167d34543a24825a986837a7a230bb1e5c7fe200a14",
+    "source_code": "MAJ.11",
+    "source_page": 35
+  },
+  {
+    "index": 12,
+    "id": "M12",
+    "name": "Повешенный",
+    "source_png": "12 hanged_local_try.png",
+    "source_sha256": "3400552843e01b0d8a793219b3e741502cfea7441821be3184d63e840389dea0",
+    "source_code": "MAJ.12",
+    "source_page": 37
+  },
+  {
+    "index": 13,
+    "id": "M13",
+    "name": "Смерть",
+    "source_png": "13 XIII_THE_DEATH_v3.1_992x1586.png",
+    "source_sha256": "33090643f80b2ae080d5bff11fb29ac5ab0e8247b55d13a21244088cfbfae3a6",
+    "source_code": "MAJ.13",
+    "source_page": 39
+  },
+  {
+    "index": 14,
+    "id": "M14",
+    "name": "Умеренность",
+    "source_png": "14 Изображение ChatGPT 26 нояб. 2026 г., 16_45_14-3.png",
+    "source_sha256": "b454d0c0947ffa3831556e673c8b1222f0e30e7ee88ddc64f7bc8e7eb549fb57",
+    "source_code": "MAJ.14",
+    "source_page": 41
+  },
+  {
+    "index": 15,
+    "id": "M15",
+    "name": "Дьявол",
+    "source_png": "15 Тёмный киберпанк-аркан_ Дьявол.png",
+    "source_sha256": "6f073c22c462ac3053f969564f0d003cb748e78bdc6c44bb26aedc246131cb05",
+    "source_code": "MAJ.15",
+    "source_page": 43
+  },
+  {
+    "index": 16,
+    "id": "M16",
+    "name": "Башня",
+    "source_png": "16 THE_TOWER_XVI_992x1586.png",
+    "source_sha256": "c94eff9e93873fb9689a514363bf099dd88fd994cc063d55f84b8e4c5db30e69",
+    "source_code": "MAJ.16",
+    "source_page": 45
+  },
+  {
+    "index": 17,
+    "id": "M17",
+    "name": "Звезда",
+    "source_png": "17 Звёздный андроид_ карта XVII.png",
+    "source_sha256": "3cbeb3c92c1be9f85c9921b8dabc4ffa5b1856b960afff17c400563748c6483f",
+    "source_code": "MAJ.17",
+    "source_page": 47
+  },
+  {
+    "index": 18,
+    "id": "M18",
+    "name": "Луна",
+    "source_png": "18 Лунный киберпанк_ карта Таро XVIII.png",
+    "source_sha256": "26fea6a7dfa1fabd1fcb6702a183b172339475b789abaac1712a462d89d52f4e",
+    "source_code": "MAJ.18",
+    "source_page": 49
+  },
+  {
+    "index": 19,
+    "id": "M19",
+    "name": "Солнце",
+    "source_png": "19 THE_SUN_XIX_FINAL_STRONG_SHADOW_992x1586.png",
+    "source_sha256": "5e64e044b0a539e127f5e22d66890fce638cb0c1598503dda52cdc0e49d9e6de",
+    "source_code": "MAJ.19",
+    "source_page": 51
+  },
+  {
+    "index": 20,
+    "id": "M20",
+    "name": "Суд",
+    "source_png": "20 THE_JUDGEMENT_XX_reference_typography.png",
+    "source_sha256": "765ad6f95dd17875cb6d07670b355aede1b3edaf924266430075d29698da87a0",
+    "source_code": "MAJ.20",
+    "source_page": 53
+  },
+  {
+    "index": 21,
+    "id": "M21",
+    "name": "Мир",
+    "source_png": "21 THE_WORLD_XXI_restored_master.png",
+    "source_sha256": "c93b33d8a04f5d81fc00475306e1d63c46a0bea7d542cd907791e82c7cab756e",
+    "source_code": "MAJ.21",
+    "source_page": 55
+  },
+  {
+    "index": 22,
+    "id": "C01",
+    "name": "Туз Пентаклей",
+    "source_png": "C01THE_ACE_OF_PENTACLES_MAAS_992x1586.png",
+    "source_sha256": "43cb0cd4f0655546c0d9031f31c04129ddac2303bb13768a5a3ea90f12117ff2",
+    "source_code": "PEN.01",
+    "source_page": 157
+  },
+  {
+    "index": 23,
+    "id": "C02",
+    "name": "Двойка Пентаклей",
+    "source_png": "C02_THE_TWO_OF_PENTACLES_992x1586.png",
+    "source_sha256": "56d97802ac45952baa5c8baf8f9d2bf8abb113c744580ee4a376488ccbea1969",
+    "source_code": "PEN.02",
+    "source_page": 159
+  },
+  {
+    "index": 24,
+    "id": "C03",
+    "name": "Тройка Пентаклей",
+    "source_png": "C03_THE_THREE_OF_PENTACLES_992x1586.png",
+    "source_sha256": "869db17ec436195605be83d81b3afdaa2d06ea78c2f8d40676a7c642e213eac6",
+    "source_code": "PEN.03",
+    "source_page": 161
+  },
+  {
+    "index": 25,
+    "id": "C04",
+    "name": "Четвёрка Пентаклей",
+    "source_png": "C04_THE_FOUR_OF_PENTACLES_992x1586.png",
+    "source_sha256": "90b8b1bdb8494d4fed526b2645233930b11cedd666201f4b0e8bf6f52d6c5fe4",
+    "source_code": "PEN.04",
+    "source_page": 163
+  },
+  {
+    "index": 26,
+    "id": "C05",
+    "name": "Пятёрка Пентаклей",
+    "source_png": "C05_THE_FIVE_OF_PENTACLES_992x1586.png",
+    "source_sha256": "552619be8ce99a8781c03e81cb7e7440eddd14e583098049f546183cae03d43e",
+    "source_code": "PEN.05",
+    "source_page": 165
+  },
+  {
+    "index": 27,
+    "id": "C06",
+    "name": "Шестёрка Пентаклей",
+    "source_png": "C06_THE_SIX_OF_PENTACLES_992x1586.png",
+    "source_sha256": "ee369a26c8259ebdcd58393e6009b5fba7b4b5bea7c505b3ee8830b1b77113c7",
+    "source_code": "PEN.06",
+    "source_page": 167
+  },
+  {
+    "index": 28,
+    "id": "C07",
+    "name": "Семёрка Пентаклей",
+    "source_png": "C07_THE_SEVEN_OF_PENTACLES_992x1586.png",
+    "source_sha256": "a48e447f7256aaedb415152f6b8d25cde7b35aac0e534c5769a207c13bccbd1c",
+    "source_code": "PEN.07",
+    "source_page": 169
+  },
+  {
+    "index": 29,
+    "id": "C08",
+    "name": "Восьмёрка Пентаклей",
+    "source_png": "C08_THE_EIGHT_OF_PENTACLES_992x1586.png",
+    "source_sha256": "87aa6e958dd646bb7b3cbec9a33b06bfcfbbda9004ac750846127c023f8dde54",
+    "source_code": "PEN.08",
+    "source_page": 171
+  },
+  {
+    "index": 30,
+    "id": "C09",
+    "name": "Девятка Пентаклей",
+    "source_png": "C09_THE_NINE_OF_PENTACLES_992x1586.png",
+    "source_sha256": "6880bee40adfbcdc6822ea61266e1622f6abda01bde752dca906366cfa1adc2e",
+    "source_code": "PEN.09",
+    "source_page": 173
+  },
+  {
+    "index": 31,
+    "id": "C10",
+    "name": "Десятка Пентаклей",
+    "source_png": "C10_THE_TEN_OF_PENTACLES_992x1586.png",
+    "source_sha256": "dd063db34130c5826b389315a51ea45eff57d4168031c2da4ac44f1360386524",
+    "source_code": "PEN.10",
+    "source_page": 175
+  },
+  {
+    "index": 32,
+    "id": "C11",
+    "name": "Паж Пентаклей",
+    "source_png": "C11THE_PAGE_OF_PENTACLES.png",
+    "source_sha256": "d62e7086a0e8bfb032a657efe047c96c02820a507ca0eb0b51e96ca12b58fe4b",
+    "source_code": "PEN.PA",
+    "source_page": 179
+  },
+  {
+    "index": 33,
+    "id": "C12",
+    "name": "Рыцарь Пентаклей",
+    "source_png": "C12THE_KNIGHT_OF_PENTACLES.png",
+    "source_sha256": "8a7d3db3d21b68cdd002cd3e35840053ffd338343089ddabbec0fe247cac3738",
+    "source_code": "PEN.KN",
+    "source_page": 181
+  },
+  {
+    "index": 34,
+    "id": "C13",
+    "name": "Король Пентаклей",
+    "source_png": "C13THE_KING_OF_PENTACLES.png",
+    "source_sha256": "8ddde7aaef840f8496d9c4ebbcb08282af0313e60222d671cdb4db86fe0d724e",
+    "source_code": "PEN.KI",
+    "source_page": 185
+  },
+  {
+    "index": 35,
+    "id": "C14",
+    "name": "Королева Пентаклей",
+    "source_png": "C14THE_QUEEN_OF_PENTACLES.png",
+    "source_sha256": "7f54badb7adbac1e2ad626f72376c18fe7c735433fff3a9b565e93be09050a70",
+    "source_code": "PEN.QU",
+    "source_page": 183
+  },
+  {
+    "index": 36,
+    "id": "K01",
+    "name": "Туз Кубков",
+    "source_png": "K01_THE_ACE_OF_CUPS_CYBERLIFE_992x1586.png",
+    "source_sha256": "4ac4018c387b6bd8a0eefcfc7725676a60ccac0c5d993049691b14777ed0b060",
+    "source_code": "CUP.01",
+    "source_page": 93
+  },
+  {
+    "index": 37,
+    "id": "K02",
+    "name": "Двойка Кубков",
+    "source_png": "K02_THE_TWO_OF_CUPS.png",
+    "source_sha256": "58b09100b6561365948bfa066880d205145fc755ea301a16d127fc59edf46e1d",
+    "source_code": "CUP.02",
+    "source_page": 95
+  },
+  {
+    "index": 38,
+    "id": "K03",
+    "name": "Тройка Кубков",
+    "source_png": "K03_THE_THREE_OF_CUPS.png",
+    "source_sha256": "cb6567dfd9a0ee4ea920081451c946f1e14bde7f7d3e673037a7b68bee4e8556",
+    "source_code": "CUP.03",
+    "source_page": 97
+  },
+  {
+    "index": 39,
+    "id": "K04",
+    "name": "Четвёрка Кубков",
+    "source_png": "K04_THE_FOUR_OF_CUPS.png",
+    "source_sha256": "0e2882c105df20fc462cfac4609ff9327de43340e3869035ff5224831d255dea",
+    "source_code": "CUP.04",
+    "source_page": 99
+  },
+  {
+    "index": 40,
+    "id": "K05",
+    "name": "Пятёрка Кубков",
+    "source_png": "K05_THE_FIVE_OF_CUPS.png",
+    "source_sha256": "13437e4e0e4d0f5ce81bca2328017b8d45fdf7dc250bb69b41714db4bb4506a3",
+    "source_code": "CUP.05",
+    "source_page": 101
+  },
+  {
+    "index": 41,
+    "id": "K06",
+    "name": "Шестёрка Кубков",
+    "source_png": "K06_THE_SIX_OF_CUPS.png",
+    "source_sha256": "57fb9c90ed3e9af783966a3676a46ce00053b4dfec0448a1efaa8581a7c746f2",
+    "source_code": "CUP.06",
+    "source_page": 103
+  },
+  {
+    "index": 42,
+    "id": "K07",
+    "name": "Семёрка Кубков",
+    "source_png": "K07_THE_SEVEN_OF_CUPS.png",
+    "source_sha256": "79d1bcb1c232ae90378d064c1acad19759a1e809825bf365731ea8ffafc048f0",
+    "source_code": "CUP.07",
+    "source_page": 105
+  },
+  {
+    "index": 43,
+    "id": "K08",
+    "name": "Восьмёрка Кубков",
+    "source_png": "K08_THE_EIGHT_OF_CUPS.png",
+    "source_sha256": "959094222a1d766b0d8e41b419bd03a1747b529e8582977eaee03fcca2b808d8",
+    "source_code": "CUP.08",
+    "source_page": 107
+  },
+  {
+    "index": 44,
+    "id": "K09",
+    "name": "Девятка Кубков",
+    "source_png": "K09_THE_NINE_OF_CUPS.png",
+    "source_sha256": "0fc1ac422c1548644970fc3735f4df39d59c64c2f24db08d94630b7339f3c90b",
+    "source_code": "CUP.09",
+    "source_page": 109
+  },
+  {
+    "index": 45,
+    "id": "K10",
+    "name": "Десятка Кубков",
+    "source_png": "K10_THE_TEN_OF_CUPS.png",
+    "source_sha256": "45aba2e00ff466b6883bf6de3da4a00513824f87caf500fad6cbff43d824ca63",
+    "source_code": "CUP.10",
+    "source_page": 111
+  },
+  {
+    "index": 46,
+    "id": "K11",
+    "name": "Паж Кубков",
+    "source_png": "K11THE_PAGE_OF_CUPS.png",
+    "source_sha256": "67dee074cd37af758067d85faf124db62e7b725eccd0808a5fe57d3d4328ef24",
+    "source_code": "CUP.PA",
+    "source_page": 115
+  },
+  {
+    "index": 47,
+    "id": "K12",
+    "name": "Рыцарь Кубков",
+    "source_png": "K12THE_KNIGHT_OF_CUPS.png",
+    "source_sha256": "981f9900ec270d06991db59c909b083ab58d5f4ac2f63cf606ac5ceffe67bad7",
+    "source_code": "CUP.KN",
+    "source_page": 117
+  },
+  {
+    "index": 48,
+    "id": "K13",
+    "name": "Король Кубков",
+    "source_png": "K13THE_KING_OF_CUPS.png",
+    "source_sha256": "c2a8b721402eb8952e71bedca55c5e7fd1f8776f17dc751e21a66276317800d0",
+    "source_code": "CUP.KI",
+    "source_page": 121
+  },
+  {
+    "index": 49,
+    "id": "K14",
+    "name": "Королева Кубков",
+    "source_png": "K14THE_QUEEN_OF_CUPS.png",
+    "source_sha256": "75446c97380a455288ce1781c9c06d6b930011981051c0ad302319410e95a5dc",
+    "source_code": "CUP.QU",
+    "source_page": 119
+  },
+  {
+    "index": 50,
+    "id": "S01",
+    "name": "Туз Мечей",
+    "source_png": "S01_THE_ACE_OF_SWORDS_SIZE_FIXED_992x1586.png",
+    "source_sha256": "dde3a923caffe5e51512aeacb160d304df8af3e400da0c5a80d83055a3aa7f58",
+    "source_code": "SWO.01",
+    "source_page": 125
+  },
+  {
+    "index": 51,
+    "id": "S02",
+    "name": "Двойка Мечей",
+    "source_png": "S02_THE_TWO_OF_SWORDS_992x1586.png",
+    "source_sha256": "6df0f230f38cb3ca61035b48dfe4b256c58c9bd4512f0157c622c21f3467aae9",
+    "source_code": "SWO.02",
+    "source_page": 127
+  },
+  {
+    "index": 52,
+    "id": "S03",
+    "name": "Тройка Мечей",
+    "source_png": "S03_THE_THREE_OF_SWORDS_992x1586.png",
+    "source_sha256": "80f2c482579aaa5a62a65e77d33bcc31db3c547a1163046dacf604e6556a6c57",
+    "source_code": "SWO.03",
+    "source_page": 129
+  },
+  {
+    "index": 53,
+    "id": "S04",
+    "name": "Четвёрка Мечей",
+    "source_png": "S04_THE_FOUR_OF_SWORDS_992x1586.png",
+    "source_sha256": "d84015307117ac7bfed6828d94518f1e72329137dc91fc81f450cbfdd2a33744",
+    "source_code": "SWO.04",
+    "source_page": 131
+  },
+  {
+    "index": 54,
+    "id": "S05",
+    "name": "Пятёрка Мечей",
+    "source_png": "S05_THE_FIVE_OF_SWORDS_992x1586.png",
+    "source_sha256": "d0d1b7d18cd8104bf339d6e4cf3fd1a5a8337ba2b64d9b9cdd503644b6ba7fe4",
+    "source_code": "SWO.05",
+    "source_page": 133
+  },
+  {
+    "index": 55,
+    "id": "S06",
+    "name": "Шестёрка Мечей",
+    "source_png": "S06_THE_SIX_OF_SWORDS_992x1586.png",
+    "source_sha256": "ebff35faca8275df053a518cdfed60bf9588004b4418eadc00189853ae5642e3",
+    "source_code": "SWO.06",
+    "source_page": 135
+  },
+  {
+    "index": 56,
+    "id": "S07",
+    "name": "Семёрка Мечей",
+    "source_png": "S07_THE_SEVEN_OF_SWORDS_992x1586.png",
+    "source_sha256": "6a3e48ac56929c7fef0475a160af1667a4ac88ad9d7a74842047b4b2e7e94c0f",
+    "source_code": "SWO.07",
+    "source_page": 137
+  },
+  {
+    "index": 57,
+    "id": "S08",
+    "name": "Восьмёрка Мечей",
+    "source_png": "S08_THE_EIGHT_OF_SWORDS_992x1586.png",
+    "source_sha256": "02c49eab8d58a212875ab6d63146713d4ee75e1e5f951fbe28232c61cb722467",
+    "source_code": "SWO.08",
+    "source_page": 139
+  },
+  {
+    "index": 58,
+    "id": "S09",
+    "name": "Девятка Мечей",
+    "source_png": "S09_THE_NINE_OF_SWORDS_992x1586.png",
+    "source_sha256": "adf131161afe41de584cc2fcf24e385191c08508b407402ade39880050afa679",
+    "source_code": "SWO.09",
+    "source_page": 141
+  },
+  {
+    "index": 59,
+    "id": "S10",
+    "name": "Десятка Мечей",
+    "source_png": "S10_THE_TEN_OF_SWORDS_992x1586.png",
+    "source_sha256": "2c23035dc62a3ca67999531075834877a2fca1b78ad7429eb02d56c01e6475be",
+    "source_code": "SWO.10",
+    "source_page": 143
+  },
+  {
+    "index": 60,
+    "id": "S11",
+    "name": "Паж Мечей",
+    "source_png": "S11THE_PAGE_OF_SWORDS.png",
+    "source_sha256": "2a02cb3d4b20686ab52481032ae17aebef52c548b54523be554d6abcb258ba6d",
+    "source_code": "SWO.PA",
+    "source_page": 147
+  },
+  {
+    "index": 61,
+    "id": "S12",
+    "name": "Рыцарь Мечей",
+    "source_png": "S12THE_KNIGHT_OF_SWORDS.png",
+    "source_sha256": "b40903051fd2d0a8300c2906743cb836a239881961a36bf57da6f9cba47ccb6a",
+    "source_code": "SWO.KN",
+    "source_page": 149
+  },
+  {
+    "index": 62,
+    "id": "S13",
+    "name": "Король Мечей",
+    "source_png": "S13THE_KING_OF_SWORDS.png",
+    "source_sha256": "2ef76cee70dd368ea57aff1dcda9bf2a93ba160e0f9c56b5a555fdc3cea9e02e",
+    "source_code": "SWO.KI",
+    "source_page": 153
+  },
+  {
+    "index": 63,
+    "id": "S14",
+    "name": "Королева Мечей",
+    "source_png": "S14THE_QUEEN_OF_SWORDS.png",
+    "source_sha256": "7a6cf801bfdc4d928ac512165c923ebcf03c902fac1da7efa4cdfc0c2c66e074",
+    "source_code": "SWO.QU",
+    "source_page": 151
+  },
+  {
+    "index": 64,
+    "id": "W01",
+    "name": "Туз Жезлов",
+    "source_png": "W01THE_ACE_OF_WANDS.png",
+    "source_sha256": "d1199586051d42fb4c7df1d829b0f09fcea00734994f1e031fddcb174e23e0e2",
+    "source_code": "WAN.01",
+    "source_page": 61
+  },
+  {
+    "index": 65,
+    "id": "W02",
+    "name": "Двойка Жезлов",
+    "source_png": "W02THE_TWO_OF_WANDS_992x1586.png",
+    "source_sha256": "813976e9a6164c311c5ee1b13c3b573f162206b8892b613e7898f62958810ada",
+    "source_code": "WAN.02",
+    "source_page": 63
+  },
+  {
+    "index": 66,
+    "id": "W03",
+    "name": "Тройка Жезлов",
+    "source_png": "W03THE_THREE_OF_WANDS_992x1586.png",
+    "source_sha256": "21e643846e1f3be1085e155bdf8bdedc56c6d177e6febc5a51fe7e458d65afec",
+    "source_code": "WAN.03",
+    "source_page": 65
+  },
+  {
+    "index": 67,
+    "id": "W04",
+    "name": "Четвёрка Жезлов",
+    "source_png": "W04THE_FOUR_OF_WANDS_992x1586.png",
+    "source_sha256": "f93d6efd504b901e9676253c27164bf7eadad8dc7b55fc7a655b3c99385c29f6",
+    "source_code": "WAN.04",
+    "source_page": 67
+  },
+  {
+    "index": 68,
+    "id": "W05",
+    "name": "Пятёрка Жезлов",
+    "source_png": "W05THE_FIVE_OF_WANDS_992x1586.png",
+    "source_sha256": "837d46ed9b4beff3b7ea37fb32f4a69128545148bb85f4ad047ee04dfff9031b",
+    "source_code": "WAN.05",
+    "source_page": 69
+  },
+  {
+    "index": 69,
+    "id": "W06",
+    "name": "Шестёрка Жезлов",
+    "source_png": "W06THE_SIX_OF_WANDS_992x1586.png",
+    "source_sha256": "5285b57a7ae1c234947c05fded3e4c02f04a7249ecc1ca01aa48eb3e2121bfb5",
+    "source_code": "WAN.06",
+    "source_page": 71
+  },
+  {
+    "index": 70,
+    "id": "W07",
+    "name": "Семёрка Жезлов",
+    "source_png": "W07THE_SEVEN_OF_WANDS_992x1586.png",
+    "source_sha256": "0aa125352e668f35b4113722a881cfa9160b8a9994025e490952e394ba6a3316",
+    "source_code": "WAN.07",
+    "source_page": 73
+  },
+  {
+    "index": 71,
+    "id": "W08",
+    "name": "Восьмёрка Жезлов",
+    "source_png": "W08THE_EIGHT_OF_WANDS_992x1586.png",
+    "source_sha256": "931169493105842b6718c8c78d53fbaac1b3df8df493b7f6009292830e79a424",
+    "source_code": "WAN.08",
+    "source_page": 75
+  },
+  {
+    "index": 72,
+    "id": "W09",
+    "name": "Девятка Жезлов",
+    "source_png": "W09THE_NINE_OF_WANDS_992x1586.png",
+    "source_sha256": "4797b77c206fa5a5ad590528c0bd5f5a5b3751d3ee485d2242315dded578b38a",
+    "source_code": "WAN.09",
+    "source_page": 77
+  },
+  {
+    "index": 73,
+    "id": "W10",
+    "name": "Десятка Жезлов",
+    "source_png": "W10THE_TEN_OF_WANDS_992x1586.png",
+    "source_sha256": "6387043bfa6ce5ac5fe35f0a38f7a31d9a77c9128730aab689196968b9714342",
+    "source_code": "WAN.10",
+    "source_page": 79
+  },
+  {
+    "index": 74,
+    "id": "W11",
+    "name": "Паж Жезлов",
+    "source_png": "W11THE_PAGE_OF_WANDS.png",
+    "source_sha256": "a4f2e4a1a5e4d84493c3a7713e86d23fee1404c384b33f79f8d1b2fb962097e5",
+    "source_code": "WAN.PA",
+    "source_page": 83
+  },
+  {
+    "index": 75,
+    "id": "W12",
+    "name": "Рыцарь Жезлов",
+    "source_png": "W12THE_KNIGHT_OF_WANDS.png",
+    "source_sha256": "34bc00f1b7748259a67aa9838f9c1a0ba0ad6d43a814b14da721fef6e3bb3244",
+    "source_code": "WAN.KN",
+    "source_page": 85
+  },
+  {
+    "index": 76,
+    "id": "W13",
+    "name": "Король Жезлов",
+    "source_png": "W13THE_KING_OF_WANDS.png",
+    "source_sha256": "ba8ea7a990dea2aadb97ee6f0ecd7d7c871b593e26a79dfecf99de5954f12032",
+    "source_code": "WAN.KI",
+    "source_page": 89
+  },
+  {
+    "index": 77,
+    "id": "W14",
+    "name": "Королева Жезлов",
+    "source_png": "W14THE_QUEEN_OF_WANDS.png",
+    "source_sha256": "ece48ce4d88c2d0ef77975fa27c0ef1a65d35c860bf817dd7ccec18479ebc6cc",
+    "source_code": "WAN.QU",
+    "source_page": 87
+  }
+]

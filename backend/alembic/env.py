@@ -42,6 +42,7 @@ from app.modules.notifications.models import *
 from app.modules.payments.models import *
 from app.modules.reconciliation.models import *
 from app.modules.subscriptions.models import *
+from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
 from app.modules.users.models import *
 from app.modules.webhooks.models import *
 

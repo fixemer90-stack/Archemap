@@ -79,7 +79,7 @@ v2 foundation is not:
 | E24    | Mobile web optimization          | ✅ Accepted in agreed scope            | Mobile layout and reader checks shipped; iOS Safari was outside the accepted scope.                               | [Feature](features/E24-mobile-web-optimization/FEATURE.md)                                                             |
 | E25    | Self report reader improvements  | ✅ Deployed and verified               | Indicate text loading and restore wide desktop layout without changing the mobile layout.                         | [Feature](features/E25-self-report-text-loading/FEATURE.md)                                                            |
 | E26    | Child Report narrative redesign  | 🟡 V10 deployed                        | Editorial review open. S08 narrative upgrade deferred.                                                            | [Feature](features/E26-child-report-narrative-redesign/FEATURE.md)                                                     |
-| E27    | Tarot                            | Requirements draft                     | One- and three-card spreads, daily card.                                                                          | [Feature](features/E27-tarot/FEATURE.md)                                                                               |
+| E27    | Нейротаро                        | Requirements draft                     | One- and three-card spreads, daily card.                                                                          | [Feature](features/E27-tarot/FEATURE.md)                                                                               |
 
 ---
 

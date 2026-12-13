@@ -1,7 +1,6 @@
 """Offline source gate for the E27 Guidebook 2.2 importer."""
 
 import argparse
-import json
 import re
 from collections.abc import Callable, Sequence
 from hashlib import sha256
@@ -13,11 +12,10 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from app.modules.tarot.deck import Card, DeckLoadError, load_deck
+from app.modules.tarot.guidebook import GUIDEBOOK_VERSION, SEMANTIC_FIELDS, SOURCE_SHA256, canonical_json_bytes
 from scripts.tarot_guidebook_sections import SectionError, extract_sections
 
-SOURCE_SHA256 = "6dead47b9f8003126c2d64f648d9c476af51f0f30cd89787a90a5c2e3fd595d2"
 SOURCE_PAGE_COUNT = 189
-GUIDEBOOK_VERSION = "guidebook-2.2"
 
 
 class SourceError(ValueError):
@@ -83,10 +81,6 @@ def verified_reading_layouts(source: Path, cards: Sequence[Card]) -> tuple[str, 
     return _reading_layouts(_verified_pdf(source), cards)
 
 
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
 def build_resource(source: Path, cards: Sequence[Card]) -> tuple[bytes, str]:
     reader = _verified_pdf(source)
     _reading_layouts(reader, cards)
@@ -95,6 +89,8 @@ def build_resource(source: Path, cards: Sequence[Card]) -> tuple[bytes, str]:
         page = reader.pages[card.source_page - 1]
         try:
             fields = extract_sections(page, omit_c08_connection=(card.id, card.source_page) == ("C08", 171))
+            if fields.keys() != set(SEMANTIC_FIELDS):
+                raise SectionError("unexpected semantic field set")
             plain_text = " ".join(page.extract_text().split())
             for key, value in fields.items():
                 if value not in plain_text:
@@ -105,9 +101,9 @@ def build_resource(source: Path, cards: Sequence[Card]) -> tuple[bytes, str]:
         records.append(
             dict(card_id=card.id, source_code=card.source_code, source_page=card.source_page, name=card.name, **fields)
         )
-    digest = sha256(_canonical(records)).hexdigest()
+    digest = sha256(canonical_json_bytes(records)).hexdigest()
     return (
-        _canonical(
+        canonical_json_bytes(
             dict(
                 guidebook_version=GUIDEBOOK_VERSION,
                 source_sha256=SOURCE_SHA256,

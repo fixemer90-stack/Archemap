@@ -1,6 +1,6 @@
 # E27.S12. Авторский контекст Guidebook 2.2
 
-**Статус:** не начато, MVP. [Feature](FEATURE.md) · [SRS](../../SRS/SRS-E27-tarot.md) · FR-E27.21–22. После [S01](S01-deck.md), до подключения [S03](S03-interpretation.md).
+**Статус:** ⬜ Не начато, MVP. [Feature](FEATURE.md) · [SRS](../../SRS/SRS-E27-tarot.md) · FR-E27.21–22. После [S01](S01-deck.md), до подключения [S03](S03-interpretation.md).
 
 ## Контекст и результат
 

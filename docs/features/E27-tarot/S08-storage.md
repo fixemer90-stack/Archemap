@@ -27,7 +27,7 @@
 
 T05, T09, T11: выполнить `pytest -q tests/integration/test_tarot_migration.py tests/integration/test_tarot_storage.py` на PostgreSQL. У владельцев A и B есть записи одной даты. Повторный question A отклонён, daily A разрешён. Удаление A не меняет ни одну строку B. Для конкурентных тестов не использовать SQLite.
 
-До выдачи карт нужна единая транзакционная граница. Реализовать [схему](STORAGE.md) в `backend/app/modules/tarot/models.py` и новой ревизии `backend/alembic/versions/`. Подключить модели к metadata. Зависимость: инвентаризация P0; можно вести параллельно с S01.
+[Схема и ограничения](STORAGE.md).
 
 ## Критерии приёмки
 

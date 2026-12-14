@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import {
   listTarotJournal,
+  tarotDailyHref,
   tarotReadingHref,
   type TarotFilter,
   type TarotJournalPage,
@@ -52,6 +53,9 @@ function Journal() {
               Нейротаро
             </p>
             <h1 className={heading}>Мой дневник</h1>
+            <Link className={control} href={tarotDailyHref}>
+              Таро дня
+            </Link>
             <p className="text-text-muted">
               Возвращайтесь к картам, трактовкам и своим наблюдениям.
             </p>

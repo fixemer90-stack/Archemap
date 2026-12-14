@@ -21,6 +21,7 @@ import {
   SurfaceEyebrow,
 } from "@/components/product-surface";
 import { Button } from "@/components/ui/button";
+import { DailyCard } from "@/components/tarot/daily-card";
 import { useBillingAccess } from "@/hooks/use-billing-access";
 import { bootstrapSession } from "@/lib/auth-session";
 import { useAuthStore } from "@/stores/auth-store";
@@ -327,6 +328,8 @@ export default function DashboardPage() {
           </Button>
         </SurfaceActionRow>
       </ProductSurfaceHero>
+
+      <DailyCard />
 
       <section aria-label="Статус Plus">
         <ProductSurfaceCard className="border-accent-gold bg-[var(--hero-background)]">

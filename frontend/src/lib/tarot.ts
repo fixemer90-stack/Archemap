@@ -1,6 +1,7 @@
 import { ApiError, apiClient } from "@/lib/api-client";
 
 export const tarotJournalHref = "/products/tarot?tab=journal";
+export const tarotDailyHref = "/products/tarot?tab=daily";
 const root = "/api/v1/tarot";
 
 export type TarotFilter = "all" | "question" | "daily" | "favorite";
@@ -58,6 +59,14 @@ const readingEndpoint = (id: string) =>
 
 export function getTarotOverview() {
   return apiClient<TarotOverview>(`${root}/overview`);
+}
+
+export function openTarotDaily(key: string, profileId?: string) {
+  return apiClient<TarotReading>(`${root}/daily`, {
+    method: "POST",
+    headers: { "Idempotency-Key": key },
+    body: profileId ? { profile_id: profileId } : {},
+  });
 }
 
 export function listTarotJournal(filter: TarotFilter, cursor?: string) {

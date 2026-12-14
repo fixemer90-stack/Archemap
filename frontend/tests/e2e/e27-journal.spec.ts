@@ -53,6 +53,9 @@ test("journal navigation preserves saved cards and resolves a conflict without l
   await page.route("**/api/v1/tarot/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname.endsWith("/overview") && request.method() === "GET") {
+      return route.fulfill({ json: { generation_enabled: false } });
+    }
     if (url.pathname.endsWith("/journal") && request.method() === "GET") {
       const filter = url.searchParams.get("filter");
       const item = { ...record, favorite: saved.favorite };
@@ -221,6 +224,92 @@ test("a delayed page cannot leak results across filters", async ({ page }) => {
   ).toHaveCount(0);
   await expect(page.getByText("В избранном пока ничего нет.")).toBeVisible();
 });
+
+test("free account opens Tarot from the product menu without creating a reading", async ({
+  page,
+}) => {
+  await mockE22Child(page);
+  await page.route("**/api/v1/billing/access", (route) =>
+    route.fulfill({
+      json: {
+        account_tier: "free",
+        access_state: "plus_inactive",
+        accessible_products: ["self"],
+        subscription: null,
+        entitlements: [],
+        latest_payment: null,
+      },
+    }),
+  );
+  const requests = new Set<string>();
+  await page.route("**/api/v1/tarot/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    requests.add(`${request.method()} ${path}`);
+    if (path.endsWith("/overview"))
+      return route.fulfill({
+        json: {
+          generation_enabled: false,
+          day_msk: "2026-01-10",
+          resets_at: "2026-01-11T00:00:00+03:00",
+          profile_status: "complete",
+          profiles: [],
+          question_id: null,
+          daily_id: null,
+        },
+      });
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.goto("/dashboard");
+  const mobile = (page.viewportSize()?.width ?? 0) < 768;
+  const openMenu = page.getByRole("button", { name: "Открыть меню" });
+  const dialog = page.getByRole("dialog", { name: "Навигация" });
+  if (mobile) await openMenu.click();
+  const nav = (mobile ? dialog : page).getByRole("navigation", {
+    name: "Продукты",
+  });
+  const link = nav.getByRole("link", { name: "Нейротаро", exact: true });
+  await expect(link).toHaveAttribute("href", journal);
+  await link.click();
+  await expect(page).toHaveURL(/\/products\/tarot\?tab=journal$/);
+  await expect(
+    page.getByRole("heading", { name: "Мой дневник" }),
+  ).toBeVisible();
+  if (mobile) {
+    await expect(dialog).toBeHidden();
+    await openMenu.click();
+  }
+  await expect(link).toHaveAttribute("aria-current", "page");
+  if (mobile) {
+    await link.click();
+    await expect(dialog).toBeHidden();
+  }
+  expect([...requests].sort()).toEqual([
+    "GET /api/v1/tarot/journal",
+    "GET /api/v1/tarot/overview",
+  ]);
+});
+
+for (const status of [404, 503]) {
+  test(`product menu hides Tarot after overview returns ${status}`, async ({
+    page,
+  }) => {
+    await mockE22Child(page);
+    await page.route("**/api/v1/tarot/overview", (route) =>
+      route.fulfill({ status, json: { detail: { code: "unavailable" } } }),
+    );
+    const availability = page.waitForResponse((response) =>
+      response.url().endsWith("/api/v1/tarot/overview"),
+    );
+    await page.goto("/dashboard");
+    expect((await availability).status()).toBe(status);
+    if ((page.viewportSize()?.width ?? 0) < 768)
+      await page.getByRole("button", { name: "Открыть меню" }).click();
+    const nav = page.getByRole("navigation", { name: "Продукты" });
+    await expect(nav.getByRole("link", { name: "Self" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Нейротаро" })).toHaveCount(0);
+  });
+}
 
 test("direct journal entry displays no private data when Tarot is off", async ({
   page,

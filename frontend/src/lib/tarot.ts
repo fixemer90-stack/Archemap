@@ -6,6 +6,15 @@ const root = "/api/v1/tarot";
 export type TarotFilter = "all" | "question" | "daily" | "favorite";
 export type TarotState = "queued" | "running" | "ready" | "failed";
 export type TarotSpread = "single" | "situation" | "relationship" | "daily";
+export type TarotOverview = {
+  generation_enabled: boolean;
+  day_msk: string;
+  resets_at: string;
+  profile_status: "ready" | "select" | "complete" | "confirm";
+  profiles: { id: string; label: string }[];
+  question_id: string | null;
+  daily_id: string | null;
+};
 type TarotCard = {
   position: number;
   label: string;
@@ -46,6 +55,10 @@ export const tarotReadingHref = (id: string) =>
   `/products/tarot/readings/${encodeURIComponent(id)}`;
 const readingEndpoint = (id: string) =>
   `${root}/readings/${encodeURIComponent(id)}`;
+
+export function getTarotOverview() {
+  return apiClient<TarotOverview>(`${root}/overview`);
+}
 
 export function listTarotJournal(filter: TarotFilter, cursor?: string) {
   const params = new URLSearchParams({ filter });

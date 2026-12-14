@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -11,6 +11,7 @@ import {
   CreditCard,
   Crown,
   Heart,
+  Layers,
   LayoutDashboard,
   LogOut,
   Settings,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { useBillingAccess } from "@/hooks/use-billing-access";
+import { getTarotOverview, tarotJournalHref } from "@/lib/tarot";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -63,6 +65,13 @@ const settingsItems = [
   { title: "Настройки", href: "/settings", icon: Settings },
 ];
 
+const tarotItem = {
+  title: "Нейротаро",
+  href: tarotJournalHref,
+  icon: Layers,
+  color: "var(--accent-gold)",
+};
+
 type NavigationItem = {
   title: string;
   href: string;
@@ -81,10 +90,36 @@ export function Sidebar() {
     (state) => state.setMobileSidebarOpen,
   );
   const logout = useAuthStore((state) => state.logout);
+  const accountId = useAuthStore((state) => state.user?.id);
+  const [tarotAvailableFor, setTarotAvailableFor] = useState<string | null>(
+    null,
+  );
   const { access, isPlusActive, isLoadingAccess, isChildEnabled } =
     useBillingAccess();
   const mobileDialog = useRef<HTMLDialogElement>(null);
   const mobileCloseButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    // The journal remains readable with generation disabled or without a natal profile.
+    getTarotOverview().then(
+      (overview) => {
+        if (active)
+          setTarotAvailableFor(
+            typeof overview?.generation_enabled === "boolean"
+              ? accountId
+              : null,
+          );
+      },
+      () => {
+        if (active) setTarotAvailableFor(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [accountId]);
 
   useEffect(() => {
     setMobileSidebarOpen(false);
@@ -140,6 +175,8 @@ export function Sidebar() {
   const sharedPanelProps = {
     pathname,
     isChildEnabled,
+    isTarotAvailable: accountId != null && tarotAvailableFor === accountId,
+    closeMobileMenu: () => setMobileSidebarOpen(false),
     isPlusActive,
     isLoadingAccess,
     activeUntil,
@@ -213,6 +250,8 @@ function SidebarPanel({
   isPlusActive,
   isLoadingAccess,
   isChildEnabled,
+  isTarotAvailable,
+  closeMobileMenu,
   activeUntil,
   handleLogout,
 }: {
@@ -222,6 +261,8 @@ function SidebarPanel({
   isPlusActive: boolean;
   isLoadingAccess: boolean;
   isChildEnabled: boolean;
+  isTarotAvailable: boolean;
+  closeMobileMenu: () => void;
   activeUntil: string | null;
   handleLogout: () => void;
 }) {
@@ -372,6 +413,18 @@ function SidebarPanel({
               itemAlignment={itemAlignment}
             />
           ))}
+          {isTarotAvailable && (
+            <SidebarLink
+              item={tarotItem}
+              active={
+                pathname === "/products/tarot" ||
+                pathname.startsWith("/products/tarot/")
+              }
+              labelClass={labelClass}
+              itemAlignment={itemAlignment}
+              onNavigate={mobile ? closeMobileMenu : undefined}
+            />
+          )}
         </nav>
       </div>
 
@@ -411,11 +464,13 @@ function SidebarLink({
   active,
   labelClass,
   itemAlignment,
+  onNavigate,
 }: {
   item: NavigationItem;
   active: boolean;
   labelClass: string;
   itemAlignment: string;
+  onNavigate?: () => void;
 }) {
   return (
     <Link
@@ -434,6 +489,7 @@ function SidebarLink({
       aria-disabled={item.disabled || undefined}
       title={item.disabled ? `${item.title} — скоро` : item.title}
       onClick={item.disabled ? (event) => event.preventDefault() : undefined}
+      onNavigate={onNavigate}
     >
       <item.icon
         className="h-[18px] w-[18px] shrink-0 transition-transform group-hover:scale-105 motion-reduce:transition-none"

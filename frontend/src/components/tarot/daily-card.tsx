@@ -8,6 +8,7 @@ import {
   getTarotOverview,
   openTarotDaily,
   tarotJournalHref,
+  tarotProfileHref,
   tarotReadingHref,
   type TarotOverview,
 } from "@/lib/tarot";
@@ -31,6 +32,7 @@ function DailySurface({ standalone }: { standalone: boolean }) {
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [confirmProfile, setConfirmProfile] = useState(false);
   const [profileId, setProfileId] = useState("");
   const active = useRef(false);
   const writing = useRef(false);
@@ -136,6 +138,7 @@ function DailySurface({ standalone }: { standalone: boolean }) {
       ) {
         intent.current = null;
         setRetry(false);
+        setConfirmProfile(detail?.code === "profile_required");
         setProblem(
           detail?.code === "profile_required"
             ? "Данные профиля изменились. Проверьте их перед открытием карты."
@@ -226,11 +229,12 @@ function DailySurface({ standalone }: { standalone: boolean }) {
                     </Link>
                   )}
                 {generation &&
-                  overview.profile_status === "confirm" &&
+                  (overview.profile_status === "confirm" ||
+                    (needsSelection && confirmProfile)) &&
                   !retry && (
                     <Link
                       className={`${control} justify-self-start`}
-                      href="/settings"
+                      href={`${tarotProfileHref}?from=daily`}
                     >
                       Проверить данные профиля
                     </Link>

@@ -9,6 +9,7 @@ import {
   getTarotOverview,
   tarotDailyHref,
   tarotJournalHref,
+  tarotProfileHref,
   tarotReadingHref,
   type TarotOverview,
   type TarotQuestion,
@@ -40,6 +41,7 @@ type Problem = {
   readingId?: string;
   previousId?: string;
   resetsAt?: string;
+  confirmProfile?: boolean;
 };
 
 export function TarotQuestionForm() {
@@ -150,6 +152,7 @@ function QuestionForm({ accountId }: { accountId: string }) {
         } else if (code === "profile_required") {
           setProblem({
             text: "Проверьте натальный профиль перед отправкой вопроса.",
+            confirmProfile: true,
           });
           setLoad((value) => value + 1);
         } else if (code === "repeat_stale") {
@@ -311,8 +314,12 @@ function QuestionForm({ accountId }: { accountId: string }) {
             </Link>
           )}
         {overview.generation_enabled &&
-          overview.profile_status === "confirm" && (
-            <Link className={`${control} justify-self-start`} href="/settings">
+          (overview.profile_status === "confirm" ||
+            (needsSelection && problem?.confirmProfile)) && (
+            <Link
+              className={`${control} justify-self-start`}
+              href={tarotProfileHref}
+            >
               Проверить данные профиля
             </Link>
           )}

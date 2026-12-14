@@ -1,16 +1,27 @@
 """Public Tarot DTOs reject unknown input and exclude private stored fields."""
 
 from datetime import date
-from typing import Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 QuestionSpread = Literal["single", "situation", "relationship"]
 SpreadKey = Literal["single", "situation", "relationship", "daily"]
 Kind = Literal["question", "daily"]
 State = Literal["queued", "running", "ready", "failed"]
 ProfileStatus = Literal["ready", "select", "complete", "confirm"]
+JournalFilter = Literal["all", "question", "daily", "favorite"]
 FailureCode = Literal["queue_timeout", "provider_error", "invalid_output", "outcome_unknown", "source_unavailable"]
 
 
@@ -79,6 +90,28 @@ class Journal(TarotDTO):
     favorite: StrictBool
 
 
+def public_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{key: value for key, value in card.items() if key in Card.model_fields} for card in cards]
+
+
+class JournalPatch(TarotDTO):
+    model_config = ConfigDict(json_schema_extra={"anyOf": [{"required": ["note"]}, {"required": ["favorite"]}]})
+
+    revision: StrictInt = Field(ge=1, le=2_147_483_647)
+    note: StrictStr | None = None
+    favorite: StrictBool = False  # Omitted fields are excluded from the UPDATE, regardless of the DTO default.
+
+    @model_validator(mode="after")
+    def _changes_present(self) -> Self:
+        if not self.model_fields_set.intersection({"note", "favorite"}):
+            raise ValueError("At least one journal field is required")
+        if self.note is not None:
+            if "\0" in self.note:
+                raise ValueError("Invalid note")
+            self.note.encode("utf-8")
+        return self
+
+
 class ReadingView(TarotDTO):
     id: UUID
     kind: Kind
@@ -92,6 +125,17 @@ class ReadingView(TarotDTO):
 
 class Summary(ReadingView):
     favorite: StrictBool
+
+
+class JournalPage(TarotDTO):
+    items: list[Summary]
+    next_cursor: str | None
+
+
+class JournalQuery(TarotDTO):
+    filter: JournalFilter = "all"
+    limit: int = Field(default=20, ge=1, le=50)
+    cursor: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class Failure(TarotDTO):

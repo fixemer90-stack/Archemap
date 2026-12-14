@@ -110,6 +110,154 @@ async def test_protected_read_does_not_draw_and_keeps_owner_scope(
     assert await s.scalar(select(func.count()).select_from(TarotReading)) == count
 
 
+async def test_journal_pages_are_owner_and_filter_bound(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = tarot_session
+    owner, other = await _owner(s), await _owner(s)
+    await _verified(s, owner)
+    await _verified(s, other)
+    daily = _reading(owner, kind="daily")
+    question = _reading(owner, offset=-1, state="ready")
+    # The same timestamp exercises the UUID tie-breaker across pages.
+    daily.created_at = question.created_at = datetime.fromisoformat("2026-01-10T09:00:00+00:00")
+    for reading in (daily, question):
+        (await _graph(s, reading)).favorite = True
+    await _graph(s, _reading(other))
+    await s.commit()
+    good = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+    foreign = {"Authorization": f"Bearer {create_access_token(str(other))[0]}"}
+    monkeypatch.setattr(settings, "TAROT_ENABLED", True)
+    monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        url = f"{BASE}/journal"
+        assert (await client.get(url)).status_code == 401
+        first = await client.get(url, params={"limit": 1}, headers=good)
+        assert first.status_code == 200
+        assert first.headers["cache-control"] == "private, no-store"
+        page = first.json()
+        cursor = page["next_cursor"]
+        assert cursor
+        second = (await client.get(url, params={"cursor": cursor, "limit": 1}, headers=good)).json()
+        items = page["items"] + second["items"]
+        assert second["next_cursor"] is None
+        assert [item["id"] for item in items] == sorted((str(daily.id), str(question.id)), reverse=True)
+        assert all(set(item) == set(schemas.Summary.model_fields) for item in items)
+        for kind, expected in (("daily", daily), ("question", question)):
+            filtered = (await client.get(url, params={"filter": kind}, headers=good)).json()
+            assert len(filtered["items"]) == 1
+            assert filtered["items"][0]["question"] == expected.question
+            assert filtered["items"][0]["cards"] == expected.cards
+            assert filtered["items"][0]["state"] == expected.state
+        favorites = (await client.get(url, params={"filter": "favorite"}, headers=good)).json()
+        assert favorites == {"items": items, "next_cursor": None}
+        for headers, params in (
+            (foreign, {"cursor": cursor}),
+            (good, {"cursor": cursor, "filter": "favorite"}),
+            (good, {"cursor": cursor + "x"}),
+            (good, {"cursor": "broken.неподписанный"}),
+            (good, {"limit": "0"}),
+            (good, {"filter": "unknown"}),
+            (good, {"limt": "2"}),
+            (good, {"user_id": str(other)}),
+            (good, {"note": "private"}),
+        ):
+            response = await client.get(url, params=params, headers=headers)
+            assert response.status_code == 422 and response.json() == {"detail": {"code": "invalid_input"}}
+
+
+async def test_journal_patch_only_updates_the_owners_matching_revision(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = tarot_session
+    owner, other = await _owner(s), await _owner(s)
+    await _verified(s, owner)
+    await _verified(s, other)
+    row = _reading(owner, state="ready")
+    await _graph(s, row)
+    await s.commit()
+    reading_id = row.id
+    good = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+    foreign = {"Authorization": f"Bearer {create_access_token(str(other))[0]}"}
+    monkeypatch.setattr(settings, "TAROT_ENABLED", True)
+    monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        reading_url = f"{BASE}/readings/{reading_id}"
+        journal_url = f"{reading_url}/journal"
+        before = (await client.get(reading_url, headers=good)).json()
+        denied = await client.patch(journal_url, json={"revision": 1, "favorite": True}, headers=foreign)
+        assert denied.status_code == 404 and denied.json() == {"detail": {"code": "not_found"}}
+        assert (await client.get(reading_url, headers=foreign)).status_code == 404
+        for data in (
+            {"revision": 1},
+            {"revision": "1", "note": "invalid"},
+            {"revision": 1, "favorite": None},
+            {"revision": 1, "note": "invalid\0"},
+            {"revision": 1, "note": "\ud800"},
+            {"revision": 1, "note": "invalid", "user_id": str(other)},
+        ):
+            invalid = await client.patch(
+                journal_url, content=json.dumps(data), headers={**good, "Content-Type": "application/json"}
+            )
+            assert invalid.status_code == 422 and invalid.json() == {"detail": {"code": "invalid_input"}}
+        invalid_bytes = await client.patch(
+            journal_url,
+            content=b'{"revision":1,"note":"\xff"}',
+            headers={**good, "Content-Type": "application/json"},
+        )
+        assert invalid_bytes.status_code == 422 and invalid_bytes.json() == {"detail": {"code": "invalid_input"}}
+        note = "  Личное наблюдение\n "
+        lock = await s.scalar(
+            select(TarotJournal.reading_id).where(TarotJournal.reading_id == reading_id).with_for_update()
+        )
+        assert lock == reading_id
+        async with asyncio.TaskGroup() as group:
+            updates = [
+                group.create_task(
+                    client.patch(journal_url, json={"revision": 1, "note": value, "favorite": True}, headers=good)
+                )
+                for value in (note, note + "2")
+            ]
+            try:
+                async with asyncio.timeout(10):
+                    while True:
+                        await s.execute(text("SELECT pg_stat_clear_snapshot()"))
+                        waiting = await s.scalar(
+                            text(
+                                "SELECT count(*) FROM pg_stat_activity "
+                                "WHERE query LIKE 'UPDATE tarot_journal%' AND wait_event_type = 'Lock' "
+                                "AND datname = current_database()"
+                            )
+                        )
+                        if waiting == 2:
+                            break
+                        assert not any(task.done() for task in updates)
+                        await asyncio.sleep(0.02)
+            finally:
+                await s.rollback()
+        left, right = [task.result() for task in updates]
+        winner, loser = sorted((left, right), key=lambda response: response.status_code)
+        assert winner.status_code == 200
+        assert winner.json() == {"revision": 2, "note": note if winner is left else note + "2", "favorite": True}
+        assert loser.status_code == 409 and loser.json() == {"detail": {"code": "revision_conflict"}}
+        assert (await client.get(reading_url, headers=good)).json() == {**before, "journal": winner.json()}
+        cleared = await client.patch(journal_url, json={"revision": 2, "note": None}, headers=good)
+        assert cleared.json() == {"revision": 3, "note": None, "favorite": True}
+        unfavored = await client.patch(journal_url, json={"revision": 3, "favorite": False}, headers=good)
+        assert unfavored.json() == {"revision": 4, "note": None, "favorite": False}
+        favorites = await client.get(f"{BASE}/journal", params={"filter": "favorite"}, headers=good)
+        assert favorites.json() == {"items": [], "next_cursor": None}
+        assert (await client.delete(reading_url, headers=good)).status_code == 405
+        assert (await client.delete(journal_url, headers=good)).status_code == 405
+        assert (await client.get(reading_url, headers=good)).json() == {**before, "journal": unfavored.json()}
+    assert (
+        await s.scalar(select(func.count()).select_from(TarotAttempt).where(TarotAttempt.reading_id == reading_id)) == 1
+    )
+    assert (
+        await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.reading_id == reading_id)) == 1
+    )
+
+
 async def test_confirm_rejects_foreign_and_cross_origin_and_writes_only_current_cache(
     tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,12 +351,19 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
     paths = app.openapi()["paths"]
     assert {route for route in paths if "/tarot/" in route} == {
         f"{BASE}/overview",
+        f"{BASE}/journal",
         f"{BASE}/readings/{{reading_id}}",
+        f"{BASE}/readings/{{reading_id}}/journal",
         f"{BASE}/readings/{{reading_id}}/retry",
         f"{BASE}/context/confirm",
         f"{BASE}/readings",
         f"{BASE}/daily",
     }
+    assert set(paths[f"{BASE}/journal"]) == {"get"}
+    assert set(paths[f"{BASE}/readings/{{reading_id}}/journal"]) == {"patch"}
+    patch_schema = app.openapi()["components"]["schemas"]["JournalPatch"]
+    assert patch_schema["properties"]["favorite"]["type"] == "boolean"
+    assert {tuple(choice["required"]) for choice in patch_schema["anyOf"]} == {("note",), ("favorite",)}
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-"""Protected E27 routes. This slice reads saved cards and confirms natal context."""
+"""Protected E27 routes."""
 
 from collections.abc import Callable, Coroutine
 from datetime import datetime, time, timedelta
@@ -6,17 +6,18 @@ from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.dependencies import get_current_user, get_db
-from app.modules.tarot import context, repository, retry, schemas, service
+from app.modules.tarot import context, journal, repository, retry, schemas, service
 from app.modules.tarot.models import TarotAttempt, TarotJournal, TarotReading
 from app.modules.tarot.projection import NatalProjectionError
 
@@ -56,8 +57,13 @@ class TarotRoute(APIRoute):
                 response = await original(request)
             except RequestValidationError:
                 response = JSONResponse({"detail": {"code": "invalid_input"}}, status_code=422)
-            except HTTPException as exc:
-                response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+            except StarletteHTTPException as exc:
+                if exc.status_code == 400 and isinstance(exc.__cause__, UnicodeDecodeError):
+                    response = JSONResponse({"detail": {"code": "invalid_input"}}, status_code=422)
+                elif isinstance(exc, HTTPException):
+                    response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+                else:
+                    raise
             except service.AdmissionError as exc:
                 response = JSONResponse(
                     {"detail": exc.detail.model_dump(mode="json", exclude_none=True)}, status_code=exc.status
@@ -115,12 +121,40 @@ async def overview(db: DB, owner: Owner) -> schemas.Overview:
     )
 
 
+@router.get("/journal", response_model=schemas.JournalPage)
+async def list_journal(
+    db: DB,
+    owner: Owner,
+    query: Annotated[schemas.JournalQuery, Query()],
+) -> schemas.JournalPage:
+    try:
+        return await journal.page(db, owner, query.filter, query.limit, query.cursor)
+    except journal.InvalidCursorError:
+        raise _problem(422, "invalid_input") from None
+
+
 @router.get("/readings/{reading_id}", response_model=schemas.Reading)
 async def read_reading(reading_id: UUID, db: DB, owner: Owner) -> schemas.Reading:
     result = await repository.owned_reading(db, owner, reading_id)
     if result is None:
         raise _problem(404, "not_found")
     return _reading(*result)
+
+
+@router.patch("/readings/{reading_id}/journal", response_model=schemas.Journal)
+async def update_journal(reading_id: UUID, payload: schemas.JournalPatch, db: DB, owner: Owner) -> schemas.Journal:
+    try:
+        result = await journal.revise(db, owner, reading_id, payload)
+        if result is None:
+            raise _problem(404, "not_found")
+        await db.commit()
+    except journal.RevisionConflictError:
+        await db.rollback()
+        raise _problem(409, "revision_conflict") from None
+    except Exception:
+        await db.rollback()
+        raise
+    return result
 
 
 def _reading(row: TarotReading, journal: TarotJournal, attempt: TarotAttempt) -> schemas.Reading:
@@ -136,9 +170,7 @@ def _reading(row: TarotReading, journal: TarotJournal, attempt: TarotAttempt) ->
             "question": row.question,
             "day_msk": row.day_msk,
             "created_at": row.created_at,
-            "cards": [
-                {key: value for key, value in card.items() if key in schemas.Card.model_fields} for card in row.cards
-            ],
+            "cards": schemas.public_cards(row.cards),
             "state": row.state,
             "attempt": row.active_no,
             "body": row.body,

@@ -1,0 +1,76 @@
+import { ApiError, apiClient } from "@/lib/api-client";
+
+export const tarotJournalHref = "/products/tarot?tab=journal";
+const root = "/api/v1/tarot";
+
+export type TarotFilter = "all" | "question" | "daily" | "favorite";
+export type TarotState = "queued" | "running" | "ready" | "failed";
+export type TarotSpread = "single" | "situation" | "relationship" | "daily";
+type TarotCard = {
+  position: number;
+  label: string;
+  id: string;
+  name: string;
+  reversed: boolean;
+};
+type TarotRecord = {
+  id: string;
+  kind: "question" | "daily";
+  spread: TarotSpread;
+  question: string | null;
+  day_msk: string;
+  created_at: string;
+  cards: TarotCard[];
+  state: TarotState;
+};
+export type TarotSummary = TarotRecord & { favorite: boolean };
+export type TarotJournalPage = {
+  items: TarotSummary[];
+  next_cursor: string | null;
+};
+export type TarotJournal = {
+  revision: number;
+  note: string | null;
+  favorite: boolean;
+};
+export type TarotReading = TarotRecord & {
+  attempt: number;
+  body: string | null;
+  failure: { code: string; retry_after: string } | null;
+  journal: TarotJournal;
+};
+export type TarotJournalChange =
+  { note: string | null } | { favorite: boolean };
+
+export const tarotReadingHref = (id: string) =>
+  `/products/tarot/readings/${encodeURIComponent(id)}`;
+const readingEndpoint = (id: string) =>
+  `${root}/readings/${encodeURIComponent(id)}`;
+
+export function listTarotJournal(filter: TarotFilter, cursor?: string) {
+  const params = new URLSearchParams({ filter });
+  if (cursor) params.set("cursor", cursor);
+  return apiClient<TarotJournalPage>(`${root}/journal?${params}`);
+}
+
+export function getTarotReading(id: string) {
+  return apiClient<TarotReading>(readingEndpoint(id));
+}
+
+export function updateTarotJournal(
+  id: string,
+  revision: number,
+  change: TarotJournalChange,
+) {
+  return apiClient<TarotJournal>(`${readingEndpoint(id)}/journal`, {
+    method: "PATCH",
+    body: { revision, ...change },
+    retryOnAuthFailure: false,
+  });
+}
+
+export function isTarotRevisionConflict(error: unknown) {
+  if (!(error instanceof ApiError) || error.status !== 409) return false;
+  const data = error.data as { detail?: { code?: string } } | undefined;
+  return data?.detail?.code === "revision_conflict";
+}

@@ -1,0 +1,239 @@
+import { expect, test } from "./support/test";
+import { mockE22Child } from "./support/mock-e22-child";
+
+const journal = "/products/tarot?tab=journal";
+const id = "4479ed0d-4054-4b24-8abd-07ec29625517";
+const otherId = "a373c180-30c0-4de5-b511-86e650b4a1f2";
+const record = {
+  id,
+  kind: "question",
+  spread: "single",
+  question: "Что сейчас требует внимания?",
+  day_msk: "2026-01-10",
+  created_at: "2026-01-09T21:15:00Z",
+  cards: [
+    { position: 1, label: "Ответ", id: "fool", name: "Шут", reversed: true },
+  ],
+  state: "ready",
+};
+const daily = {
+  ...record,
+  id: otherId,
+  kind: "daily",
+  spread: "daily",
+  question: null,
+  state: "queued",
+};
+
+test("journal navigation preserves saved cards and resolves a conflict without losing the draft", async ({
+  page,
+}, testInfo) => {
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    await page.setViewportSize({ width: 360, height: 800 });
+  }
+  await mockE22Child(page);
+  await page.route("**/api/v1/billing/access", (route) =>
+    route.fulfill({
+      json: {
+        account_tier: "free",
+        access_state: "plus_inactive",
+        accessible_products: ["self"],
+        subscription: null,
+        entitlements: [],
+        latest_payment: null,
+      },
+    }),
+  );
+  let saved: { revision: number; note: string | null; favorite: boolean } = {
+    revision: 1,
+    note: "Старая заметка",
+    favorite: true,
+  };
+  const writes: unknown[] = [];
+  await page.route("**/api/v1/tarot/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/journal") && request.method() === "GET") {
+      const filter = url.searchParams.get("filter");
+      const item = { ...record, favorite: saved.favorite };
+      if (filter === "daily" || url.searchParams.has("cursor")) {
+        return route.fulfill({
+          json: { items: [{ ...daily, favorite: false }], next_cursor: null },
+        });
+      }
+      return route.fulfill({
+        json: {
+          items: filter === "favorite" && !saved.favorite ? [] : [item],
+          next_cursor: filter === "all" ? "page-2" : null,
+        },
+      });
+    }
+    if (
+      url.pathname.endsWith(`/readings/${id}`) &&
+      request.method() === "GET"
+    ) {
+      return route.fulfill({
+        json: {
+          ...record,
+          attempt: 1,
+          body: "Первый абзац.\n\nВторой абзац.",
+          failure: null,
+          journal: saved,
+        },
+      });
+    }
+    if (
+      url.pathname.endsWith(`/readings/${id}/journal`) &&
+      request.method() === "PATCH"
+    ) {
+      const patch = request.postDataJSON() as {
+        revision: number;
+        note?: string | null;
+        favorite?: boolean;
+      };
+      writes.push(patch);
+      if (patch.revision === 1) {
+        saved = { ...saved, revision: 2, note: "Другая вкладка" };
+        return route.fulfill({
+          status: 409,
+          json: { detail: { code: "revision_conflict" } },
+        });
+      }
+      if (patch.revision !== saved.revision)
+        throw new Error("Wrong journal revision");
+      saved = { ...saved, ...patch, revision: saved.revision + 1 };
+      return route.fulfill({ json: saved });
+    }
+    throw new Error(
+      `Unexpected Tarot request: ${request.method()} ${url.pathname}`,
+    );
+  });
+  await page.goto(journal);
+  await expect(
+    page.getByRole("heading", { name: "Мой дневник" }),
+  ).toBeVisible();
+  await expect(page.getByText("10 января 2026 г.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("journal.png") });
+  await page.getByRole("button", { name: "Показать ещё" }).click();
+  await expect(page.getByRole("link", { name: /Карта дня/ })).toHaveCount(1);
+  await page.getByRole("button", { name: "Карты дня", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Карта дня/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Что сейчас/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Избранное", exact: true }).click();
+  const savedReading = page.getByRole("link", {
+    name: /Что сейчас требует внимания/,
+  });
+  await savedReading.focus();
+  await savedReading.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/readings/${id}$`));
+  await expect(page.getByText("Шут", { exact: true })).toBeVisible();
+  await expect(page.getByText("Перевёрнутая", { exact: true })).toBeVisible();
+  await expect(page.getByText("Первый абзац.", { exact: false })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("reading.png") });
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  const note = page.getByRole("textbox", { name: "Личная заметка" });
+  await note.fill("Новая заметка\nВторая строка");
+  await page.getByRole("button", { name: "Сохранить заметку" }).click();
+  await expect(page.getByText("Другая вкладка", { exact: true })).toBeVisible();
+  await expect(note).toHaveValue("Новая заметка\nВторая строка");
+  expect(writes).toEqual([
+    { revision: 1, note: "Новая заметка\nВторая строка" },
+  ]);
+  await page.getByRole("button", { name: "Сохранить мою заметку" }).click();
+  await expect(page.getByText("Заметка сохранена.")).toBeVisible();
+  await page.getByRole("button", { name: "Убрать из избранного" }).click();
+  await expect(
+    page.getByRole("button", { name: "В избранное", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(note).toHaveValue("Новая заметка\nВторая строка");
+  expect(writes).toEqual([
+    { revision: 1, note: "Новая заметка\nВторая строка" },
+    { revision: 2, note: "Новая заметка\nВторая строка" },
+    { revision: 3, favorite: false },
+  ]);
+  expect(page.url()).not.toContain(encodeURIComponent("Новая заметка"));
+  expect(
+    await page.evaluate(() =>
+      [localStorage, sessionStorage].some((storage) =>
+        Object.values(storage).some((value) => value.includes("Новая заметка")),
+      ),
+    ),
+  ).toBe(false);
+  await expect(
+    page.getByRole("button", { name: /удалить запись|удалить расклад/i }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "В дневник" }).click();
+  await page.getByRole("button", { name: "Избранное", exact: true }).click();
+  await expect(page.getByText("В избранном пока ничего нет.")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+});
+
+test("a delayed page cannot leak results across filters", async ({ page }) => {
+  await mockE22Child(page);
+  const delayed = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tarot/journal?**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("cursor")) {
+      await delayed.promise;
+      return route.fulfill({
+        json: { items: [{ ...daily, favorite: false }], next_cursor: null },
+      });
+    }
+    const all = url.searchParams.get("filter") === "all";
+    return route.fulfill({
+      json: {
+        items: all ? [{ ...record, favorite: true }] : [],
+        next_cursor: all ? "page-2" : null,
+      },
+    });
+  });
+  await page.goto(journal);
+  const pending = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("cursor") === "page-2",
+  );
+  await page.getByRole("button", { name: "Показать ещё" }).click();
+  await pending;
+  const response = page.waitForResponse(
+    (result) => new URL(result.url()).searchParams.get("cursor") === "page-2",
+  );
+  try {
+    await page.getByRole("button", { name: "Избранное", exact: true }).click();
+    await expect(page.getByText("В избранном пока ничего нет.")).toBeVisible();
+  } finally {
+    delayed.resolve();
+  }
+  await response;
+  await expect(
+    page.getByRole("link", { name: /Карта дня|Что сейчас/ }),
+  ).toHaveCount(0);
+  await expect(page.getByText("В избранном пока ничего нет.")).toBeVisible();
+});
+
+test("direct journal entry displays no private data when Tarot is off", async ({
+  page,
+}) => {
+  await mockE22Child(page);
+  await page.route("**/api/v1/tarot/**", (route) =>
+    route.fulfill({ status: 404, json: { detail: { code: "not_found" } } }),
+  );
+  await page.goto(journal);
+  await expect(
+    page.getByText("Дневник недоступен.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Мой дневник" })).toHaveCount(
+    0,
+  );
+});

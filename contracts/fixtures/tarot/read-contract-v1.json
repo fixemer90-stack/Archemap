@@ -6,6 +6,7 @@
     "generation_enabled": false,
     "day_msk": "2026-12-13",
     "resets_at": "2026-12-14T00:00:00+03:00",
+    "server_now": "2026-12-13T21:15:00+03:00",
     "profile_status": "confirm",
     "profiles": [
       {

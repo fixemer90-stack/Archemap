@@ -368,6 +368,72 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
     assert {tuple(choice["required"]) for choice in patch_schema["anyOf"]} == {("note",), ("favorite",)}
 
 
+async def test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db = tarot_session
+    owner = await _owner(db)
+    await _verified(db, owner)
+    await _profile(db, owner)
+    await db.commit()
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    for name, value in {
+        "TAROT_ENABLED": True,
+        "TAROT_GENERATION_ENABLED": True,
+        "LLM_ENABLED": True,
+        "LLM_PROVIDER": "deepseek",
+        "LLM_API_KEY": "synthetic-not-used",
+        "LLM_MODEL": "fixture-model",
+        "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    now = datetime.fromisoformat("2026-01-10T20:59:59+00:00")
+
+    async def clock(_: AsyncSession) -> datetime:
+        return now
+
+    monkeypatch.setattr(repository, "clock", clock)
+    headers = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+    keys = [{"Idempotency-Key": str(uuid4())} for _ in range(3)]
+    async with (
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=headers) as a,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=headers) as b,
+    ):
+        assert (await a.get(f"{BASE}/overview")).json()["daily_id"] is None
+        first, second = await asyncio.gather(
+            a.post(f"{BASE}/daily", json={}, headers=keys[0]), b.post(f"{BASE}/daily", json={}, headers=keys[1])
+        )
+        assert sorted([first.status_code, second.status_code]) == [200, 202]
+        saved = first.json()
+        assert second.json() == saved and saved["day_msk"] == "2026-01-10"
+        assert len(saved["cards"]) == 1 and saved["question"] is None
+        id_ = UUID(saved["id"])
+        attempt = await db.scalar(select(TarotAttempt.id).where(TarotAttempt.reading_id == id_))
+        assert attempt is not None and db.bind is not None
+        with respx.mock(assert_all_called=True) as mock:
+            transport = mock.post(ENDPOINTS["deepseek"]).respond(json=_reply(json.dumps({"body": "Вчерашняя карта"})))
+            await interpret(async_sessionmaker(db.bind, expire_on_commit=False), attempt)
+            assert transport.call_count == 1
+        ready = {**saved, "state": "ready", "body": "Вчерашняя карта"}
+        assert (await b.get(f"{BASE}/readings/{id_}")).json() == ready
+        now += timedelta(seconds=1)
+        overview = (await b.get(f"{BASE}/overview")).json()
+        assert overview["daily_id"] is None and overview["day_msk"] == "2026-01-11"
+        assert await db.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 1
+        assert (await a.post(f"{BASE}/daily", json={}, headers=keys[0])).json() == ready
+        next_day = await b.post(f"{BASE}/daily", json={}, headers=keys[2])
+        assert next_day.status_code == 202
+        new = next_day.json()
+        assert new["id"] != saved["id"] and new["day_msk"] == "2026-01-11"
+        journal = (await a.get(f"{BASE}/journal?filter=daily")).json()["items"]
+        assert [row["id"] for row in journal] == [new["id"], saved["id"]]
+        assert (await b.get(f"{BASE}/readings/{id_}")).json() == ready
+    # Keep queued synthetic records out of the later independent live beat probes.
+    await db.execute(delete(User).where(User.id == owner))
+    await db.commit()
+
+
 async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
     tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

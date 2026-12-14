@@ -19,6 +19,7 @@ export type TarotOverview = {
   generation_enabled: boolean;
   day_msk: string;
   resets_at: string;
+  server_now?: string;
   profile_status: "ready" | "select" | "complete" | "confirm";
   profiles: { id: string; label: string }[];
   question_id: string | null;

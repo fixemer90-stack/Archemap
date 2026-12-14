@@ -36,6 +36,7 @@ function DailySurface({ standalone }: { standalone: boolean }) {
   const active = useRef(false);
   const writing = useRef(false);
   const intent = useRef<Intent | null>(null);
+  const resetDeadline = useRef(0);
 
   useEffect(() => {
     active.current = true;
@@ -65,10 +66,12 @@ function DailySurface({ standalone }: { standalone: boolean }) {
         }
         setOverview(next);
         setReadError(false);
-        expiry = setTimeout(
-          () => void refresh(),
-          Math.max(1000, Date.parse(next.resets_at) - Date.now()),
-        );
+        const serverNow = Date.parse(next.server_now ?? "");
+        const remaining =
+          Date.parse(next.resets_at) -
+          (Number.isFinite(serverNow) ? serverNow : Date.now());
+        resetDeadline.current = performance.now() + remaining;
+        expiry = setTimeout(() => void refresh(), Math.max(1000, remaining));
       } catch {
         if (mounted) {
           setOverview(null);
@@ -109,7 +112,7 @@ function DailySurface({ standalone }: { standalone: boolean }) {
       !intent.current &&
       (!generation ||
         !readyToOpen ||
-        Date.parse(overview.resets_at) <= Date.now())
+        resetDeadline.current <= performance.now())
     ) {
       setLoad((value) => value + 1);
       return;

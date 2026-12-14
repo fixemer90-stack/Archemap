@@ -90,7 +90,8 @@ Key = Annotated[UUID, Header(alias="Idempotency-Key")]
 
 @router.get("/overview", response_model=schemas.Overview)
 async def overview(db: DB, owner: Owner) -> schemas.Overview:
-    day = (await repository.clock(db)).astimezone(_MSK).date()
+    now = await repository.clock(db)
+    day = now.astimezone(_MSK).date()
     profiles = await repository.owner_profiles(db, owner)
     status: schemas.ProfileStatus
     if not profiles:
@@ -112,6 +113,7 @@ async def overview(db: DB, owner: Owner) -> schemas.Overview:
     )
     return schemas.Overview(
         generation_enabled=service.generation_enabled(),
+        server_now=now,
         day_msk=day,
         resets_at=datetime.combine(day + timedelta(days=1), time(), tzinfo=_MSK),
         profile_status=status,

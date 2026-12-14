@@ -70,6 +70,7 @@ class Overview(TarotDTO):
     generation_enabled: StrictBool
     day_msk: date
     resets_at: AwareDatetime
+    server_now: AwareDatetime
     profile_status: ProfileStatus
     profiles: list[ProfileOption]
     question_id: UUID | None

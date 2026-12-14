@@ -44,7 +44,7 @@ test("daily opens only on click; a lost response reuses the same key and saved c
   page,
 }) => {
   await mockE22Child(page);
-  await page.clock.setFixedTime(new Date(cutoff - 60_000));
+  await page.clock.setFixedTime(new Date(cutoff + 60_000));
   const writes: { key: string | undefined; body: unknown }[] = [];
   let saved = false;
   await page.route("**/api/v1/tarot/**", async (route) => {
@@ -52,11 +52,10 @@ test("daily opens only on click; a lost response reuses the same key and saved c
     const url = new URL(request.url());
     if (url.pathname.endsWith("/overview"))
       return route.fulfill({
-        json: overview(
-          firstDay,
-          saved ? id : null,
-          `${nextDay}T00:00:00+03:00`,
-        ),
+        json: {
+          ...overview(firstDay, saved ? id : null, `${nextDay}T00:00:00+03:00`),
+          server_now: new Date(cutoff - 60_000).toISOString(),
+        },
       });
     if (url.pathname.endsWith("/daily") && request.method() === "POST") {
       writes.push({

@@ -9,6 +9,10 @@ import {
   type TarotReading,
 } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
+import {
+  clearStagedTarotReading,
+  peekTarotReading,
+} from "@/lib/tarot-transition";
 import { JournalEditor } from "./journal-editor";
 import {
   control,
@@ -23,11 +27,15 @@ import {
 
 export function TarotReadingView({ id }: { id: string }) {
   const accountId = useAuthStore((state) => state.user?.id);
-  return accountId ? <Reading key={`${accountId}:${id}`} id={id} /> : null;
+  return accountId ? (
+    <Reading key={`${accountId}:${id}`} id={id} accountId={accountId} />
+  ) : null;
 }
 
-function Reading({ id }: { id: string }) {
-  const [reading, setReading] = useState<TarotReading | null>(null);
+function Reading({ id, accountId }: { id: string; accountId: string }) {
+  const [reading, setReading] = useState<TarotReading | null>(() =>
+    peekTarotReading(accountId, id),
+  );
   const [error, setError] = useState<string | null>(null);
   const [load, setLoad] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -49,12 +57,15 @@ function Reading({ id }: { id: string }) {
         },
       )
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          clearStagedTarotReading(accountId, id);
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, [id, load]);
+  }, [accountId, id, load]);
   function refresh() {
     setError(null);
     setLoading(true);

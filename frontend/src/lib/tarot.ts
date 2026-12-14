@@ -2,11 +2,18 @@ import { ApiError, apiClient } from "@/lib/api-client";
 
 export const tarotJournalHref = "/products/tarot?tab=journal";
 export const tarotDailyHref = "/products/tarot?tab=daily";
+export const tarotQuestionHref = "/products/tarot";
 const root = "/api/v1/tarot";
 
 export type TarotFilter = "all" | "question" | "daily" | "favorite";
 export type TarotState = "queued" | "running" | "ready" | "failed";
 export type TarotSpread = "single" | "situation" | "relationship" | "daily";
+export type TarotQuestion = {
+  question: string;
+  spread: Exclude<TarotSpread, "daily">;
+  profile_id?: string;
+  repeat_of?: string;
+};
 export type TarotOverview = {
   generation_enabled: boolean;
   day_msk: string;
@@ -66,6 +73,14 @@ export function openTarotDaily(key: string, profileId?: string) {
     method: "POST",
     headers: { "Idempotency-Key": key },
     body: profileId ? { profile_id: profileId } : {},
+  });
+}
+
+export function createTarotReading(key: string, body: TarotQuestion) {
+  return apiClient<TarotReading>(`${root}/readings`, {
+    method: "POST",
+    headers: { "Idempotency-Key": key },
+    body,
   });
 }
 

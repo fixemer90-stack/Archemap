@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api-client";
 import {
   listTarotJournal,
   tarotDailyHref,
+  tarotQuestionHref,
   tarotReadingHref,
   type TarotFilter,
   type TarotJournalPage,
@@ -53,9 +54,17 @@ function Journal() {
               Нейротаро
             </p>
             <h1 className={heading}>Мой дневник</h1>
-            <Link className={control} href={tarotDailyHref}>
-              Таро дня
-            </Link>
+            <nav
+              className="flex flex-wrap gap-2"
+              aria-label="Разделы Нейротаро"
+            >
+              <Link className={control} href={tarotQuestionHref}>
+                Сделать расклад
+              </Link>
+              <Link className={control} href={tarotDailyHref}>
+                Таро дня
+              </Link>
+            </nav>
             <p className="text-text-muted">
               Возвращайтесь к картам, трактовкам и своим наблюдениям.
             </p>

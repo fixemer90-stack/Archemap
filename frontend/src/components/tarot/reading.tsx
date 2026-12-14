@@ -1,19 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { ApiError } from "@/lib/api-client";
-import {
-  getTarotReading,
-  tarotJournalHref,
-  type TarotReading,
-} from "@/lib/tarot";
+import { tarotJournalHref } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
-import {
-  clearStagedTarotReading,
-  peekTarotReading,
-} from "@/lib/tarot-transition";
+import { useReadingStatus } from "./use-reading-status";
 import { JournalEditor } from "./journal-editor";
+import { InterpretationRetry } from "./interpretation-retry";
 import {
   control,
   formatTarotDate,
@@ -33,44 +25,10 @@ export function TarotReadingView({ id }: { id: string }) {
 }
 
 function Reading({ id, accountId }: { id: string; accountId: string }) {
-  const [reading, setReading] = useState<TarotReading | null>(() =>
-    peekTarotReading(accountId, id),
+  const { reading, error, loading, refresh, accept } = useReadingStatus(
+    accountId,
+    id,
   );
-  const [error, setError] = useState<string | null>(null);
-  const [load, setLoad] = useState(0);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let active = true;
-    getTarotReading(id)
-      .then(
-        (result) => {
-          if (active) setReading(result);
-        },
-        (fault: unknown) => {
-          if (!active) return;
-          const denied =
-            fault instanceof ApiError && [401, 403, 404].includes(fault.status);
-          if (denied) setReading(null);
-          setError(
-            denied ? "Запись недоступна." : "Не удалось загрузить запись.",
-          );
-        },
-      )
-      .finally(() => {
-        if (active) {
-          clearStagedTarotReading(accountId, id);
-          setLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [accountId, id, load]);
-  function refresh() {
-    setError(null);
-    setLoading(true);
-    setLoad((value) => value + 1);
-  }
   return (
     <div className={surface}>
       <Link href={tarotJournalHref} className={`${control} justify-self-start`}>
@@ -87,6 +45,9 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
           Повторить загрузку
         </button>
       )}
+      <p className="sr-only" role="status">
+        {reading?.state === "ready" ? "Трактовка готова." : ""}
+      </p>
       {reading && (
         <>
           <header className="min-w-0 space-y-2">
@@ -154,14 +115,24 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
                   ? "Не удалось подготовить трактовку. Карты сохранены."
                   : "Оцениваем расклад и готовим ответ."}
               </p>
-              <button
-                type="button"
-                className={`${control} justify-self-start`}
-                disabled={loading}
-                onClick={refresh}
-              >
-                Обновить статус
-              </button>
+              {reading.state === "failed" ? (
+                <InterpretationRetry
+                  key={reading.attempt}
+                  reading={reading}
+                  loading={loading}
+                  accept={accept}
+                  refresh={refresh}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className={`${control} justify-self-start`}
+                  disabled={loading}
+                  onClick={refresh}
+                >
+                  Обновить статус
+                </button>
+              )}
             </section>
           )}
         </>

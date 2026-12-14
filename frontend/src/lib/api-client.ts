@@ -3,6 +3,7 @@ type RequestOptions = {
   body?: unknown;
   headers?: Record<string, string>;
   retryOnAuthFailure?: boolean;
+  signal?: AbortSignal;
 };
 
 export class ApiError extends Error {
@@ -32,6 +33,7 @@ function buildRequestInit(options: RequestOptions): RequestInit {
     headers: requestHeaders,
     body: body ? JSON.stringify(body) : undefined,
     credentials: "include",
+    signal: options.signal,
   };
 }
 
@@ -58,7 +60,8 @@ async function fetchWithAuthRetry(
   if (
     response.status !== 401 ||
     isAuthEndpoint(endpoint) ||
-    options.retryOnAuthFailure === false
+    options.retryOnAuthFailure === false ||
+    options.signal?.aborted
   ) {
     return response;
   }

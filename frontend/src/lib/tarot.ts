@@ -90,8 +90,23 @@ export function listTarotJournal(filter: TarotFilter, cursor?: string) {
   return apiClient<TarotJournalPage>(`${root}/journal?${params}`);
 }
 
-export function getTarotReading(id: string) {
-  return apiClient<TarotReading>(readingEndpoint(id));
+export function getTarotReading(id: string, signal?: AbortSignal) {
+  return apiClient<TarotReading>(readingEndpoint(id), { signal });
+}
+
+export function retryTarotReading(
+  id: string,
+  attempt: number,
+  key: string,
+  signal: AbortSignal,
+) {
+  return apiClient<TarotReading>(`${readingEndpoint(id)}/retry`, {
+    method: "POST",
+    body: { expected_attempt: attempt },
+    headers: { "Idempotency-Key": key },
+    retryOnAuthFailure: false,
+    signal,
+  });
 }
 
 export function updateTarotJournal(

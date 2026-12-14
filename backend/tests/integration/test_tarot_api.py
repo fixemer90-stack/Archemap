@@ -8,13 +8,14 @@ import sys
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import respx
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -27,6 +28,7 @@ from app.modules.auth.service import AuthService
 from app.modules.charts.service import ChartService
 from app.modules.profiles.models import PersonProfile
 from app.modules.tarot import repository, schemas, service
+from app.modules.tarot.draw import draw
 from app.modules.tarot.interpret import interpret
 from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
 from app.modules.tarot.prompts import build_saved_messages
@@ -364,6 +366,82 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
     patch_schema = app.openapi()["components"]["schemas"]["JournalPatch"]
     assert patch_schema["properties"]["favorite"]["type"] == "boolean"
     assert {tuple(choice["required"]) for choice in patch_schema["anyOf"]} == {("note",), ("favorite",)}
+
+
+async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    s = tarot_session
+    owner, other = await _owner(s), await _owner(s)
+    await _verified(s, owner)
+    await _verified(s, other)
+    profile, other_profile = await _profile(s, owner), await _profile(s, other)
+    recent = _reading(owner, state="ready", offset=-1)
+    recent.created_at = datetime.fromisoformat("2026-01-09T09:00:00+00:00")
+    recent.spread = "single"
+    recent.cards = [dict(card) for card in draw(recent.id, "single")]
+    question = " Что ждёт?\n "
+    recent.question = question
+    recent.question_digest = sha256(question.encode()).digest()
+    await _graph(s, recent)
+    await s.commit()
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    for name, value in {
+        "TAROT_ENABLED": True,
+        "TAROT_GENERATION_ENABLED": True,
+        "LLM_ENABLED": True,
+        "LLM_PROVIDER": "deepseek",
+        "LLM_API_KEY": "synthetic-not-used",
+        "LLM_MODEL": "fixture-model",
+        "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+
+        def auth(user: UUID) -> dict[str, str]:
+            return {"Authorization": f"Bearer {create_access_token(str(user))[0]}"}
+
+        async def submit(body: dict[str, object], user: UUID = owner) -> httpx.Response:
+            return await client.post(
+                f"{BASE}/readings", json=body, headers={**auth(user), "Idempotency-Key": str(uuid4())}
+            )
+
+        for user, selected_profile in ((owner, profile), (other, other_profile)):
+            assert (
+                await client.post(
+                    f"{BASE}/context/confirm", headers=auth(user), json={"profile_id": str(selected_profile)}
+                )
+            ).status_code == 200
+        body: dict[str, object] = {"question": recent.question, "spread": "relationship"}
+        warning = {"detail": {"code": "repeat_question", "previous_id": str(recent.id)}}
+        for unconfirmed in (body, {**body, "repeat_of": str(uuid4())}):
+            response = await submit(unconfirmed)
+            assert response.status_code == 409 and response.json() == warning
+        prior = await client.get(f"{BASE}/readings/{recent.id}", headers=auth(owner))
+        assert prior.status_code == 200 and prior.json()["body"] == "Ready body"
+        assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 1
+        foreign = await submit({**body, "repeat_of": str(recent.id)}, other)
+        assert foreign.status_code == 409 and foreign.json() == {"detail": {"code": "repeat_stale"}}
+        unrelated = await submit(body, other)
+        assert unrelated.status_code == 202 and unrelated.json()["question"] == recent.question
+        other_id = unrelated.json()["id"]
+        confirmed_limit = await submit({**body, "repeat_of": other_id}, other)
+        assert confirmed_limit.status_code == 429 and confirmed_limit.json()["detail"]["reading_id"] == other_id
+        new = await submit({**body, "repeat_of": str(recent.id)})
+        assert new.status_code == 202 and new.json()["question"] == recent.question
+        assert new.json()["id"] not in {str(recent.id), other_id}
+        for ambiguous in (body, {**body, "repeat_of": new.json()["id"]}):
+            repeated = await submit(ambiguous)
+            assert repeated.status_code == 503 and repeated.json() == {"detail": {"code": "generation_unavailable"}}
+        for variant in (question + " ", question.lower(), question.replace("\n", " "), question.replace("ё", "\u0435")):
+            limit = await submit({**body, "question": variant})
+            assert limit.status_code == 429 and limit.json()["detail"]["code"] == "daily_limit"
+    assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 2
+    # Do not let the subsequent real beat rehearsal dispatch these synthetic queued attempts.
+    await s.execute(delete(User).where(User.id.in_((owner, other))))
+    await s.commit()
 
 
 @pytest.mark.parametrize(

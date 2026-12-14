@@ -499,8 +499,8 @@ async def test_atomic_admission_and_replay(
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=auth) as a,
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=auth) as b,
     ):
-        confirmed = await a.post(f"{BASE}/context/confirm", json={"profile_id": str(profile)})
-        assert confirmed.status_code == 200
+        assert (await a.get(f"{BASE}/overview")).json()["profile_status"] == "confirm"
+        assert await s.get(TarotContext, (owner, profile)) is None
         if mode == "slot":
             monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", "0" * 64)
             denied = await a.post(url, json=bodies[0], headers={"Idempotency-Key": keys[0]})
@@ -522,6 +522,7 @@ async def test_atomic_admission_and_replay(
             assert (
                 await s.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 0
             )
+            assert await s.get(TarotContext, (owner, profile)) is None
         await s.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})
         pid = await s.scalar(text("SELECT pg_backend_pid()"))
         tasks = [

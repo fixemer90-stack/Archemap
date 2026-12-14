@@ -8,7 +8,6 @@ import {
   getTarotOverview,
   openTarotDaily,
   tarotJournalHref,
-  tarotProfileHref,
   tarotReadingHref,
   type TarotOverview,
 } from "@/lib/tarot";
@@ -32,7 +31,7 @@ function DailySurface({ standalone }: { standalone: boolean }) {
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [confirmProfile, setConfirmProfile] = useState(false);
+  const [completeProfile, setCompleteProfile] = useState(false);
   const [profileId, setProfileId] = useState("");
   const active = useRef(false);
   const writing = useRef(false);
@@ -101,6 +100,7 @@ function DailySurface({ standalone }: { standalone: boolean }) {
   const generation = overview?.generation_enabled;
   const readyToOpen =
     overview?.profile_status === "ready" ||
+    overview?.profile_status === "confirm" ||
     (needsSelection && availableProfile);
 
   async function open() {
@@ -130,7 +130,10 @@ function DailySurface({ standalone }: { standalone: boolean }) {
       if (!active.current) return;
       const detail =
         error instanceof ApiError
-          ? (error.data as { detail?: { code?: string } } | undefined)?.detail
+          ? (
+              error.data as
+                { detail?: { code?: string; action?: string } } | undefined
+            )?.detail
           : undefined;
       if (
         error instanceof ApiError &&
@@ -138,7 +141,9 @@ function DailySurface({ standalone }: { standalone: boolean }) {
       ) {
         intent.current = null;
         setRetry(false);
-        setConfirmProfile(detail?.code === "profile_required");
+        setCompleteProfile(
+          detail?.code === "profile_required" && detail.action === "complete",
+        );
         setProblem(
           detail?.code === "profile_required"
             ? "Данные профиля изменились. Проверьте их перед открытием карты."
@@ -219,26 +224,20 @@ function DailySurface({ standalone }: { standalone: boolean }) {
                   </p>
                 )}
                 {generation &&
-                  overview.profile_status === "complete" &&
+                  (overview.profile_status === "complete" || completeProfile) &&
                   !retry && (
                     <Link
                       className={`${control} justify-self-start`}
-                      href="/settings"
+                      href={
+                        overview.profile_status === "complete"
+                          ? "/products/tarot/profile?from=daily"
+                          : "/settings"
+                      }
                     >
                       Завершить профиль
                     </Link>
                   )}
-                {generation &&
-                  (overview.profile_status === "confirm" ||
-                    (needsSelection && confirmProfile)) &&
-                  !retry && (
-                    <Link
-                      className={`${control} justify-self-start`}
-                      href={`${tarotProfileHref}?from=daily`}
-                    >
-                      Проверить данные профиля
-                    </Link>
-                  )}
+
                 {generation && needsSelection && (
                   <label className="grid max-w-sm gap-2">
                     <span className={label}>Натальный профиль</span>

@@ -3,7 +3,7 @@ import { ApiError, apiClient } from "@/lib/api-client";
 export const tarotJournalHref = "/products/tarot?tab=journal";
 export const tarotDailyHref = "/products/tarot?tab=daily";
 export const tarotQuestionHref = "/products/tarot";
-export const tarotProfileHref = "/products/tarot/profile";
+
 const root = "/api/v1/tarot";
 
 export type TarotFilter = "all" | "question" | "daily" | "favorite";
@@ -67,18 +67,6 @@ const readingEndpoint = (id: string) =>
 
 export function getTarotOverview(signal?: AbortSignal) {
   return apiClient<TarotOverview>(`${root}/overview`, { signal });
-}
-
-export function confirmTarotProfile(profileId: string, signal: AbortSignal) {
-  return apiClient<{ profile_id: string; status: "ready" }>(
-    `${root}/context/confirm`,
-    {
-      method: "POST",
-      body: { profile_id: profileId },
-      signal,
-      retryOnAuthFailure: false,
-    },
-  );
 }
 
 export function openTarotDaily(key: string, profileId?: string) {

@@ -9,7 +9,6 @@ import {
   getTarotOverview,
   tarotDailyHref,
   tarotJournalHref,
-  tarotProfileHref,
   tarotReadingHref,
   type TarotOverview,
   type TarotQuestion,
@@ -41,7 +40,7 @@ type Problem = {
   readingId?: string;
   previousId?: string;
   resetsAt?: string;
-  confirmProfile?: boolean;
+  completeProfile?: boolean;
 };
 
 export function TarotQuestionForm() {
@@ -97,7 +96,9 @@ function QuestionForm({ accountId }: { accountId: string }) {
   const needsSelection = overview?.profile_status === "select";
   const canSubmit =
     overview?.generation_enabled &&
-    (overview.profile_status === "ready" || (needsSelection && selected));
+    (overview.profile_status === "ready" ||
+      overview.profile_status === "confirm" ||
+      (needsSelection && selected));
   const fieldsBlocked = busy || Boolean(replay);
 
   async function send(submission: Submission) {
@@ -124,6 +125,7 @@ function QuestionForm({ accountId }: { accountId: string }) {
               error.data as
                 | {
                     detail?: {
+                      action?: string;
                       code?: string;
                       previous_id?: string;
                       reading_id?: string;
@@ -152,7 +154,7 @@ function QuestionForm({ accountId }: { accountId: string }) {
         } else if (code === "profile_required") {
           setProblem({
             text: "Проверьте натальный профиль перед отправкой вопроса.",
-            confirmProfile: true,
+            completeProfile: detail?.action === "complete",
           });
           setLoad((value) => value + 1);
         } else if (code === "repeat_stale") {
@@ -308,21 +310,20 @@ function QuestionForm({ accountId }: { accountId: string }) {
           <p className={label}>Создание новых раскладов сейчас недоступно.</p>
         )}
         {overview.generation_enabled &&
-          overview.profile_status === "complete" && (
-            <Link className={`${control} justify-self-start`} href="/settings">
+          (overview.profile_status === "complete" ||
+            problem?.completeProfile) && (
+            <Link
+              className={`${control} justify-self-start`}
+              href={
+                overview.profile_status === "complete"
+                  ? "/products/tarot/profile"
+                  : "/settings"
+              }
+            >
               Завершить профиль
             </Link>
           )}
-        {overview.generation_enabled &&
-          (overview.profile_status === "confirm" ||
-            (needsSelection && problem?.confirmProfile)) && (
-            <Link
-              className={`${control} justify-self-start`}
-              href={tarotProfileHref}
-            >
-              Проверить данные профиля
-            </Link>
-          )}
+
         {(replay ||
           (overview.generation_enabled && (canSubmit || needsSelection))) && (
           <button

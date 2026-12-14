@@ -15,6 +15,7 @@ from app.modules.tarot.deck import DECK_VERSION
 from app.modules.tarot.draw import DRAW_VERSION, draw
 from app.modules.tarot.guidebook import GUIDEBOOK_VERSION, GuidebookUnavailableError, canonical_json_bytes
 from app.modules.tarot.models import TarotAttempt, TarotJournal, TarotReading, TarotRequest
+from app.modules.tarot.projection import NatalProjectionError
 from app.modules.tarot.prompts import PROMPT_VERSION, TarotMessages, TarotPromptError, build_saved_messages
 from app.modules.users.models import User
 
@@ -59,7 +60,7 @@ def generation_enabled() -> bool:
     )
 
 
-async def _required_context(db: AsyncSession, owner: UUID, profile_id: UUID | None) -> dict[str, object]:
+async def _required_profile(db: AsyncSession, owner: UUID, profile_id: UUID | None) -> PersonProfile:
     if profile_id is None:
         profiles = await repository.owner_profiles(db, owner)
         if not profiles:
@@ -75,10 +76,7 @@ async def _required_context(db: AsyncSession, owner: UUID, profile_id: UUID | No
     )
     if profile is None:
         raise AdmissionError(404, "not_found")
-    natal = await context.resolved_context(db, profile)
-    if natal is None:
-        raise AdmissionError(409, "profile_required", action="confirm", profile_id=profile_id)
-    return natal
+    return profile
 
 
 async def _repeat_guard(db: AsyncSession, owner: UUID, question: str, repeat_of: UUID | None) -> bytes:
@@ -156,7 +154,7 @@ async def admit(
         )
         return await _existing(db, owner, current.id), False
 
-    natal = await _required_context(db, owner, payload.profile_id)
+    profile = await _required_profile(db, owner, payload.profile_id)
     question = payload.question if isinstance(payload, schemas.Create) else None
     spread = payload.spread if isinstance(payload, schemas.Create) else "daily"
     question_digest = (
@@ -168,6 +166,15 @@ async def admit(
         raise AdmissionError(429, "daily_limit", resets_at=resets_at(day), reading_id=current.id)
     if not generation_enabled():
         raise AdmissionError(503, "generation_unavailable")
+
+    natal = await context.resolved_context(db, profile)
+    if natal is None:
+        try:
+            natal = await context.rebuild_context(db, profile)
+        except NatalProjectionError:
+            raise AdmissionError(409, "profile_required", action="complete", profile_id=profile.id) from None
+        except context.ContextUnavailableError:
+            raise AdmissionError(503, "generation_unavailable") from None
 
     reading_id, guide_digest = uuid4(), settings.TAROT_GUIDEBOOK_RESOURCE_SHA256
     cards = draw(reading_id, spread)

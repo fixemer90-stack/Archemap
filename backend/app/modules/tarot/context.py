@@ -101,6 +101,12 @@ async def confirm_context(db: AsyncSession, owner: UUID, profile_id: UUID) -> bo
     )
     if profile is None:
         return False
+    await rebuild_context(db, profile)
+    return True
+
+
+async def rebuild_context(db: AsyncSession, profile: PersonProfile) -> dict[str, object]:
+    """Recalculate under the caller's owner and profile locks, without committing."""
     if not (-90 <= profile.latitude <= 90 and -180 <= profile.longitude <= 180):
         raise NatalProjectionError("Invalid profile coordinates")
     if profile.birth_time is None and profile.birth_time_accuracy != "unknown":
@@ -108,9 +114,9 @@ async def confirm_context(db: AsyncSession, owner: UUID, profile_id: UUID) -> bo
     digest = _digest(profile)
     if digest is None:
         raise ContextUnavailableError("Tarot confirmation cache is not configured")
-    cache = await db.get(TarotContext, (owner, profile_id))
-    if _matches(cache, digest):
-        return True
+    cache = await db.get(TarotContext, (profile.user_id, profile.id))
+    if cache is not None and _matches(cache, digest):
+        return cache.natal
     try:
         zone = ZoneInfo(profile.timezone)
         local = datetime.combine(profile.birth_date, profile.birth_time or time(12), tzinfo=zone)
@@ -127,8 +133,8 @@ async def confirm_context(db: AsyncSession, owner: UUID, profile_id: UUID) -> bo
     if cache is None:
         db.add(
             TarotContext(
-                user_id=owner,
-                profile_id=profile_id,
+                user_id=profile.user_id,
+                profile_id=profile.id,
                 source_digest=digest,
                 source_key_version=settings.TAROT_CONTEXT_HMAC_KEY_VERSION,
                 engine_version=ENGINE_VERSION,
@@ -142,4 +148,4 @@ async def confirm_context(db: AsyncSession, owner: UUID, profile_id: UUID) -> bo
         cache.natal = natal
         cache.updated_at = datetime.now(UTC)
     await db.flush()
-    return True
+    return natal

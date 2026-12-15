@@ -1,6 +1,8 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
+import { useState } from "react";
 import { tarotJournalHref } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
 import { useReadingStatus } from "./use-reading-status";
@@ -22,6 +24,28 @@ export function TarotReadingView({ id }: { id: string }) {
   return accountId ? (
     <Reading key={`${accountId}:${id}`} id={id} accountId={accountId} />
   ) : null;
+}
+
+function CardArtwork({ id, reversed }: { id: string; reversed: boolean }) {
+  const [unavailable, setUnavailable] = useState(false);
+  if (
+    unavailable ||
+    !/^(?:M(?:0\d|1\d|2[01])|[CKSW](?:0[1-9]|1[0-4]))$/.test(id)
+  )
+    return null;
+
+  return (
+    <Image
+      src={`/tarot/deck-v1/${id}.webp`}
+      alt=""
+      width={640}
+      height={1024}
+      unoptimized
+      loading="eager"
+      className={`mx-auto mb-2 h-auto w-full max-w-[13rem] rounded-lg border border-current/10 object-contain shadow-md ${reversed ? "rotate-180" : ""}`}
+      onError={() => setUnavailable(true)}
+    />
+  );
 }
 
 function Reading({ id, accountId }: { id: string; accountId: string }) {
@@ -78,6 +102,11 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
                 <span className={label}>
                   {card.position}. {card.label}
                 </span>
+                <CardArtwork
+                  key={card.id}
+                  id={card.id}
+                  reversed={card.reversed}
+                />
                 <strong className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold">
                   {card.name}
                 </strong>

@@ -28,6 +28,43 @@ const reading = {
   body: null,
   failure: null,
 };
+test("saved daily art follows the canonical card and orientation before interpretation", async ({
+  page,
+}) => {
+  await mockE22Child(page);
+  await page.route("**/api/v1/tarot/**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith("/overview")
+        ? overview(firstDay, id, `${nextDay}T00:00:00+03:00`)
+        : {
+            ...reading,
+            cards: [{ ...reading.cards[0], id: "M00", reversed: true }],
+          },
+    }),
+  );
+  await page.route("**/tarot/deck-v1/M00.webp", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="100"><rect width="64" height="100" fill="navy"/></svg>',
+    }),
+  );
+  await page.goto(`/products/tarot/readings/${id}`);
+  const art = page.locator('img[src$="/tarot/deck-v1/M00.webp"]');
+  await expect(art).toBeVisible();
+  await expect
+    .poll(() => art.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(art).toHaveCSS("rotate", "180deg");
+  await expect(page.getByText("Перевёрнутая", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Оцениваем расклад и готовим ответ."),
+  ).toBeVisible();
+  await page.route("**/tarot/deck-v1/M00.webp", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByText("Шут", { exact: true })).toBeVisible();
+  await expect(art).toHaveCount(0);
+});
+
 function overview(day: string, daily: string | null, resets: string) {
   return {
     generation_enabled: true,

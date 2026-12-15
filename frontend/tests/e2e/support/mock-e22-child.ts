@@ -213,6 +213,8 @@ export async function mockE22Child(
         ],
       });
     if (path === "/api/v1/auth/refresh") return respond(route, {}, 401);
+    if (method === "GET" && path === "/api/v1/tarot/overview")
+      return respond(route, {}, 404);
     if (!path.startsWith("/api/v1/child")) {
       state.unhandled.push(path);
       return respond(route, {}, 404);

@@ -72,7 +72,11 @@ test("status polls one request at a time, pauses while hidden and stops when rea
   });
   let reads = 0;
   let phase: "initial" | "held" | "ready" = "initial";
-  const held = Promise.withResolvers<void>();
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = { promise, resolve: release };
   await page.route(api, async (route) => {
     expect(route.request().method()).toBe("GET");
     reads += 1;

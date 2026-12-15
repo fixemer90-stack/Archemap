@@ -15,7 +15,7 @@ from app.modules.llm.usage import capture_provider_usage
 from app.modules.tarot.draw import draw
 from app.modules.tarot.guidebook import GUIDEBOOK_VERSION, SEMANTIC_FIELDS
 from app.modules.tarot.projection import NatalProjectionError
-from app.modules.tarot.prompts import TarotMessages, build_messages
+from app.modules.tarot.prompts import PROMPT_VERSION, TarotMessages, build_messages
 from app.modules.tarot.provider import TarotChatProvider, TarotRequestTooLargeError
 from tests.unit.test_tarot_guidebook_runtime import _build
 from tests.unit.test_tarot_projection import chart_data, features
@@ -26,7 +26,9 @@ ENDPOINTS = {
 }
 
 
-def _messages(tmp_path: Path, spread: str, *, incomplete: bool = False) -> TarotMessages:
+def _messages(
+    tmp_path: Path, spread: str, *, incomplete: bool = False, prompt_version: str = PROMPT_VERSION
+) -> TarotMessages:
     digest, _ = _build(tmp_path, "synthetic")
     return build_messages(
         spread=spread,
@@ -37,6 +39,7 @@ def _messages(tmp_path: Path, spread: str, *, incomplete: bool = False) -> Tarot
         time_accuracy="unknown",
         guidebook_version=GUIDEBOOK_VERSION,
         resource_sha256=digest,
+        prompt_version=prompt_version,
         resource_root=tmp_path,
     )
 
@@ -57,8 +60,8 @@ def _reply(content: str, finish_reason: str | None = "stop") -> dict[str, object
         ("daily", "b69e93349a9664e105e3a8e1f592085dd2fcc1eb098d573f05500a1b11fc55e2"),
     ],
 )
-def test_versioned_message_snapshots(tmp_path: Path, spread: str, expected: str) -> None:
-    message = _messages(tmp_path, spread)
+def test_legacy_message_snapshots_remain_replayable(tmp_path: Path, spread: str, expected: str) -> None:
+    message = _messages(tmp_path, spread, prompt_version="tarot-text-v2")
     assert sha256(f"{message.system}\x00{message.user}".encode()).hexdigest() == expected
 
 

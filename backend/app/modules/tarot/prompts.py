@@ -10,8 +10,9 @@ from app.modules.tarot.draw import SPREADS
 from app.modules.tarot.guidebook import guide_for
 from app.modules.tarot.projection import project_natal
 
-PROMPT_VERSION = "tarot-text-v2"
-_PROMPTS = Path(__file__).parent / "resources" / f"{PROMPT_VERSION}.json"
+PROMPT_VERSION = "tarot-text-v3"
+_SUPPORTED_VERSIONS = frozenset({"tarot-text-v2", PROMPT_VERSION})
+_RESOURCES = Path(__file__).parent / "resources"
 
 
 class TarotPromptError(ValueError):
@@ -26,9 +27,11 @@ class TarotMessages:
 
 
 @cache
-def _blocks() -> dict[str, str]:
+def _blocks(version: str = PROMPT_VERSION) -> dict[str, str]:
+    if version not in _SUPPORTED_VERSIONS:
+        raise TarotPromptError("Unknown Tarot prompt version")
     try:
-        value = json.loads(_PROMPTS.read_text(encoding="utf-8"))
+        value = json.loads((_RESOURCES / f"{version}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise TarotPromptError("Tarot prompt resource is unavailable") from exc
     if (
@@ -76,7 +79,7 @@ def build_saved_messages(
     prompt_version: str = PROMPT_VERSION,
     resource_root: Path | None = None,
 ) -> TarotMessages:
-    if prompt_version != PROMPT_VERSION or spread not in SPREADS:
+    if prompt_version not in _SUPPORTED_VERSIONS or spread not in SPREADS:
         raise TarotPromptError("Unknown Tarot prompt version or spread")
     if spread == "daily":
         if question is not None:
@@ -109,7 +112,7 @@ def build_saved_messages(
         separators=(",", ":"),
         allow_nan=False,
     )
-    blocks = _blocks()
+    blocks = _blocks(prompt_version)
     return TarotMessages(f"{blocks['common']}\n\n{blocks[spread]}", blocks[spread], user)
 
 

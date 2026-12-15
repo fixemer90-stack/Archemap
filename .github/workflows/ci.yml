@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rc/e27-tarot-v3]
   pull_request:
     branches: [main]
 

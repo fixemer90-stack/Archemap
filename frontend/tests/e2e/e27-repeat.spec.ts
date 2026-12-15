@@ -100,7 +100,11 @@ test("confirmation uses a new key, retries the same intent after lost response a
 }) => {
   await mockE22Child(page);
   const writes: { key: string | undefined; body: unknown }[] = [];
-  const hold = Promise.withResolvers<void>();
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const hold = { promise, resolve: release };
   await page.route("**/api/v1/tarot/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;

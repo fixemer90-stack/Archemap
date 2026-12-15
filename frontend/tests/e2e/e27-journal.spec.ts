@@ -186,7 +186,11 @@ test("journal navigation preserves saved cards and resolves a conflict without l
 
 test("a delayed page cannot leak results across filters", async ({ page }) => {
   await mockE22Child(page);
-  const delayed = Promise.withResolvers<void>();
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const delayed = { promise, resolve: release };
   await page.route("**/api/v1/tarot/journal?**", async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("cursor")) {

@@ -12,6 +12,7 @@ import {
   type TarotJournalPage,
 } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
+import { CardArtwork } from "./card-artwork";
 import {
   control,
   formatTarotDate,
@@ -231,6 +232,33 @@ function JournalResults({
                   {item.kind === "daily" ? "Карта дня" : item.question}
                 </span>
                 <span className={label}>{stateName[item.state]}</span>
+                {item.cards?.length > 0 && (
+                  <ul
+                    aria-label="Карты записи"
+                    className={`flex min-w-0 flex-wrap gap-3 ${label}`}
+                  >
+                    {item.cards.map((card) => (
+                      <li
+                        key={card.position}
+                        className="flex min-w-0 items-center gap-2"
+                      >
+                        <CardArtwork
+                          key={card.id}
+                          id={card.id}
+                          reversed={card.reversed}
+                          size="thumbnail"
+                        />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          <span className="sr-only">{card.label}: </span>
+                          {card.name}
+                          <span className="block">
+                            {card.reversed ? "Перевёрнутая" : "Прямая"}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </Link>
             </li>
           ))}

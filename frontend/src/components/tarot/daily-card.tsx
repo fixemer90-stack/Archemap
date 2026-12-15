@@ -6,12 +6,15 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import {
   getTarotOverview,
+  getTarotReading,
   openTarotDaily,
   tarotJournalHref,
   tarotReadingHref,
   type TarotOverview,
+  type TarotReading,
 } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
+import { CardArtwork } from "./card-artwork";
 import { control, heading, label, panel, surface } from "./journal-ui";
 
 type Intent = { key: string; profileId?: string };
@@ -213,12 +216,21 @@ function DailySurface({ standalone }: { standalone: boolean }) {
               другим углом.
             </p>
             {dailyId ? (
-              <Link
-                className={`${control} justify-self-start`}
-                href={tarotReadingHref(dailyId)}
-              >
-                Посмотреть карту дня
-              </Link>
+              <>
+                {standalone && (
+                  <SavedDailyArtwork
+                    key={dailyId}
+                    id={dailyId}
+                    day={overview.day_msk}
+                  />
+                )}
+                <Link
+                  className={`${control} justify-self-start`}
+                  href={tarotReadingHref(dailyId)}
+                >
+                  Посмотреть карту дня
+                </Link>
+              </>
             ) : (
               <>
                 {!generation && !retry && (
@@ -284,5 +296,42 @@ function DailySurface({ standalone }: { standalone: boolean }) {
         )}
       </section>
     </div>
+  );
+}
+
+function SavedDailyArtwork({ id, day }: { id: string; day: string }) {
+  const [reading, setReading] = useState<TarotReading | null>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    void getTarotReading(id, request.signal)
+      .then((result) => {
+        if (
+          !request.signal.aborted &&
+          result?.id === id &&
+          result.kind === "daily"
+        ) {
+          setReading(result);
+        }
+      })
+      .catch(() => {
+        // The detail link remains available when the optional preview cannot load.
+      });
+    return () => request.abort();
+  }, [id]);
+
+  const card = reading?.day_msk === day ? reading?.cards?.[0] : undefined;
+  if (!card) return null;
+  return (
+    <figure className="flex min-w-0 flex-wrap items-center gap-4 py-2">
+      <CardArtwork id={card.id} reversed={card.reversed} size="daily" />
+      <figcaption className="min-w-0 [overflow-wrap:anywhere]">
+        <strong className="block font-[family-name:var(--font-cormorant)] text-2xl">
+          {card.name}
+        </strong>
+        <span className={label}>
+          {card.reversed ? "Перевёрнутая" : "Прямая"}
+        </span>
+      </figcaption>
+    </figure>
   );
 }

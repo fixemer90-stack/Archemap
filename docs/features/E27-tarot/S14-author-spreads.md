@@ -11,7 +11,7 @@
 ## Файлы
 
 - Будущие изменения: `backend/app/modules/tarot/{deck,schemas,prompts,models}.py`, новая ревизия `backend/alembic/versions/`, `frontend/src/components/tarot/{question-form,card-list}.tsx`.
-- Расширить `backend/tests/unit/test_tarot_draw.py`, `frontend/tests/e2e/e27-tarot.spec.ts` и `docs/features/E27-tarot/API.md`.
+- Расширить `backend/tests/unit/test_tarot_draw.py`, `frontend/tests/e2e/e27-*.spec.ts` и `docs/features/E27-tarot/API.md`.
 
 ## Что сделать после отдельного решения о запуске
 

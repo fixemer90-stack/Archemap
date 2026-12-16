@@ -168,6 +168,68 @@ async def test_journal_pages_are_owner_and_filter_bound(
             assert response.status_code == 422 and response.json() == {"detail": {"code": "invalid_input"}}
 
 
+async def test_journal_is_private_even_while_generation_is_enabled(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db = tarot_session
+    owner = await _owner(db)
+    await _verified(db, owner)
+    await _profile(db, owner)
+    old = _reading(owner, state="ready", offset=-3650)
+    old.created_at = datetime.fromisoformat("2016-01-10T09:00:00+00:00")
+    (await _graph(db, old)).favorite = True
+    await db.commit()
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    for name, value in {
+        "TAROT_ENABLED": True,
+        "TAROT_GENERATION_ENABLED": True,
+        "LLM_ENABLED": True,
+        "LLM_PROVIDER": "deepseek",
+        "LLM_API_KEY": "synthetic-not-used",
+        "LLM_MODEL": "fixture-model",
+        "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    headers = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+    note = "private-journal-sentinel"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=headers) as client:
+        daily = await client.post(f"{BASE}/daily", json={}, headers={"Idempotency-Key": str(uuid4())})
+        assert daily.status_code == 202
+        daily_id = daily.json()["id"]
+        url = f"{BASE}/readings/{daily_id}"
+
+        async def ids(kind: str) -> list[str]:
+            result = await client.get(f"{BASE}/journal", params={"filter": kind})
+            assert result.status_code == 200 and note not in result.text
+            return [item["id"] for item in result.json()["items"]]
+
+        with respx.mock(assert_all_called=True) as mock:
+            transport = mock.post(ENDPOINTS["deepseek"]).respond(json=_reply(json.dumps({"body": "Daily result"})))
+            before = await client.get(f"{BASE}/readings/{old.id}")
+            assert before.status_code == 200 and before.json()["body"] == old.body
+            saved = await client.patch(f"{url}/journal", json={"revision": 1, "note": note, "favorite": True})
+            assert saved.status_code == 200 and saved.json()["revision"] == 2
+            assert await ids("all") == await ids("favorite") == [daily_id, str(old.id)]
+            assert await ids("daily") == [daily_id]
+            assert await ids("question") == [str(old.id)]
+            assert transport.call_count == 0
+            attempt = await db.scalar(select(TarotAttempt.id).where(TarotAttempt.reading_id == UUID(daily_id)))
+            assert attempt is not None and db.bind is not None
+            await interpret(async_sessionmaker(db.bind, expire_on_commit=False), attempt)
+            assert transport.call_count == 1 and note.encode() not in transport.calls[0].request.content
+            removed = await client.patch(f"{url}/journal", json={"revision": 2, "favorite": False})
+            assert removed.json() == {"revision": 3, "note": note, "favorite": False}
+            assert await ids("favorite") == [str(old.id)]
+            assert await ids("all") == [daily_id, str(old.id)]
+            result = (await client.get(url)).json()
+            assert result["body"] == "Daily result" and result["journal"] == removed.json()
+            assert result["cards"] == daily.json()["cards"] and result["attempt"] == 1
+            assert transport.call_count == 1
+    await db.execute(delete(User).where(User.id == owner))
+    await db.commit()
+
+
 async def test_journal_patch_only_updates_the_owners_matching_revision(
     tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -184,6 +184,97 @@ test("journal navigation preserves saved cards and resolves a conflict without l
   ).toBe(true);
 });
 
+test("mixed favorites refresh after PATCH and only the journal receives the note", async ({
+  page,
+}) => {
+  await mockE22Child(page);
+  const marker = "private-journal-sentinel";
+  const destinations: string[] = [];
+  const updates: unknown[] = [];
+  const endpoint = `/api/v1/tarot/readings/${otherId}/journal`;
+  let saved = { revision: 1, note: "", favorite: true };
+  page.on("request", (request) => {
+    if (
+      request.url().includes(marker) ||
+      JSON.stringify(request.headers()).includes(marker)
+    )
+      destinations.push("URL or header");
+    if (request.postData()?.includes(marker))
+      destinations.push(`${request.method()} ${request.url()}`);
+  });
+  await page.route("**/api/v1/tarot/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === "PATCH" && url.pathname === endpoint) {
+      const patch = request.postDataJSON();
+      updates.push(patch);
+      saved = { ...saved, ...patch, revision: saved.revision + 1 };
+      return route.fulfill({ json: saved });
+    }
+    expect(request.method()).toBe("GET");
+    if (url.pathname.endsWith("/overview"))
+      return route.fulfill({ json: { generation_enabled: true } });
+    if (url.pathname.endsWith(`/readings/${otherId}`))
+      return route.fulfill({
+        json: {
+          ...daily,
+          state: "ready",
+          body: "Текст карты",
+          attempt: 1,
+          failure: null,
+          journal: saved,
+        },
+      });
+    expect(url.pathname).toBe("/api/v1/tarot/journal");
+    const filter = url.searchParams.get("filter");
+    const items = [
+      { ...record, favorite: true },
+      { ...daily, state: "ready", favorite: saved.favorite },
+    ].filter(
+      (item) =>
+        filter === "all" ||
+        filter === item.kind ||
+        (filter === "favorite" && item.favorite),
+    );
+    return route.fulfill({ json: { items, next_cursor: null } });
+  });
+  await page.goto(journal);
+  const choose = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const question = page.getByRole("link", { name: /Что сейчас/ });
+  const card = page.getByRole("link", { name: /Карта дня/ });
+  await expect(question).toBeVisible();
+  await expect(card).toBeVisible();
+  await choose("Расклады");
+  await expect(question).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await choose("Избранное");
+  await expect(question).toBeVisible();
+  await card.click();
+  const note = page.getByRole("textbox", { name: "Личная заметка" });
+  await note.fill(marker);
+  await choose("Сохранить заметку");
+  await expect(page.getByText("Заметка сохранена.")).toBeVisible();
+  await choose("Убрать из избранного");
+  await expect(
+    page.getByRole("button", { name: "В избранное", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "В дневник" }).click();
+  await choose("Избранное");
+  await expect(question).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await choose("Карты дня");
+  await expect(card).not.toContainText("В избранном");
+  await card.click();
+  await expect(note).toHaveValue(marker);
+  await expect(page.getByText("Текст карты", { exact: true })).toBeVisible();
+  expect(updates).toEqual([
+    { revision: 1, note: marker },
+    { revision: 2, favorite: false },
+  ]);
+  expect(destinations).toEqual([`PATCH ${new URL(endpoint, page.url()).href}`]);
+});
+
 test("a delayed page cannot leak results across filters", async ({ page }) => {
   await mockE22Child(page);
   let release!: () => void;

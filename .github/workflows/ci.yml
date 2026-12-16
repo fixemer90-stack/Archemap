@@ -33,7 +33,8 @@ jobs:
           cache-dependency-path: backend/pyproject.toml
 
       - name: Install deps
-        run: pip install -e ".[dev]"
+        # Keep the repository-wide type gate reproducible until the mypy 2.5 migration.
+        run: pip install -e ".[dev]" "mypy==2.4.1"
         working-directory: backend
 
       - name: Ruff lint

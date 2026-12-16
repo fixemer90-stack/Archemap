@@ -138,6 +138,61 @@ test("daily opens only on click; a lost response reuses the same key and saved c
   expect(writes).toHaveLength(2);
 });
 
+test("failed daily reopens by GET despite device clock changes and a new profile", async ({
+  page,
+}) => {
+  await mockE22Child(page);
+  await page.clock.setFixedTime(new Date(cutoff - 60_000));
+  const writes: string[] = [];
+  let refreshed = false;
+  let reads = 0;
+  await page.route("**/api/v1/tarot/**", (route) => {
+    const request = route.request();
+    if (request.method() !== "GET") writes.push(request.method());
+    if (request.url().endsWith("/overview")) {
+      return route.fulfill({
+        json: {
+          ...overview(firstDay, id, new Date(cutoff).toISOString()),
+          server_now: new Date(cutoff - 60_000).toISOString(),
+          profile_status: refreshed ? "select" : "ready",
+          profiles: refreshed
+            ? [{ id: "profile-2", label: "Другой профиль" }]
+            : [],
+        },
+      });
+    }
+    expect(request.url()).toContain(`/readings/${id}`);
+    reads++;
+    return route.fulfill({
+      json: {
+        ...reading,
+        state: "failed",
+        failure: {
+          code: "provider_error",
+          retry_after: new Date(cutoff).toISOString(),
+        },
+      },
+    });
+  });
+  await page.goto(path);
+  await expect(page.getByText("Шут", { exact: true })).toBeVisible();
+  await page.clock.setFixedTime(new Date(cutoff + 86_400_000));
+  refreshed = true;
+  const refreshedOverview = page.waitForResponse("**/api/v1/tarot/overview");
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await refreshedOverview;
+  await expect(
+    page.getByRole("button", { name: "Открыть карту дня" }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "Посмотреть карту дня" }).click();
+  await expect(page).toHaveURL(new RegExp(`/readings/${id}$`));
+  await expect(
+    page.getByRole("button", { name: "Получить трактовку повторно" }),
+  ).toBeVisible();
+  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(writes).toEqual([]);
+});
+
 test("server reset refreshes the day without creating a card or changing yesterday’s URL", async ({
   page,
 }) => {
@@ -157,7 +212,13 @@ test("server reset refreshes the day without creating a card or changing yesterd
       });
     }
     if (url.pathname.endsWith(`/readings/${id}`))
-      return route.fulfill({ json: reading });
+      return route.fulfill({
+        json: {
+          ...reading,
+          state: "ready",
+          body: "Сохранённая трактовка дня.",
+        },
+      });
     throw new Error(`Unexpected Tarot request: ${url.pathname}`);
   });
   await page.goto(path);
@@ -173,6 +234,7 @@ test("server reset refreshes the day without creating a card or changing yesterd
   await page.goto(`/products/tarot/readings/${id}`);
   await expect(page.getByText("Шут", { exact: true })).toBeVisible();
   await expect(page.getByText(/10 января 2026 г./)).toBeVisible();
+  await expect(page.getByText("Сохранённая трактовка дня.")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/readings/${id}$`));
   expect(writes).toEqual([]);
 });

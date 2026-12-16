@@ -417,15 +417,52 @@ async def test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key(
             assert transport.call_count == 1
         ready = {**saved, "state": "ready", "body": "Вчерашняя карта"}
         assert (await b.get(f"{BASE}/readings/{id_}")).json() == ready
+        second_profile = await _profile(db, owner)
+        await db.commit()
+        selected = {"profile_id": str(second_profile)}
+
+        async def submit_question(text: str) -> str:
+            response = await a.post(
+                f"{BASE}/readings",
+                json={**selected, "spread": "single", "question": text},
+                headers={"Idempotency-Key": str(uuid4())},
+            )
+            assert response.status_code == 202
+            return str(response.json()["id"])
+
+        ordinary = await submit_question("Первый отдельный вопрос")
+        reopened = await b.post(f"{BASE}/daily", json=selected, headers={"Idempotency-Key": str(uuid4())})
+        assert reopened.status_code == 200 and reopened.json() == ready
+        before = (await a.get(f"{BASE}/overview")).json()
+        assert before["daily_id"] == str(id_) and before["question_id"] == ordinary
         now += timedelta(seconds=1)
         overview = (await b.get(f"{BASE}/overview")).json()
         assert overview["daily_id"] is None and overview["day_msk"] == "2026-01-11"
-        assert await db.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 1
+        assert overview["question_id"] is None
+        assert await db.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 2
         assert (await a.post(f"{BASE}/daily", json={}, headers=keys[0])).json() == ready
-        next_day = await b.post(f"{BASE}/daily", json={}, headers=keys[2])
+        today_question = await submit_question("Второй отдельный вопрос")
+        next_day = await b.post(f"{BASE}/daily", json=selected, headers=keys[2])
         assert next_day.status_code == 202
         new = next_day.json()
         assert new["id"] != saved["id"] and new["day_msk"] == "2026-01-11"
+        after = (await b.get(f"{BASE}/overview")).json()
+        assert after["question_id"] == today_question and after["daily_id"] == new["id"]
+        current = await db.scalar(select(TarotAttempt.id).where(TarotAttempt.reading_id == UUID(new["id"])))
+        assert current is not None
+        with respx.mock(assert_all_called=True) as mock:
+            transport = mock.post(ENDPOINTS["deepseek"]).respond(json=_reply(json.dumps({"body": "Сегодняшняя карта"})))
+            await interpret(async_sessionmaker(db.bind, expire_on_commit=False), current)
+            assert transport.call_count == 1
+            messages = json.loads(transport.calls[0].request.content)["messages"]
+            assert [item["role"] for item in messages] == ["system", "user"]
+            data = json.loads(messages[1]["content"])
+            assert set(data) == {"spread", "question", "cards", "natal"}
+            assert data["spread"] == "daily" and data["question"] is None
+            assert len(data["cards"]) == 1 and data["cards"][0]["guide"]
+            assert data["cards"][0]["name"] == new["cards"][0]["name"]
+            assert data["natal"]["planets"] and "transits" not in data["natal"]
+            assert "отдельный вопрос" not in messages[1]["content"] and "Вчерашняя карта" not in messages[1]["content"]
         journal = (await a.get(f"{BASE}/journal?filter=daily")).json()["items"]
         assert [row["id"] for row in journal] == [new["id"], saved["id"]]
         assert (await b.get(f"{BASE}/readings/{id_}")).json() == ready

@@ -147,8 +147,16 @@ jobs:
         working-directory: backend
 
       - name: Run integration tests
-        run: pytest tests/integration -v --tb=short --cov=app --cov-report=xml --cov-append
+        run: pytest tests/integration --ignore-glob="tests/integration/test_tarot_*.py" -v --tb=short --cov=app --cov-report=xml --cov-append
         working-directory: backend
+
+      - name: Run E27 migration and integration tests without skips
+        working-directory: backend
+        run: |
+          # The generic test services already own the default TCP ports.
+          sudo systemctl mask --runtime redis-server.service postgresql@.service
+          sudo apt-get install -y postgresql postgresql-client libpq-dev redis-server redis-tools
+          bash scripts/ci-e27.sh
 
       - name: Upload coverage
         uses: actions/upload-artifact@v7

@@ -23,6 +23,16 @@
 
 ```sh
 # backend/
+# CI: Linux, активная .venv, PostgreSQL (pg_config и сервер), Redis и openssl.
+# Скрипт сам создаёт приватные сокеты, мигрирует e27_main, восстанавливает
+# дамп в e27_restore и проверяет миграцию до остальных интеграционных тестов.
+# Пустой набор или любой skip в любом из двух запусков — ошибка.
+bash scripts/ci-e27.sh
+```
+
+Альтернатива для ручной проверки (включая unit-тесты):
+
+```sh
 # Bash. Только на подготовленной одноразовой БД S08 без пользовательских данных.
 : "${E27_STORAGE_TEST_URL:?Укажите URL изолированной e27_restore}"
 export DATABASE_URL="$E27_STORAGE_TEST_URL" LLM_ENABLED=true LLM_PROVIDER=mock

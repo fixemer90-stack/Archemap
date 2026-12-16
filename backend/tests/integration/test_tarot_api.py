@@ -443,13 +443,17 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
     await _verified(s, other)
     profile, other_profile = await _profile(s, owner), await _profile(s, other)
     recent = _reading(owner, state="ready", offset=-1)
-    recent.created_at = datetime.fromisoformat("2026-01-09T09:00:00+00:00")
+    recent.created_at = datetime.fromisoformat("2020-01-09T09:00:00+00:00")
     recent.spread = "single"
     recent.cards = [dict(card) for card in draw(recent.id, "single")]
-    question = " Что ждёт?\n "
+    question = " Что ждёт?\n Cafe\u0301 "
     recent.question = question
     recent.question_digest = sha256(question.encode()).digest()
     await _graph(s, recent)
+    collision = _reading(owner, state="ready", offset=-2)
+    collision.question = "Synthetic digest collision"
+    collision.question_digest = recent.question_digest
+    await _graph(s, collision)
     await s.commit()
     digest, _ = _build(tmp_path, "synthetic")
     monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
@@ -487,7 +491,7 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
             assert response.status_code == 409 and response.json() == warning
         prior = await client.get(f"{BASE}/readings/{recent.id}", headers=auth(owner))
         assert prior.status_code == 200 and prior.json()["body"] == "Ready body"
-        assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 1
+        assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 2
         foreign = await submit({**body, "repeat_of": str(recent.id)}, other)
         assert foreign.status_code == 409 and foreign.json() == {"detail": {"code": "repeat_stale"}}
         unrelated = await submit(body, other)
@@ -501,10 +505,22 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
         for ambiguous in (body, {**body, "repeat_of": new.json()["id"]}):
             repeated = await submit(ambiguous)
             assert repeated.status_code == 503 and repeated.json() == {"detail": {"code": "generation_unavailable"}}
-        for variant in (question + " ", question.lower(), question.replace("\n", " "), question.replace("ё", "\u0435")):
+        for variant in (
+            question + " ",
+            question.lower(),
+            question.replace("\n", " "),
+            question.replace("ё", "\u0435"),
+            question.replace("e\u0301", "\u00e9"),
+        ):
             limit = await submit({**body, "question": variant})
             assert limit.status_code == 429 and limit.json()["detail"]["code"] == "daily_limit"
-    assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 2
+    assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 3
+    stored = (
+        await s.execute(
+            select(TarotReading.question, TarotReading.question_digest).where(TarotReading.id == UUID(new.json()["id"]))
+        )
+    ).one()
+    assert stored == (question, sha256(question.encode()).digest())
     # Do not let the subsequent real beat rehearsal dispatch these synthetic queued attempts.
     await s.execute(delete(User).where(User.id.in_((owner, other))))
     await s.commit()

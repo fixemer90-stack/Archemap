@@ -79,10 +79,8 @@ async def _required_profile(db: AsyncSession, owner: UUID, profile_id: UUID | No
     return profile
 
 
-async def _repeat_guard(db: AsyncSession, owner: UUID, question: str, repeat_of: UUID | None) -> bytes:
-    raw = question.encode()
-    digest = sha256(raw).digest()
-    matches = [
+async def _exact_repeat_ids(db: AsyncSession, owner: UUID, raw: bytes, digest: bytes) -> list[UUID]:
+    return [
         row.id
         for row in (
             await db.execute(
@@ -95,6 +93,12 @@ async def _repeat_guard(db: AsyncSession, owner: UUID, question: str, repeat_of:
         ).all()
         if row.question is not None and row.question.encode() == raw
     ]
+
+
+async def _repeat_guard(db: AsyncSession, owner: UUID, question: str, repeat_of: UUID | None) -> bytes:
+    raw = question.encode()
+    digest = sha256(raw).digest()
+    matches = await _exact_repeat_ids(db, owner, raw, digest)
     # S02's rule for several matches has not been approved: don't silently pick one.
     if len(matches) > 1:
         raise AdmissionError(503, "generation_unavailable")

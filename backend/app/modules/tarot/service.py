@@ -89,7 +89,7 @@ async def _latest_exact_repeat_id(db: AsyncSession, owner: UUID, raw: bytes, dig
         )
         .order_by(TarotReading.created_at.desc(), TarotReading.id.desc())
     )
-    for reading_id, question in candidates:
+    for reading_id, question in candidates.tuples():
         if question is not None and question.encode() == raw:
             return reading_id
     return None

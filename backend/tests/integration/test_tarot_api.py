@@ -504,7 +504,7 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
         for offset, key, year in ((-3, high, 2021), (-4, low, 2022), (-5, middle, 2022)):
             match = _reading(owner, state="ready", offset=offset)
             match.id = key
-            match.cards = draw(match.id, match.spread)
+            match.cards = [dict(card) for card in draw(match.id, match.spread)]
             match.created_at = datetime.fromisoformat(f"{year}-01-09T09:00:00+00:00")
             match.question = question
             match.question_digest = recent.question_digest

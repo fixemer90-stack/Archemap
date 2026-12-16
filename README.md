@@ -370,7 +370,7 @@ Astrotype/
 | [`docs/design/astrotype-v2-infographic-db-report-sample.html`](docs/design/astrotype-v2-infographic-db-report-sample.html)                     | Canonical v2 report visual sample                                    |
 | [`docs/design/astrotype-v2-infographic-db-report-data.json`](docs/design/astrotype-v2-infographic-db-report-data.json)                         | Sample data for v2 report visual contract                            |
 | [`docs/features/README.md`](docs/features/README.md)                                                                                           | Self v2, platform, Career and retirement feature index               |
-| [E27. Нейротаро](docs/features/E27-tarot/FEATURE.md) · [Аудит](docs/features/E27-tarot/READINESS.md)                                           | Технический проект, не запущено                                      |
+| [E27. Нейротаро](docs/features/E27-tarot/FEATURE.md) · [Приёмка](docs/features/E27-tarot/ACCEPTANCE-GAPS.md)                                   | Раздел и генерация на production, приёмка открыта                    |
 | [`docs/features/E16-v2-e15-llm-runtime-integration/FEATURE.md`](docs/features/E16-v2-e15-llm-runtime-integration/FEATURE.md)                   | Real-provider LLM runtime integration and smoke gates                |
 | [`docs/features/E16-v2-e16-narrative-depth-quality/FEATURE.md`](docs/features/E16-v2-e16-narrative-depth-quality/FEATURE.md)                   | Narrative depth quality contract and validation gates                |
 | [`docs/archive/README.md`](docs/archive/README.md)                                                                                             | Archive rules: v1 is reference-only                                  |

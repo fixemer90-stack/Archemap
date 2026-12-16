@@ -106,6 +106,51 @@ test("real Tarot artwork is consistent across the day, journal and saved reading
       )
       .toBeGreaterThan(0);
   };
+  const inspectCard = async (surface: "daily" | "reading" | "journal") => {
+    const url = page.url();
+    const trigger = page.getByRole("button", { name: "Увеличить карту: Шут" });
+    await expect(trigger).toBeVisible();
+    const preview = (await trigger.locator("img").boundingBox())!;
+    const dialog = page.getByRole("dialog", { name: "Шут" });
+    await expect(dialog).toHaveCount(0);
+    if (surface === "reading") {
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+    } else await trigger.click();
+    await expect(dialog).toBeVisible();
+    const close = dialog.getByRole("button", { name: "Закрыть" });
+    await expect(close).toBeFocused();
+    await trigger.evaluate((button: HTMLButtonElement) => button.focus());
+    await expect(close).toBeFocused();
+    const large = dialog.locator('img[src$="/tarot/deck-v1/M00.webp"]');
+    await expect
+      .poll(() => large.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(large).toHaveCSS("rotate", "180deg");
+    await expect(
+      dialog.getByText("Перевёрнутая", { exact: true }),
+    ).toBeVisible();
+    const rect = (await large.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(rect.width).toBeGreaterThan(preview.width * 1.15);
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(viewport.width + 1);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(viewport.height + 1);
+    if (surface === "reading") {
+      if (process.env.E27_ARTWORK_SCREENSHOTS) {
+        await page.screenshot({
+          path: test.info().outputPath("enlarged-card.png"),
+        });
+      }
+      await large.click();
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+    } else if (surface === "daily") await close.click();
+    else await page.mouse.click(2, 2);
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(page).toHaveURL(url);
+  };
   await page.goto(`${root}?tab=daily`);
   await expect(
     page.getByRole("button", { name: "Открыть карту дня" }),
@@ -120,6 +165,7 @@ test("real Tarot artwork is consistent across the day, journal and saved reading
   await checkArt("M00");
   await expect(image("M00")).toHaveCSS("rotate", "180deg");
   await expect(page.getByText("Перевёрнутая", { exact: true })).toBeVisible();
+  await inspectCard("daily");
   await page.getByRole("link", { name: "Посмотреть карту дня" }).click();
   await expect(
     page.getByRole("list", { name: "Карты расклада" }).locator("img"),
@@ -128,6 +174,11 @@ test("real Tarot artwork is consistent across the day, journal and saved reading
   await page.goto(`${root}?tab=journal`);
   await expect(page.getByText(spread.question, { exact: true })).toBeVisible();
   for (const card of cards) await checkArt(card.id);
+  const originalViewport = page.viewportSize()!;
+  if (originalViewport.width > 1000)
+    await page.setViewportSize({ width: 820, height: 900 });
+  await inspectCard("journal");
+  await page.setViewportSize(originalViewport);
   await page.getByRole("link", { name: /Что проверить\?/ }).click();
   await expect(
     page.getByRole("heading", { name: spread.question }),
@@ -136,6 +187,7 @@ test("real Tarot artwork is consistent across the day, journal and saved reading
     .getByRole("list", { name: "Карты расклада" })
     .locator("img");
   await expect(images).toHaveCount(3);
+  await inspectCard("reading");
   for (const [index, card] of cards.entries())
     await expect(images.nth(index)).toHaveAttribute(
       "src",
@@ -163,6 +215,9 @@ test("real Tarot artwork is consistent across the day, journal and saved reading
   await expect(first).toContainText("Шут");
   await expect(first).toContainText("Перевёрнутая");
   await expect(first.locator("img")).toHaveCount(0);
+  await expect(
+    first.getByRole("button", { name: "Увеличить карту: Шут" }),
+  ).toHaveCount(0);
   await checkArt("C13");
   await expect
     .poll(() =>

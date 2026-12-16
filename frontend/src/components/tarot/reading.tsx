@@ -82,6 +82,7 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
                 <CardArtwork
                   key={card.id}
                   id={card.id}
+                  name={card.name}
                   reversed={card.reversed}
                 />
                 <strong className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold">

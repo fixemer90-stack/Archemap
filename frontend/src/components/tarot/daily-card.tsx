@@ -323,7 +323,13 @@ function SavedDailyArtwork({ id, day }: { id: string; day: string }) {
   if (!card) return null;
   return (
     <figure className="flex min-w-0 flex-wrap items-center gap-4 py-2">
-      <CardArtwork id={card.id} reversed={card.reversed} size="daily" />
+      <CardArtwork
+        key={card.id}
+        id={card.id}
+        name={card.name}
+        reversed={card.reversed}
+        size="daily"
+      />
       <figcaption className="min-w-0 [overflow-wrap:anywhere]">
         <strong className="block font-[family-name:var(--font-cormorant)] text-2xl">
           {card.name}

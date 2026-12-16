@@ -211,11 +211,11 @@ function JournalResults({
       {Boolean(page?.items.length) && (
         <ul className="grid gap-3">
           {page?.items.map((item) => (
-            <li key={item.id} className="min-w-0">
+            <li key={item.id} className={`${panel} grid min-w-0 gap-3`}>
               <Link
                 prefetch={false}
                 href={tarotReadingHref(item.id)}
-                className={`${panel} grid gap-2 transition-colors hover:border-accent-gold focus-visible:outline-2 focus-visible:outline-accent-gold`}
+                className="grid min-w-0 gap-2 rounded-sm transition-colors hover:text-accent-gold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-gold"
               >
                 <div className={`flex flex-wrap gap-x-3 gap-y-1 ${label}`}>
                   <time dateTime={item.created_at}>
@@ -232,34 +232,35 @@ function JournalResults({
                   {item.kind === "daily" ? "Карта дня" : item.question}
                 </span>
                 <span className={label}>{stateName[item.state]}</span>
-                {item.cards?.length > 0 && (
-                  <ul
-                    aria-label="Карты записи"
-                    className={`flex min-w-0 flex-wrap gap-3 ${label}`}
-                  >
-                    {item.cards.map((card) => (
-                      <li
-                        key={card.position}
-                        className="flex min-w-0 items-center gap-2"
-                      >
-                        <CardArtwork
-                          key={card.id}
-                          id={card.id}
-                          reversed={card.reversed}
-                          size="thumbnail"
-                        />
-                        <span className="min-w-0 [overflow-wrap:anywhere]">
-                          <span className="sr-only">{card.label}: </span>
-                          {card.name}
-                          <span className="block">
-                            {card.reversed ? "Перевёрнутая" : "Прямая"}
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </Link>
+              {item.cards?.length > 0 && (
+                <ul
+                  aria-label="Карты записи"
+                  className={`flex min-w-0 flex-wrap gap-3 ${label}`}
+                >
+                  {item.cards.map((card) => (
+                    <li
+                      key={card.position}
+                      className="flex min-w-0 items-center gap-2"
+                    >
+                      <CardArtwork
+                        key={card.id}
+                        id={card.id}
+                        name={card.name}
+                        reversed={card.reversed}
+                        size="thumbnail"
+                      />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        <span className="sr-only">{card.label}: </span>
+                        {card.name}
+                        <span className="block">
+                          {card.reversed ? "Перевёрнутая" : "Прямая"}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ul>

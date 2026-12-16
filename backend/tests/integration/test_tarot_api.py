@@ -499,12 +499,30 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
         other_id = unrelated.json()["id"]
         confirmed_limit = await submit({**body, "repeat_of": other_id}, other)
         assert confirmed_limit.status_code == 429 and confirmed_limit.json()["detail"]["reading_id"] == other_id
-        new = await submit({**body, "repeat_of": str(recent.id)})
+        # Later timestamp wins over a higher UUID; equal timestamps use the higher UUID.
+        low, middle, high = sorted(uuid4() for _ in range(3))
+        for offset, key, year in ((-3, high, 2021), (-4, low, 2022), (-5, middle, 2022)):
+            match = _reading(owner, state="ready", offset=offset)
+            match.id = key
+            match.cards = draw(match.id, match.spread)
+            match.created_at = datetime.fromisoformat(f"{year}-01-09T09:00:00+00:00")
+            match.question = question
+            match.question_digest = recent.question_digest
+            await _graph(s, match)
+        await s.commit()
+        latest = str(middle)
+        for payload in (body, {**body, "repeat_of": str(recent.id)}, {**body, "repeat_of": other_id}):
+            refreshed = await submit(payload)
+            assert refreshed.status_code == 409
+            assert refreshed.json() == {"detail": {"code": "repeat_question", "previous_id": latest}}
+        new = await submit({**body, "repeat_of": latest})
         assert new.status_code == 202 and new.json()["question"] == recent.question
         assert new.json()["id"] not in {str(recent.id), other_id}
-        for ambiguous in (body, {**body, "repeat_of": new.json()["id"]}):
-            repeated = await submit(ambiguous)
-            assert repeated.status_code == 503 and repeated.json() == {"detail": {"code": "generation_unavailable"}}
+        repeated = await submit({**body, "repeat_of": latest})
+        assert repeated.status_code == 409
+        assert repeated.json() == {"detail": {"code": "repeat_question", "previous_id": new.json()["id"]}}
+        limited = await submit({**body, "repeat_of": new.json()["id"]})
+        assert limited.status_code == 429 and limited.json()["detail"]["reading_id"] == new.json()["id"]
         for variant in (
             question + " ",
             question.lower(),
@@ -514,7 +532,7 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
         ):
             limit = await submit({**body, "question": variant})
             assert limit.status_code == 429 and limit.json()["detail"]["code"] == "daily_limit"
-    assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 3
+    assert await s.scalar(select(func.count()).select_from(TarotRequest).where(TarotRequest.user_id == owner)) == 6
     stored = (
         await s.execute(
             select(TarotReading.question, TarotReading.question_digest).where(TarotReading.id == UUID(new.json()["id"]))

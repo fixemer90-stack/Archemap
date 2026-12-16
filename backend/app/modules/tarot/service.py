@@ -79,32 +79,29 @@ async def _required_profile(db: AsyncSession, owner: UUID, profile_id: UUID | No
     return profile
 
 
-async def _exact_repeat_ids(db: AsyncSession, owner: UUID, raw: bytes, digest: bytes) -> list[UUID]:
-    return [
-        row.id
-        for row in (
-            await db.execute(
-                select(TarotReading.id, TarotReading.question).where(
-                    TarotReading.user_id == owner,
-                    TarotReading.kind == "question",
-                    TarotReading.question_digest == digest,
-                )
-            )
-        ).all()
-        if row.question is not None and row.question.encode() == raw
-    ]
+async def _latest_exact_repeat_id(db: AsyncSession, owner: UUID, raw: bytes, digest: bytes) -> UUID | None:
+    candidates = await db.execute(
+        select(TarotReading.id, TarotReading.question)
+        .where(
+            TarotReading.user_id == owner,
+            TarotReading.kind == "question",
+            TarotReading.question_digest == digest,
+        )
+        .order_by(TarotReading.created_at.desc(), TarotReading.id.desc())
+    )
+    for reading_id, question in candidates:
+        if question is not None and question.encode() == raw:
+            return reading_id
+    return None
 
 
 async def _repeat_guard(db: AsyncSession, owner: UUID, question: str, repeat_of: UUID | None) -> bytes:
     raw = question.encode()
     digest = sha256(raw).digest()
-    matches = await _exact_repeat_ids(db, owner, raw, digest)
-    # S02's rule for several matches has not been approved: don't silently pick one.
-    if len(matches) > 1:
-        raise AdmissionError(503, "generation_unavailable")
-    if matches and repeat_of != matches[0]:
-        raise AdmissionError(409, "repeat_question", previous_id=matches[0])
-    if not matches and repeat_of is not None:
+    previous_id = await _latest_exact_repeat_id(db, owner, raw, digest)
+    if previous_id is not None and repeat_of != previous_id:
+        raise AdmissionError(409, "repeat_question", previous_id=previous_id)
+    if previous_id is None and repeat_of is not None:
         raise AdmissionError(409, "repeat_stale")
     return digest
 

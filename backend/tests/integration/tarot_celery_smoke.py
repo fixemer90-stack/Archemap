@@ -1,14 +1,61 @@
 """Subprocess entry points for the socket-only Tarot queue smoke."""
 
+# Cross-process file and log barriers cannot use an asyncio.Event.
+# ruff: noqa: ASYNC110
+import asyncio
 import json
 import os
+import signal
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import respx
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.modules.tarot import worker
 from workers.celery_app import app
+
+
+def _interrupt(path: Path, phase: str) -> None:
+    # Only the first prefork child reaching this boundary dies.
+    try:
+        (path / phase).touch(exist_ok=False)
+    except FileExistsError:
+        return
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _install_fault(path: Path, phase: str) -> None:
+    mark = worker.mark_dispatch
+    settle = worker.settle
+
+    async def dispatch(sessions: async_sessionmaker[AsyncSession], lease: worker.Lease) -> bool:
+        if phase == "before":
+            _interrupt(path, phase)
+        marked = await mark(sessions, lease)
+        if marked and phase == "marked":
+            _interrupt(path, phase)
+        return marked
+
+    async def publish(
+        sessions: async_sessionmaker[AsyncSession],
+        lease: worker.Lease,
+        *,
+        body: str | None = None,
+        failure: worker.Failure | None = None,
+        usage: dict[str, int] | None = None,
+    ) -> bool:
+        if phase == "validated" and body == "Celery fixture":
+            _interrupt(path, phase)
+        accepted = await settle(sessions, lease, body=body, failure=failure, usage=usage)
+        if body == "Late fixture":
+            (path / "late-result").write_text(str(accepted))
+        return accepted
+
+    patch.object(worker, "mark_dispatch", dispatch).start()
+    patch.object(worker, "settle", publish).start()
 
 
 def main() -> None:
@@ -24,21 +71,27 @@ def main() -> None:
         app.conf.beat_schedule = {"reconcile-tarot-attempts": {**entry, "schedule": 1}}
         app.start(["beat", "--loglevel=INFO", "--schedule", str(path / "beat.state")])
     elif role in {"worker", "worker-fail-once"}:
+        phase = os.environ.get("E27_SMOKE_PHASE", "")
+        if phase:
+            _install_fault(path, phase)
         with respx.mock(assert_all_called=False, assert_all_mocked=True) as mock:
 
-            def reply(_: httpx.Request) -> httpx.Response:
+            async def reply(_: httpx.Request) -> httpx.Response:
                 counter = path / "http.count"
+                late = phase == "late" and not counter.exists()
                 should_fail = role == "worker-fail-once" and not counter.exists()
                 with counter.open("a", encoding="utf-8") as file:
                     file.write("send\n")
                 if should_fail:
                     return httpx.Response(502)
+                if late:
+                    while not (path / "release").exists():
+                        await asyncio.sleep(0.05)
+                body = "Late fixture" if late else "Celery fixture"
                 return httpx.Response(
                     200,
                     json={
-                        "choices": [
-                            {"message": {"content": json.dumps({"body": "Celery fixture"})}, "finish_reason": "stop"}
-                        ],
+                        "choices": [{"message": {"content": json.dumps({"body": body})}, "finish_reason": "stop"}],
                         "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40},
                     },
                 )
@@ -51,7 +104,7 @@ def main() -> None:
                     "-Q",
                     "celery",
                     "--pool=prefork",
-                    "--concurrency=1",
+                    "--concurrency=2" if phase else "--concurrency=1",
                     "--without-gossip",
                     "--without-mingle",
                 ]

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { tarotJournalHref } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
 import { useReadingStatus } from "./use-reading-status";
@@ -26,6 +27,13 @@ export function TarotReadingView({ id }: { id: string }) {
 }
 
 function Reading({ id, accountId }: { id: string; accountId: string }) {
+  // A cached POST can supply the cards on first paint. Mount the live region
+  // empty so assistive technology sees a change even without a status GET.
+  const [announce, setAnnounce] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAnnounce(true), 150);
+    return () => window.clearTimeout(timer);
+  }, []);
   const { reading, error, loading, refresh, accept } = useReadingStatus(
     accountId,
     id,
@@ -46,9 +54,7 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
           Повторить загрузку
         </button>
       )}
-      <p className="sr-only" role="status">
-        {reading?.state === "ready" ? "Трактовка готова." : ""}
-      </p>
+
       {reading && (
         <>
           <header className="min-w-0 space-y-2">
@@ -94,6 +100,26 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
               </li>
             ))}
           </ol>
+        </>
+      )}
+      <p
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className={
+          !announce || !reading || reading.state === "ready" ? "sr-only" : panel
+        }
+      >
+        {!announce || !reading
+          ? ""
+          : reading.state === "ready"
+            ? "Трактовка готова."
+            : reading.state === "failed"
+              ? "Не удалось подготовить трактовку. Карты сохранены."
+              : "Оцениваем расклад и готовим ответ."}
+      </p>
+      {reading && (
+        <>
           {reading.state === "ready" ? (
             <>
               <section
@@ -117,11 +143,6 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
               className={`${panel} grid gap-3`}
               aria-label="Состояние трактовки"
             >
-              <p role="status">
-                {reading.state === "failed"
-                  ? "Не удалось подготовить трактовку. Карты сохранены."
-                  : "Оцениваем расклад и готовим ответ."}
-              </p>
               {reading.state === "failed" ? (
                 <InterpretationRetry
                   key={reading.attempt}

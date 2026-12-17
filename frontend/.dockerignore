@@ -11,3 +11,5 @@ pnpm-debug.log*
 .git/
 .gitignore
 Dockerfile*
+# Checked by the full-repository build; its shared fixture is outside ./frontend.
+tests/tarot-admission.contract.ts

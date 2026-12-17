@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.modules.tarot import repository, service
-from app.modules.tarot.models import TarotAttempt, TarotReading
+from app.modules.tarot.models import TarotAttempt, TarotJournal, TarotReading
 from app.modules.tarot.retry import retry_reading
 from app.modules.tarot.schemas import Create
 from tests.integration.test_tarot_api import _verified
@@ -27,7 +27,7 @@ from tests.unit.test_tarot_guidebook_runtime import _build
 pytest_plugins = ("tests.integration.test_tarot_storage",)
 
 
-@pytest.mark.parametrize("phase", ["before", "marked", "validated", "late"])
+@pytest.mark.parametrize("phase", ["before", "marked", "validated", "rollback", "late"])
 async def test_prefork_recovery(
     phase: str, tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -61,8 +61,8 @@ async def test_prefork_recovery(
     await _verified(db, owner)
     await _profile(db, owner)
     await db.commit()
-    (reading, _, attempt), created = await service.admit(
-        db, owner, uuid4(), Create(question="Fixture", spread="single")
+    (reading, journal, attempt), created = await service.admit(
+        db, owner, uuid4(), Create(question="private-question-s10-7f6d", spread="single")
     )
     assert created
     await db.commit()
@@ -113,6 +113,10 @@ async def test_prefork_recovery(
             if phase == "late":
                 while not sends():
                     await asyncio.sleep(0.1)
+            elif phase == "rollback":
+                while "tarot_interpret_interrupted" not in log.read_text():
+                    await asyncio.sleep(0.1)
+                assert (tmp_path / phase).exists()
             else:
                 while not (tmp_path / phase).exists() or "SIGKILL" not in log.read_text():
                     await asyncio.sleep(0.1)
@@ -120,7 +124,7 @@ async def test_prefork_recovery(
             assert original.lease_token is not None
             assert (original.dispatch_at is None) == (phase == "before")
             await duplicate()
-            initial = ["send"] if phase in {"validated", "late"} else []
+            initial = ["send"] if phase in {"validated", "rollback", "late"} else []
             assert sends() == initial
             # Accelerate only the deadline, never synthesize a claim or send marker.
             async with sessions.begin() as writer:
@@ -162,12 +166,20 @@ async def test_prefork_recovery(
                     )
                 )
                 assert final is not None and final.active_no == len(rows) == (2 if phase == "late" else 1)
+                assert final.cards == reading.cards and final.question == reading.question
+                saved_journal = await reader.get(TarotJournal, reading.id)
+                assert saved_journal is not None and saved_journal.revision == journal.revision
                 ready = phase in {"before", "late"}
                 assert final.state == rows[-1].state == ("ready" if ready else "failed")
                 assert final.body == ("Celery fixture" if ready else None)
                 if phase != "before":
                     assert rows[0].error_code == "outcome_unknown" and rows[0].dispatch_at == original.dispatch_at
                 assert sends() == initial + (["send"] if ready else [])
+            for output in (log, tmp_path / "beat.log"):
+                content = output.read_text(errors="replace")
+                assert "private-question-s10-7f6d" not in content
+                assert "private-snapshot-s10-913c" not in content
+                assert not any(f'"{key}":' in content for key in reading.natal)
     except TimeoutError:
         pytest.fail(log.read_text(errors="replace")[-3000:])
     finally:

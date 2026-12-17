@@ -785,6 +785,9 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
         ("transport", [202, 429]),
         ("unknown", [202, 429]),
         ("corrupt", [202, 429]),
+        ("disabled", [202, 429]),
+        ("missing-version", [202, 429]),
+        ("changed-model", [202, 429]),
         ("celery", [202, 429]),
         ("celery-pre", [202, 429]),
         ("celery-post", [202, 429]),
@@ -938,6 +941,44 @@ async def test_atomic_admission_and_replay(
         attempt_id = await s.scalar(select(TarotAttempt.id).where(TarotAttempt.reading_id == id_))
         assert attempt_id is not None and s.bind is not None
         sessions = async_sessionmaker(s.bind, expire_on_commit=False)
+        if mode in {"disabled", "missing-version", "changed-model"}:
+            if mode == "disabled":
+                monkeypatch.setattr(settings, "LLM_ENABLED", False)
+            elif mode == "changed-model":
+                monkeypatch.setattr(settings, "LLM_MODEL", "different-model")
+            else:
+                async with sessions.begin() as writer:
+                    pinned = await writer.get(TarotReading, id_)
+                    assert pinned is not None
+                    pinned.prompt_version = "unknown-version"
+            with respx.mock(assert_all_called=False) as mock:
+                route = mock.post(ENDPOINTS["deepseek"]).respond(500)
+                await interpret(sessions, attempt_id)
+                await interpret(sessions, attempt_id)
+                assert route.call_count == 0
+            async with sessions() as reader:
+                stopped = await reader.get(TarotAttempt, attempt_id)
+                assert stopped is not None and stopped.dispatch_at is None and stopped.usage is None
+                assert stopped.state == ("queued" if mode == "disabled" else "failed")
+                assert stopped.error_code == (None if mode == "disabled" else "source_unavailable")
+            unchanged = (await a.get(f"{BASE}/readings/{id_}")).json()
+            assert unchanged["body"] is None and unchanged["cards"] == body["cards"] and unchanged["attempt"] == 1
+            if mode != "disabled":
+                check_time = repository.clock
+
+                async def after_wait(db: AsyncSession) -> datetime:
+                    return await check_time(db) + timedelta(days=1)
+
+                monkeypatch.setattr(repository, "clock", after_wait)
+                rejected = await a.post(
+                    f"{BASE}/readings/{id_}/retry",
+                    json={"expected_attempt": 1},
+                    headers={"Idempotency-Key": str(uuid4())},
+                )
+                assert rejected.status_code == 503 and rejected.json()["detail"]["code"] == "generation_unavailable"
+            await s.execute(delete(User).where(User.id == owner))
+            await s.commit()
+            return
         if mode.startswith("celery"):
             if mode != "celery":
                 interrupted = await claim(sessions, attempt_id)

@@ -12,9 +12,13 @@ from unittest.mock import patch
 
 import httpx
 import respx
+from sqlalchemy import event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
 
 from app.modules.tarot import worker
+from app.modules.tarot.models import TarotReading
 from workers.celery_app import app
 
 
@@ -28,6 +32,15 @@ def _interrupt(path: Path, phase: str) -> None:
 
 
 def _install_fault(path: Path, phase: str) -> None:
+    if phase == "rollback":
+        # Fail after the UPDATE reaches PostgreSQL but before the result commits.
+        def fail_publication(session: Session, _flush_context: object) -> None:
+            if any(isinstance(row, TarotReading) and row.state == "ready" for row in session.dirty):
+                (path / phase).touch()
+                raise SQLAlchemyError("private-snapshot-s10-913c")
+
+        event.listen(Session, "after_flush", fail_publication)
+
     mark = worker.mark_dispatch
     settle = worker.settle
 

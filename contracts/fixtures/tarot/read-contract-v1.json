@@ -1,6 +1,37 @@
 {
   "create": { "question": "  Что я упускаю?\n", "spread": "single" },
   "daily": {},
+  "confirm": { "profile_id": "00000000-0000-4000-8000-000000000002" },
+  "confirmed": {
+    "profile_id": "00000000-0000-4000-8000-000000000002",
+    "status": "ready"
+  },
+  "daily_reading": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "kind": "daily",
+    "spread": "daily",
+    "question": null,
+    "day_msk": "2026-12-13",
+    "created_at": "2026-12-13T10:00:00+03:00",
+    "cards": [
+      {
+        "position": 1,
+        "label": "Карта дня",
+        "id": "M09",
+        "name": "Отшельник",
+        "reversed": true
+      }
+    ],
+    "state": "queued",
+    "attempt": 1,
+    "body": null,
+    "failure": null,
+    "journal": {
+      "revision": 1,
+      "note": null,
+      "favorite": false
+    }
+  },
   "retry": { "expected_attempt": 1 },
   "overview": {
     "generation_enabled": false,

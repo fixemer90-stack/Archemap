@@ -596,16 +596,17 @@ async def test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key(
         await db.commit()
         selected = {"profile_id": str(second_profile)}
 
-        async def submit_question(text: str) -> str:
+        async def submit_question(text: str, key: UUID) -> str:
             response = await a.post(
                 f"{BASE}/readings",
                 json={**selected, "spread": "single", "question": text},
-                headers={"Idempotency-Key": str(uuid4())},
+                headers={"Idempotency-Key": str(key)},
             )
             assert response.status_code == 202
             return str(response.json()["id"])
 
-        ordinary = await submit_question("Первый отдельный вопрос")
+        question_key = uuid4()
+        ordinary = await submit_question("Первый отдельный вопрос", question_key)
         reopened = await b.post(f"{BASE}/daily", json=selected, headers={"Idempotency-Key": str(uuid4())})
         assert reopened.status_code == 200 and reopened.json() == ready
         before = (await a.get(f"{BASE}/overview")).json()
@@ -616,7 +617,14 @@ async def test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key(
         assert overview["question_id"] is None
         assert await db.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 2
         assert (await a.post(f"{BASE}/daily", json={}, headers=keys[0])).json() == ready
-        today_question = await submit_question("Второй отдельный вопрос")
+        replay = await b.post(
+            f"{BASE}/readings",
+            json={**selected, "spread": "single", "question": "Первый отдельный вопрос"},
+            headers={"Idempotency-Key": str(question_key)},
+        )
+        assert replay.status_code == 200 and replay.json()["id"] == ordinary
+        assert replay.json()["day_msk"] == "2026-01-10"
+        today_question = await submit_question("Второй отдельный вопрос", uuid4())
         next_day = await b.post(f"{BASE}/daily", json=selected, headers=keys[2])
         assert next_day.status_code == 202
         new = next_day.json()
@@ -832,16 +840,24 @@ async def test_atomic_admission_and_replay(
             assert await s.get(TarotRequest, (owner, UUID(keys[0]))) is None
             monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", digest)
             original = service.admit
+            rolled_back: list[UUID] = []
 
             async def fail_after_flush(db: AsyncSession, *args: object) -> None:
                 reading, _ = await original(db, owner, UUID(keys[0]), schemas.Create.model_validate(bodies[0]))
                 assert reading[0].id and reading[2].id
+                rolled_back.append(reading[0].id)
                 raise SQLAlchemyError("synthetic failure after all inserts")
 
             with monkeypatch.context() as m:
                 m.setattr(service, "admit", fail_after_flush)
                 failed = await a.post(url, json=bodies[0], headers={"Idempotency-Key": keys[0]})
                 assert failed.status_code == 503 and failed.json()["detail"]["code"] == "storage_unavailable"
+            assert len(rolled_back) == 1
+            for child in (TarotJournal, TarotAttempt):
+                assert (
+                    await s.scalar(select(func.count()).select_from(child).where(child.reading_id == rolled_back[0]))
+                    == 0
+                )
             assert await s.get(TarotRequest, (owner, UUID(keys[0]))) is None
             assert (
                 await s.scalar(select(func.count()).select_from(TarotReading).where(TarotReading.user_id == owner)) == 0

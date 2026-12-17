@@ -55,6 +55,13 @@ async def api_sockets(tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPat
     await get_redis_client().aclose()
 
 
+@pytest.fixture(autouse=True)
+def beat_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Keep beat recovery independent of fast delivery and avoid stale messages
+    # reaching the shared smoke worker. Fast delivery has its own mounted tests.
+    monkeypatch.setattr("app.modules.tarot.dispatch.enqueue", lambda attempt_id: None)
+
+
 async def _verified(s: AsyncSession, user_id: UUID) -> None:
     account = await s.get(User, user_id)
     assert account is not None

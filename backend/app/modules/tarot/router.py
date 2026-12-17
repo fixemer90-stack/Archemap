@@ -17,7 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.dependencies import get_current_user, get_db
-from app.modules.tarot import context, journal, repository, retry, schemas, service
+from app.modules.tarot import context, dispatch, journal, repository, retry, schemas, service
 from app.modules.tarot.models import TarotAttempt, TarotJournal, TarotReading
 from app.modules.tarot.projection import NatalProjectionError
 
@@ -188,10 +188,13 @@ async def _admit(
     try:
         result, created = await service.admit(db, owner, key, payload)
         reading = _reading(*result)
+        attempt_id = result[2].id
         await db.commit()
     except Exception:
         await db.rollback()
         raise
+    if created:
+        dispatch.enqueue(attempt_id)
     response.status_code = 202 if created else 200
     return reading
 
@@ -230,10 +233,13 @@ async def retry_interpretation(
     try:
         result, created = await retry.retry_reading(db, owner, reading_id, key, payload.expected_attempt)
         reading = _reading(*result)
+        attempt_id = result[2].id
         await db.commit()
     except Exception:
         await db.rollback()
         raise
+    if created:
+        dispatch.enqueue(attempt_id)
     response.status_code = 202 if created else 200
     return reading
 

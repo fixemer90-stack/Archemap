@@ -44,7 +44,9 @@ ORIGIN = "http://localhost:3000"
 
 
 @pytest.fixture(autouse=True)
-async def api_sockets(tarot_session: AsyncSession) -> AsyncIterator[None]:
+async def api_sockets(tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    # Closing connections leaves the pool lock bound to the previous test loop.
+    monkeypatch.setattr("app.infrastructure.redis._client", None)
     assert tarot_session.bind is not None
     assert os.environ.get("E27_STORAGE_TEST_URL") == settings.DATABASE_URL
     assert settings.REDIS_URL.startswith("unix://") and "/e27-" in settings.REDIS_URL
@@ -428,6 +430,50 @@ async def test_registered_source_is_reused_but_stale_partial_recompute_is_not(
     patch_schema = app.openapi()["components"]["schemas"]["JournalPatch"]
     assert patch_schema["properties"]["favorite"]["type"] == "boolean"
     assert {tuple(choice["required"]) for choice in patch_schema["anyOf"]} == {("note",), ("favorite",)}
+
+
+async def test_missing_profile_preserves_both_slots(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db = tarot_session
+    owner = await _owner(db)
+    await _verified(db, owner)
+    await db.commit()
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "TAROT_ENABLED", True)
+    monkeypatch.setattr(settings, "TAROT_GENERATION_ENABLED", True)
+    monkeypatch.setattr(settings, "LLM_ENABLED", True)
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "deepseek")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "synthetic-not-used")
+    monkeypatch.setattr(settings, "LLM_MODEL", "fixture-model")
+    monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", digest)
+    auth = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+    requests = [
+        (f"{BASE}/readings", {"question": "First question", "spread": "single"}, str(uuid4())),
+        (f"{BASE}/daily", {}, str(uuid4())),
+    ]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=auth) as client:
+        with respx.mock(assert_all_called=False) as mock:
+            provider = mock.post(ENDPOINTS["deepseek"]).respond(500)
+            for url, body, key in requests:
+                denied = await client.post(url, json=body, headers={"Idempotency-Key": key})
+                assert denied.status_code == 409
+                assert denied.json()["detail"]["code"] == "profile_required"
+                assert denied.json()["detail"]["action"] == "complete"
+            assert provider.call_count == 0
+        overview = (await client.get(f"{BASE}/overview")).json()
+        assert overview["daily_id"] is None and overview["question_id"] is None
+        for model in (TarotReading, TarotRequest, TarotContext):
+            assert await db.scalar(select(func.count()).select_from(model).where(model.user_id == owner)) == 0
+        await _profile(db, owner)
+        await db.commit()
+        for url, body, key in requests:
+            accepted = await client.post(url, json=body, headers={"Idempotency-Key": key})
+            assert accepted.status_code == 202
+        # Do not let the later Celery smoke worker pick up these queued fixtures.
+        await db.execute(delete(User).where(User.id == owner))
+        await db.commit()
 
 
 async def test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key(
@@ -978,6 +1024,17 @@ async def test_atomic_admission_and_replay(
                     headers={"Idempotency-Key": str(uuid4())},
                 )
                 assert refused_ready.status_code == 409 and refused_ready.json()["detail"]["code"] == "retry_conflict"
+                assert (await a.get(f"{BASE}/overview")).json()["question_id"] is None
+                today = await b.post(
+                    f"{BASE}/readings",
+                    json={"question": "A different question today", "spread": "single"},
+                    headers={"Idempotency-Key": str(uuid4())},
+                )
+                assert today.status_code == 202 and today.json()["id"] != str(id_)
+                assert today.json()["day_msk"] != body["day_msk"]
+                assert (await a.get(f"{BASE}/overview")).json()["question_id"] == today.json()["id"]
+                async with sessions.begin() as writer:
+                    await writer.execute(delete(User).where(User.id == owner))
             return
         async with sessions() as fence:
             await fence.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE"), {"id": owner})

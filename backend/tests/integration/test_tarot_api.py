@@ -690,6 +690,18 @@ async def test_exact_repeat_is_owner_scoped_and_checked_before_daily_limit(
                 )
             ).status_code == 200
         body: dict[str, object] = {"question": recent.question, "spread": "relationship"}
+        # An unusable projection must be reported before a repeat confirmation.
+        from unittest.mock import AsyncMock
+
+        from app.modules.tarot import context
+        from app.modules.tarot.projection import NatalProjectionError
+
+        with monkeypatch.context() as m:
+            m.setattr(context, "resolved_context", AsyncMock(return_value=None))
+            m.setattr(context, "rebuild_context", AsyncMock(side_effect=NatalProjectionError))
+            unavailable = await submit(body)
+            assert unavailable.status_code == 409
+            assert unavailable.json()["detail"]["code"] == "profile_required"
         warning = {"detail": {"code": "repeat_question", "previous_id": str(recent.id)}}
         for unconfirmed in (body, {**body, "repeat_of": str(uuid4())}):
             response = await submit(unconfirmed)

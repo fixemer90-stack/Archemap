@@ -207,6 +207,15 @@ async def _admit_slot(
     if recover and current is None:
         raise AdmissionError(503, "storage_unavailable")
     profile = await _required_profile(db, owner, payload.profile_id)
+    natal = await context.resolved_context(db, profile)
+    if natal is None:
+        try:
+            natal = await context.rebuild_context(db, profile)
+        except NatalProjectionError:
+            raise AdmissionError(409, "profile_required", action="complete", profile_id=profile.id) from None
+        except context.ContextUnavailableError:
+            raise AdmissionError(503, "generation_unavailable") from None
+
     question = payload.question if isinstance(payload, schemas.Create) else None
     spread = payload.spread if isinstance(payload, schemas.Create) else "daily"
     question_digest = (
@@ -218,15 +227,6 @@ async def _admit_slot(
         raise AdmissionError(429, "daily_limit", resets_at=resets_at(day), reading_id=current.id)
     if not generation_enabled():
         raise AdmissionError(503, "generation_unavailable")
-
-    natal = await context.resolved_context(db, profile)
-    if natal is None:
-        try:
-            natal = await context.rebuild_context(db, profile)
-        except NatalProjectionError:
-            raise AdmissionError(409, "profile_required", action="complete", profile_id=profile.id) from None
-        except context.ContextUnavailableError:
-            raise AdmissionError(503, "generation_unavailable") from None
 
     reading_id, guide_digest = uuid4(), settings.TAROT_GUIDEBOOK_RESOURCE_SHA256
     cards = draw(reading_id, spread)

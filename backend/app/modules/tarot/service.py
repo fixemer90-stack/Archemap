@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -121,18 +122,66 @@ async def admit(
 ) -> tuple[tuple[TarotReading, TarotJournal, TarotAttempt], bool]:
     kind = "question" if isinstance(payload, schemas.Create) else "daily"
     fingerprint = sha256(canonical_json_bytes({"operation": kind, "input": payload.model_dump(mode="json")})).digest()
+    await _lock_owner(db, owner)
+    replay = await _replay(db, owner, key, kind, fingerprint)
+    if replay is not None:
+        return replay, False
+    now = await repository.clock(db)
+    try:
+        result = await _admit_slot(db, owner, key, payload, kind, fingerprint, now)
+        await db.flush()
+        return result
+    except IntegrityError as exc:
+        # asyncpg exposes constraint diagnostics on the original driver exception.
+        cause = exc.orig.__cause__ if exc.orig is not None else None
+        constraint = getattr(cause, "constraint_name", None)
+        if getattr(cause, "sqlstate", None) != "23505" or constraint not in {
+            "uq_tarot_readings_daily_slot",
+            "tarot_requests_pkey",
+        }:
+            raise
+        await db.rollback()
+        await _lock_owner(db, owner)
+        replay = await _replay(db, owner, key, kind, fingerprint)
+        if replay is not None:
+            return replay, False
+        if constraint != "uq_tarot_readings_daily_slot":
+            raise
+        # Never redraw, cross midnight or consume a second slot during recovery.
+        return await _admit_slot(db, owner, key, payload, kind, fingerprint, now, recover=True)
+
+
+async def _lock_owner(db: AsyncSession, owner: UUID) -> None:
     locked = await db.scalar(
         select(User.id).where(User.id == owner, User.is_active, User.is_verified).with_for_update()
     )
     if locked is None:
         raise AdmissionError(401, "not_authenticated")
+
+
+async def _replay(
+    db: AsyncSession, owner: UUID, key: UUID, kind: str, fingerprint: bytes
+) -> tuple[TarotReading, TarotJournal, TarotAttempt] | None:
     request = await db.get(TarotRequest, (owner, key))
     if request is not None:
         if request.operation != kind or request.payload_digest != fingerprint:
             raise AdmissionError(409, "key_conflict")
-        return await _existing(db, owner, request.reading_id), False
+        return await _existing(db, owner, request.reading_id)
 
-    now = await repository.clock(db)
+    return None
+
+
+async def _admit_slot(
+    db: AsyncSession,
+    owner: UUID,
+    key: UUID,
+    payload: schemas.Create | schemas.Daily,
+    kind: str,
+    fingerprint: bytes,
+    now: datetime,
+    *,
+    recover: bool = False,
+) -> tuple[tuple[TarotReading, TarotJournal, TarotAttempt], bool]:
     day = now.astimezone(MSK).date()
     current = await db.scalar(
         select(TarotReading).where(
@@ -155,6 +204,8 @@ async def admit(
         )
         return await _existing(db, owner, current.id), False
 
+    if recover and current is None:
+        raise AdmissionError(503, "storage_unavailable")
     profile = await _required_profile(db, owner, payload.profile_id)
     question = payload.question if isinstance(payload, schemas.Create) else None
     spread = payload.spread if isinstance(payload, schemas.Create) else "daily"
@@ -236,5 +287,4 @@ async def admit(
             ),
         ]
     )
-    await db.flush()
     return (reading, journal, attempt), True

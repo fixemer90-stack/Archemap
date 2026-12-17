@@ -437,6 +437,8 @@ async def test_missing_profile_preserves_both_slots(
 ) -> None:
     db = tarot_session
     owner = await _owner(db)
+    other = await _owner(db)
+    foreign = await _profile(db, other)
     await _verified(db, owner)
     await db.commit()
     digest, _ = _build(tmp_path, "synthetic")
@@ -457,6 +459,10 @@ async def test_missing_profile_preserves_both_slots(
         with respx.mock(assert_all_called=False) as mock:
             provider = mock.post(ENDPOINTS["deepseek"]).respond(500)
             for url, body, key in requests:
+                forbidden = await client.post(
+                    url, json={**body, "profile_id": str(foreign)}, headers={"Idempotency-Key": key}
+                )
+                assert forbidden.status_code == 404
                 denied = await client.post(url, json=body, headers={"Idempotency-Key": key})
                 assert denied.status_code == 409
                 assert denied.json()["detail"]["code"] == "profile_required"
@@ -472,8 +478,62 @@ async def test_missing_profile_preserves_both_slots(
             accepted = await client.post(url, json=body, headers={"Idempotency-Key": key})
             assert accepted.status_code == 202
         # Do not let the later Celery smoke worker pick up these queued fixtures.
-        await db.execute(delete(User).where(User.id == owner))
+        await db.execute(delete(User).where(User.id.in_((owner, other))))
         await db.commit()
+
+
+@pytest.mark.parametrize("kind", ["daily", "question"])
+async def test_unique_slot_rereads_winner_without_another_draw(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    from unittest.mock import DEFAULT, AsyncMock, Mock
+
+    db = tarot_session
+    owner = await _owner(db)
+    await _verified(db, owner)
+    await _profile(db, owner)
+    winner = _reading(owner, kind=kind)
+    await _graph(db, winner)
+    winner_id = winner.id
+    now = datetime.combine(winner.day_msk, datetime.min.time(), tzinfo=service.MSK)
+    await db.commit()
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", digest)
+    monkeypatch.setattr(service, "generation_enabled", lambda: True)
+    clock = AsyncMock(side_effect=[now])
+    monkeypatch.setattr(repository, "clock", clock)
+    draw_once = Mock(wraps=draw)
+    monkeypatch.setattr(service, "draw", draw_once)
+    # Hide the first slot lookup only. PostgreSQL still enforces the real unique index.
+    missed = False
+
+    def stale_lookup(statement: object, **kwargs: object) -> object:
+        nonlocal missed
+        if not missed and "tarot_readings.day_msk =" in str(statement):
+            missed = True
+            return None
+        return DEFAULT
+
+    monkeypatch.setattr(db, "scalar", AsyncMock(wraps=db.scalar, side_effect=stale_lookup))
+    key = uuid4()
+    if kind == "daily":
+        result, created = await service.admit(db, owner, key, schemas.Daily())
+        assert not created and result[0].id == winner_id
+        await db.commit()
+        binding = await db.get(TarotRequest, (owner, key))
+        assert binding is not None and binding.reading_id == winner_id
+    else:
+        with pytest.raises(service.AdmissionError) as error:
+            await service.admit(db, owner, key, schemas.Create(question="Different", spread="single"))
+        assert error.value.detail.code == "daily_limit"
+        await db.rollback()
+        assert await db.get(TarotRequest, (owner, key)) is None
+    assert missed
+    draw_once.assert_called_once()
+    clock.assert_awaited_once()
+    await db.execute(delete(User).where(User.id == owner))
+    await db.commit()
 
 
 async def test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key(

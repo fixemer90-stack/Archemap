@@ -238,6 +238,7 @@ async def _admit_slot(
             natal=natal,
             guidebook_version=GUIDEBOOK_VERSION,
             resource_sha256=guide_digest,
+            prompt_version=PROMPT_VERSION,
         )
     except (GuidebookUnavailableError, TarotPromptError):
         raise AdmissionError(503, "generation_unavailable") from None

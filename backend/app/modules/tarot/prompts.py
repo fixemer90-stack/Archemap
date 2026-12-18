@@ -10,8 +10,8 @@ from app.modules.tarot.draw import SPREADS
 from app.modules.tarot.guidebook import guide_for
 from app.modules.tarot.projection import project_natal
 
-PROMPT_VERSION = "tarot-text-v3"
-_SUPPORTED_VERSIONS = frozenset({"tarot-text-v2", PROMPT_VERSION})
+PROMPT_VERSION = "tarot-text-v4"
+_SUPPORTED_VERSIONS = frozenset({"tarot-text-v2", "tarot-text-v3", PROMPT_VERSION})
 _RESOURCES = Path(__file__).parent / "resources"
 
 

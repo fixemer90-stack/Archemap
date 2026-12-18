@@ -31,7 +31,7 @@ test("keyboard draw announces three saved cards before delayed interpretation an
     journal: { revision: 1, note: null, favorite: false },
   };
   const wait = "Оцениваем расклад и готовим ответ.";
-  const body = "Начните с небольшого шага.";
+  const body = `Начните с небольшого шага.\n\n${"Присмотритесь к тому, что меняется. ".repeat(300)}Конец трактовки.`;
   let posts = 0,
     reads = 0,
     started = 0;

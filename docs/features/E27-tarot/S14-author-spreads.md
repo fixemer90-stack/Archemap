@@ -8,6 +8,8 @@
 
 **Зависимости и границы.** После согласования каждой схемы отдельно. Наличие трёх позиций у «Света и тени» само по себе не включает эту схему в первую версию.
 
+На `57eb1d5` в `question-form.tsx` и `QuestionSpread` (`schemas.py`) доступны только `single`, `situation`, `relationship`; `daily` — отдельная карта дня. `test_unknown_spread_fails_before_deck_selection` проверяет отказ до выбора карт, но не HTTP 422 и сохранность слота.
+
 ## Файлы
 
 - Будущие изменения: `backend/app/modules/tarot/{deck,schemas,prompts,models}.py`, новая ревизия `backend/alembic/versions/`, `frontend/src/components/tarot/{question-form,card-list}.tsx`.

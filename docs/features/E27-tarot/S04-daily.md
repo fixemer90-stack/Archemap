@@ -37,6 +37,10 @@ T04-retry: `python -m pytest -q tests/integration/test_tarot_daily_retry.py` и�
 
 Это приёмка S04, не подтверждение нового production-релиза и не закрытие S11.
 
+## Сверка с кодом и тестами · `57eb1d5`
+
+В `daily-card.tsx` (`84b7bcd`) таймер рассчитывается по серверному времени. `e27-daily.spec.ts` проверяет обновление без POST и сохранение вчерашнего URL. На сервере `test_daily_moscow_midnight_preserves_yesterday_and_replays_its_key` проверяет границу суток и старый ключ, `test_daily_failure_retry_keeps_card_and_counts` — сохранность карты и число попыток после сбоя.
+
 ## Критерии приёмки
 
 - [x] Загрузка главной и смена даты не вызывают модель. «Открыть карту дня» создаёт персональный результат только по действию пользователя.

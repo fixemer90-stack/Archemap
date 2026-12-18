@@ -52,7 +52,7 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
           className={`${control} justify-self-start`}
           onClick={refresh}
         >
-          Повторить загрузку
+          Проверить ещё раз
         </button>
       )}
 
@@ -161,7 +161,7 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
                   ))}
                 </p>
               )}
-              {reading.state === "failed" ? (
+              {reading.state === "failed" && !error && (
                 <InterpretationRetry
                   key={reading.attempt}
                   reading={reading}
@@ -169,14 +169,15 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
                   accept={accept}
                   refresh={refresh}
                 />
-              ) : (
+              )}
+              {error && (
                 <button
                   type="button"
                   className={`${control} justify-self-start`}
                   disabled={loading}
                   onClick={refresh}
                 >
-                  Обновить статус
+                  Проверить ещё раз
                 </button>
               )}
             </section>

@@ -133,14 +133,6 @@ export function InterpretationRetry({
               ? "Повторить запрос трактовки"
               : "Получить трактовку повторно"}
         </button>
-        <button
-          type="button"
-          className={control}
-          disabled={loading || busy}
-          onClick={refresh}
-        >
-          Обновить статус
-        </button>
       </div>
     </>
   );

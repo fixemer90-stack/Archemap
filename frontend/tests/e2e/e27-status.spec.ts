@@ -45,8 +45,11 @@ test("daily quips rotate once per poll without repeats or layout shifts", async 
     page.locator('[aria-live] [data-testid="tarot-quip"]'),
   ).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  const button = page.getByRole("button", { name: "Обновить статус" });
-  await expect(button).toBeEnabled();
+  await expect(
+    page
+      .getByRole("region", { name: "Состояние трактовки" })
+      .getByRole("button"),
+  ).toHaveCount(0);
   await page.clock.pauseAt(
     new Date(await page.evaluate(() => Date.now() + 1000)),
   );
@@ -100,7 +103,9 @@ test("a failed status GET keeps the cards and manual recovery is read-only", asy
   await expect(page.getByText("Шут", { exact: true })).toBeVisible();
   await expect(page.getByTestId("tarot-quip")).toHaveCount(0);
   phase = "ready";
-  await page.getByRole("button", { name: "Обновить статус" }).click();
+  const check = page.getByRole("button", { name: "Проверить ещё раз" });
+  await check.click();
+  await expect(check).toHaveCount(0);
   await expect(
     page.getByText("Восстановлено чтением.", { exact: true }),
   ).toBeVisible();
@@ -211,6 +216,9 @@ test("failed interpretation waits for retry time and replays a lost retry with t
     name: "Получить трактовку повторно",
   });
   await expect(retry).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: /Обновить статус|Проверить ещё раз/ }),
+  ).toHaveCount(0);
   expect(writes).toEqual([]);
   await page.clock.fastForward(61_000);
   await expect(page.getByTestId("tarot-quip")).toHaveCount(0);

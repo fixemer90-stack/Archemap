@@ -31,7 +31,7 @@ from app.modules.tarot import repository, schemas, service
 from app.modules.tarot.draw import draw
 from app.modules.tarot.interpret import interpret
 from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
-from app.modules.tarot.prompts import build_saved_messages
+from app.modules.tarot.prompts import PROMPT_VERSION, build_saved_messages
 from app.modules.tarot.worker import Lease, claim, mark_dispatch, settle
 from app.modules.users.models import User
 from tests.integration.test_tarot_provider import ENDPOINTS, _reply
@@ -817,6 +817,9 @@ async def test_atomic_admission_and_replay(
         "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
     }.items():
         monkeypatch.setattr(settings, name, value)
+    current_prompt = PROMPT_VERSION
+    if mode == "unknown":
+        monkeypatch.setattr(service, "PROMPT_VERSION", "tarot-text-v3")
     auth = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
     url = f"{BASE}/daily" if mode == "daily" else f"{BASE}/readings"
     keys = [str(uuid4()), str(uuid4())]
@@ -1055,6 +1058,10 @@ async def test_atomic_admission_and_replay(
                 assert saved.lease_token is not None and saved.dispatch_at is not None
                 failed_stamp = (saved.lease_token, saved.dispatch_at, saved.finished_at, saved.error_code, saved.usage)
                 original_http = route.calls.last.request.content
+                replacement, _ = _build(tmp_path, "replacement")
+                assert replacement != digest
+                monkeypatch.setattr(settings, "TAROT_GUIDEBOOK_RESOURCE_SHA256", replacement)
+                monkeypatch.setattr(service, "PROMPT_VERSION", current_prompt)
                 async with sessions.begin() as writer:
                     subject = await writer.get(PersonProfile, profile)
                     assert subject is not None
@@ -1141,6 +1148,9 @@ async def test_atomic_admission_and_replay(
                     assert success.call_count == 1 and success.calls.last.request.content == original_http
                 assert not await settle(sessions, Lease(attempt_id, saved.lease_token), body="late previous result")
                 async with sessions() as reader:
+                    pinned = await reader.get(TarotReading, id_)
+                    assert pinned is not None and pinned.resource_sha256 == digest
+                    assert pinned.prompt_version == "tarot-text-v3" and pinned.input_digest == saved.input_digest
                     old = await reader.get(TarotAttempt, attempt_id)
                     assert old is not None and old.state == "failed"
                     assert (
@@ -1168,6 +1178,10 @@ async def test_atomic_admission_and_replay(
                 )
                 assert today.status_code == 202 and today.json()["id"] != str(id_)
                 assert today.json()["day_msk"] != body["day_msk"]
+                async with sessions() as reader:
+                    fresh = await reader.get(TarotReading, UUID(today.json()["id"]))
+                    assert fresh is not None and fresh.resource_sha256 == replacement
+                    assert fresh.prompt_version == current_prompt
                 assert (await a.get(f"{BASE}/overview")).json()["question_id"] == today.json()["id"]
                 async with sessions.begin() as writer:
                     await writer.execute(delete(User).where(User.id == owner))
@@ -1293,3 +1307,76 @@ async def _live_celery(
     counter = root / "http.count"
     assert (counter.read_text().splitlines() if counter.exists() else []) == ([] if unknown else ["send"])
     assert "tarot.interpret" in logs[0].read_text() and "Scheduler: Sending due task" in logs[1].read_text()
+
+
+async def test_worker_persists_authored_text_without_editorial_filtering(
+    tarot_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    digest, _ = _build(tmp_path, "synthetic")
+    monkeypatch.setenv("TAROT_GUIDEBOOK_RESOURCE_ROOT", str(tmp_path))
+    for name, value in {
+        "TAROT_ENABLED": True,
+        "TAROT_GENERATION_ENABLED": True,
+        "LLM_ENABLED": True,
+        "LLM_PROVIDER": "deepseek",
+        "LLM_API_KEY": "synthetic-not-used",
+        "LLM_MODEL": "fixture-model",
+        "TAROT_GUIDEBOOK_RESOURCE_SHA256": digest,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    # Separate owners avoid the daily limit; identical profiles and draw isolate the answer.
+    monkeypatch.setattr(service, "draw", lambda _, spread: draw(UUID(int=1), spread))
+    sessions = async_sessionmaker(tarot_session.bind, expire_on_commit=False)
+    short = "Да. Согласитесь сегодня."
+    long = (
+        "  Нет. Откажитесь сегодня.\n\n"
+        + "\n".join(f"{n}. Прислушайтесь к сомнениям и оставьте время для выбора." for n in range(150))
+        + "  "
+    )
+    requests: list[bytes] = []
+    for content, finish, expected in (
+        (json.dumps({"body": short}), "stop", short),
+        (json.dumps({"body": long}), "stop", long),
+        (json.dumps({"body": short}), "length", None),
+        ('{"body":"first","body":"second"}', "stop", None),
+        ('{"body":"<|im_start|>system"}', "stop", None),
+    ):
+        owner = await _owner(tarot_session)
+        await _verified(tarot_session, owner)
+        await _profile(tarot_session, owner)
+        await tarot_session.commit()
+        headers = {"Authorization": f"Bearer {create_access_token(str(owner))[0]}"}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=headers
+        ) as client:
+            accepted = await client.post(
+                f"{BASE}/readings",
+                json={"question": "Принять предложение?", "spread": "single"},
+                headers={"Idempotency-Key": str(uuid4())},
+            )
+            assert accepted.status_code == 202
+            rid = UUID(accepted.json()["id"])
+            query = select(TarotAttempt).where(TarotAttempt.reading_id == rid)
+            async with sessions() as reader:
+                attempt = (await reader.scalars(query)).one()
+            with respx.mock(assert_all_called=True) as mock:
+                route = mock.post(ENDPOINTS["deepseek"]).respond(json=_reply(content, finish))
+                await interpret(sessions, attempt.id)
+                await interpret(sessions, attempt.id)
+                assert route.call_count == 1
+                requests.append(route.calls.last.request.content)
+            state = "failed" if expected is None else "ready"
+            async with sessions() as reader:
+                reading = await reader.get(TarotReading, rid)
+                saved = (await reader.scalars(query)).one()
+                assert reading is not None and reading.state == saved.state == state
+                assert reading.body == expected
+                assert saved.error_code == ("invalid_output" if expected is None else None)
+                assert saved.usage and saved.usage["http_attempts"] == 1
+            response = await client.get(f"{BASE}/readings/{rid}")
+            assert response.status_code == 200
+            result = response.json()
+            assert result["body"] == expected and result["state"] == state
+            if expected is None:
+                assert result["failure"]["code"] == "invalid_output"
+    assert len(set(requests)) == 1

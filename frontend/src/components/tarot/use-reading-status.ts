@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { shuffleQuips } from "./loading-quips";
 import { ApiError } from "@/lib/api-client";
 import { getTarotReading, type TarotReading } from "@/lib/tarot";
 import {
@@ -15,6 +16,10 @@ function pending(reading: TarotReading | null) {
 export function useReadingStatus(accountId: string, id: string) {
   const [reading, setReading] = useState(() => peekTarotReading(accountId, id));
   const current = useRef(reading);
+  const [initialDeck] = useState(() =>
+    pending(reading) ? shuffleQuips() : [],
+  );
+  const [quip, setQuip] = useState(initialDeck[0]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const controller = useRef<{
@@ -23,6 +28,7 @@ export function useReadingStatus(accountId: string, id: string) {
   } | null>(null);
 
   useEffect(() => {
+    let deck = initialDeck;
     let mounted = true;
     let busy = false;
     let broken = false;
@@ -34,7 +40,13 @@ export function useReadingStatus(accountId: string, id: string) {
     function apply(result: TarotReading) {
       if (result.id !== id || result.attempt < (current.current?.attempt ?? 0))
         return;
-      if (result.attempt !== current.current?.attempt) start = Date.now();
+      const newAttempt = result.attempt !== current.current?.attempt;
+      if (newAttempt) start = Date.now();
+      if (pending(result) && (newAttempt || visible())) {
+        if (newAttempt || !deck.length) deck = shuffleQuips();
+        else deck = deck.length === 1 ? shuffleQuips(deck[0]) : deck.slice(1);
+        setQuip(deck[0]);
+      }
       current.current = result;
       setReading(result);
     }
@@ -123,10 +135,11 @@ export function useReadingStatus(accountId: string, id: string) {
       request?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [accountId, id]);
+  }, [accountId, id, initialDeck]);
 
   return {
     reading,
+    quip: pending(reading) && !error ? quip : null,
     error,
     loading,
     refresh: () => controller.current?.refresh(),

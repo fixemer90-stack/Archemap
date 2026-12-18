@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { tarotJournalHref } from "@/lib/tarot";
 import { useAuthStore } from "@/stores/auth-store";
 import { useReadingStatus } from "./use-reading-status";
+import { loadingQuips } from "./loading-quips";
 import { CardArtwork } from "./card-artwork";
 import { JournalEditor } from "./journal-editor";
 import { InterpretationRetry } from "./interpretation-retry";
@@ -34,7 +35,7 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
     const timer = window.setTimeout(() => setAnnounce(true), 150);
     return () => window.clearTimeout(timer);
   }, []);
-  const { reading, error, loading, refresh, accept } = useReadingStatus(
+  const { reading, quip, error, loading, refresh, accept } = useReadingStatus(
     accountId,
     id,
   );
@@ -143,6 +144,23 @@ function Reading({ id, accountId }: { id: string; accountId: string }) {
               className={`${panel} grid gap-3`}
               aria-label="Состояние трактовки"
             >
+              {quip && (
+                <p
+                  aria-hidden="true"
+                  data-testid="tarot-quip"
+                  className="grid min-w-0 text-base italic leading-relaxed [overflow-wrap:anywhere]"
+                >
+                  {/* Shared grid cell reserves the tallest wrapped line at any width. */}
+                  {loadingQuips.map((line) => (
+                    <span
+                      key={line}
+                      className={`col-start-1 row-start-1 ${line === quip ? "" : "invisible"}`}
+                    >
+                      {line}
+                    </span>
+                  ))}
+                </p>
+              )}
               {reading.state === "failed" ? (
                 <InterpretationRetry
                   key={reading.attempt}

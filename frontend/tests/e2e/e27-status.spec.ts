@@ -27,6 +27,54 @@ const reading = {
   failure: null,
 };
 
+test("daily quips rotate once per poll without repeats or layout shifts", async ({
+  page,
+}) => {
+  await mockE22Child(page);
+  let reads = 0;
+  await page.route(api, (route) => {
+    reads++;
+    return route.fulfill({ json: reading });
+  });
+  await page.clock.install();
+  await page.goto(url);
+  const quip = page.getByTestId("tarot-quip");
+  await expect(quip).toBeVisible({ timeout: 3500 });
+  await expect(quip).toHaveAttribute("aria-hidden", "true");
+  await expect(
+    page.locator('[aria-live] [data-testid="tarot-quip"]'),
+  ).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const button = page.getByRole("button", { name: "Обновить статус" });
+  await expect(button).toBeEnabled();
+  await page.clock.pauseAt(
+    new Date(await page.evaluate(() => Date.now() + 1000)),
+  );
+  const initial = reads;
+  const height = (await quip.boundingBox())!.height;
+  const lines = [await quip.innerText()];
+  for (let i = 1; i <= 13; i++) {
+    // Jump beyond 30s with one due tick, then verify the slower cadence.
+    if (i === 13) {
+      await page.clock.fastForward(2100);
+      expect(reads).toBe(initial + 12);
+    }
+    await page.clock.fastForward(i === 12 ? 31000 : i === 13 ? 3100 : 2100);
+    await expect.poll(() => quip.innerText()).not.toBe(lines[i - 1]);
+    expect(reads).toBe(initial + i);
+    expect((await quip.boundingBox())!.height).toBe(height);
+    expect(
+      await quip.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight,
+      ),
+    ).toBe(true);
+    lines.push(await quip.innerText());
+  }
+  expect(new Set(lines.slice(0, 12)).size).toBe(12);
+});
+
 test("a failed status GET keeps the cards and manual recovery is read-only", async ({
   page,
 }) => {
@@ -50,6 +98,7 @@ test("a failed status GET keeps the cards and manual recovery is read-only", asy
     page.getByText("Не удалось загрузить запись.", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Шут", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("tarot-quip")).toHaveCount(0);
   phase = "ready";
   await page.getByRole("button", { name: "Обновить статус" }).click();
   await expect(
@@ -92,6 +141,9 @@ test("status polls one request at a time, pauses while hidden and stops when rea
   await page.clock.install();
   await page.goto(url);
   await expect(page.getByText("Шут", { exact: true })).toBeVisible();
+  const quip = page.getByTestId("tarot-quip");
+  await expect(quip).toBeVisible();
+  const first = await quip.innerText();
   const initial = reads;
   phase = "held";
   try {
@@ -109,6 +161,7 @@ test("status polls one request at a time, pauses while hidden and stops when rea
   }
   await page.clock.fastForward(10_000);
   expect(reads).toBe(initial + 1);
+  expect(await quip.innerText()).toBe(first);
   phase = "ready";
   await page.evaluate(() =>
     document.dispatchEvent(
@@ -160,11 +213,13 @@ test("failed interpretation waits for retry time and replays a lost retry with t
   await expect(retry).toBeDisabled();
   expect(writes).toEqual([]);
   await page.clock.fastForward(61_000);
+  await expect(page.getByTestId("tarot-quip")).toHaveCount(0);
   await retry.click();
   await expect(page.getByText(/Связь прервалась/)).toBeVisible();
   await page
     .getByRole("button", { name: "Повторить запрос трактовки" })
     .click();
+  await expect(page.getByTestId("tarot-quip")).toBeVisible();
   await expect(
     page.getByText("Новая трактовка.", { exact: true }),
   ).toBeVisible();

@@ -89,6 +89,7 @@ test("keyboard draw announces three saved cards before delayed interpretation an
     .filter({ hasText: wait });
   try {
     await expect(items).toHaveCount(3);
+    await expect(page.getByTestId("tarot-quip")).toBeVisible();
     await expect(status).toBeVisible({ timeout: 3000 });
     for (const [i, c] of cards.entries()) {
       await expect(items.nth(i)).toContainText(`${c.position}. ${c.label}`);
@@ -117,6 +118,7 @@ test("keyboard draw announces three saved cards before delayed interpretation an
   await expect(answer).toBeVisible({ timeout: 20000 });
   await expect(page.locator("[data-t08=same]")).toHaveText("Трактовка готова.");
   await expect(page.getByText(wait)).toHaveCount(0);
+  await expect(page.getByTestId("tarot-quip")).toHaveCount(0);
   expect((await answer.boundingBox())!.y).toBeGreaterThan(
     (await items.last().boundingBox())!.y,
   );

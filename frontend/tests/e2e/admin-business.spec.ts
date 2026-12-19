@@ -12,11 +12,57 @@ import { expect, test } from "./support/test";
 
 const pagePath = "/admin/business";
 const overviewPath = "/api/v1/admin/business/overview";
+const tarotPath = "/api/v1/admin/business/tarot-health";
+const tarotSnapshot = {
+  as_of: observedOverview.as_of,
+  daily_created: 3,
+  question_created: 0,
+  ready_attempts: 2,
+  failed_attempts: 1,
+  unknown_outcomes: 1,
+  queued: 4,
+  overdue_queued: 2,
+  running: 0,
+  expired_leases: 0,
+};
 
 const metric = (page: Page, label: string) =>
   page.getByText(label, { exact: true }).locator("..").locator("dd");
 
 const widthMatrix = [320, 820, 1440];
+
+for (const width of widthMatrix) {
+  test(`tarot monitoring distinguishes observed zero from unavailable at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route(`**${overviewPath}`, (route) =>
+      route.fulfill({ json: observedOverview }),
+    );
+    let reads = 0;
+    await page.route(`**${tarotPath}`, (route) => {
+      reads++;
+      if (reads > 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: tarotSnapshot });
+    });
+    await page.goto(pagePath);
+    await expect(metric(page, "Карты дня за 24 ч")).toHaveText("3");
+    await expect(metric(page, "Расклады на вопрос за 24 ч")).toHaveText("0");
+    await expect(metric(page, "Из них ожидают больше 5 минут")).toHaveText("2");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    await page.getByRole("button", { name: "Обновить данные" }).click();
+    await expect(
+      page.getByText("Мониторинг Нейротаро недоступен."),
+    ).toBeVisible();
+    await expect(metric(page, "Карты дня за 24 ч")).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Платежи и возвраты" }),
+    ).toBeVisible();
+    expect(reads).toBe(2);
+  });
+}
 
 const productOverview = {
   ...observedOverview,
@@ -318,8 +364,11 @@ for (const theme of ["light", "dark"] as const) {
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       expect(request.method()).toBe("GET");
-      expect(new URL(request.url()).pathname).toBe(overviewPath);
-      await route.fulfill({ json: productOverview });
+      const path = new URL(request.url()).pathname;
+      expect([overviewPath, tarotPath]).toContain(path);
+      await route.fulfill({
+        json: path === tarotPath ? tarotSnapshot : productOverview,
+      });
     });
     await page.goto(pagePath);
     await expect(page.locator("html")).toHaveClass(
@@ -329,6 +378,7 @@ for (const theme of ["light", "dark"] as const) {
       page.getByText("Данные наблюдаются", { exact: true }),
     ).toBeVisible();
     await expect(metric(page, "Первые открытия отчётов")).toHaveText("4");
+    await expect(metric(page, "Карты дня за 24 ч")).toHaveText("3");
     await expect(metric(page, "Доля активации")).toHaveText(/37,5\s*%/);
     await expect(metric(page, "Способ неизвестен")).toHaveText("0");
     await expect(metric(page, "Тестовые платежи")).toHaveText("2");

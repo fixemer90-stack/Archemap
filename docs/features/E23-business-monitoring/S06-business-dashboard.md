@@ -14,7 +14,11 @@ Implementation task T06. Do not infer live readiness from code/tests. External o
 
 The report card shows accepted generation requests and recorded outcomes (ready, partial, failed), each counted by its own event time in the selected window. These are not outcomes linked to a cohort of requests in that window and do not establish delivery, opening, or reading. S04 does not expose those metrics, and [S09](./S09-cost-coverage-backfill.md) cost evidence is not wired into this overview.
 
+Карточка «Нейротаро» читает `GET /api/v1/admin/business/tarot-health`: только администратор, `no-store`, снимок PostgreSQL только для чтения. Карты дня и расклады на вопрос считаются по созданию сохранённой записи, исходы попыток — по завершению за последние 24 часа. Очередь и обработка показывают текущее состояние, включая очередь старше 5 минут и работу с просроченным или отсутствующим сроком обработки. Фильтр бизнес-дат на этот блок не влияет. Ноль означает отсутствие соответствующих сохранённых записей; отказ запроса показывает «недоступен» и не скрывает остальные показатели. В ответе нет вопросов, трактовок или идентификаторов. Это не счётчик открытий карты дня и не канал оповещений.
+
 ## Acceptance
+
+- [ ] После выкладки сверить снимок Нейротаро в панели и в API с PostgreSQL; повторить проверку `401`/`403`/`200 no-store` на целевой среде.
 
 - [ ] Добавить отдельный показатель «Открытия карты дня» по контракту [E27.S04.6](../E27-tarot/S04-daily.md#s046--счётчик-открытия-карты-дня-запланировано), с общим фильтром дат и без внешнего экспорта. Это дополнительный показатель использования продукта, не один из пяти этапов воронки. Сверить число на защищённом API и в панели; проверить отсутствие доступа у гостя и обычного аккаунта.
 

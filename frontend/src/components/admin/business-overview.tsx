@@ -6,7 +6,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/api-client";
 import {
   getAdminBusinessOverview,
+  getAdminTarotHealth,
   type AdminBusinessOverview,
+  type AdminTarotHealth,
   type BusinessDateRange,
 } from "@/lib/api/admin-business";
 import styles from "./business-overview.module.css";
@@ -106,6 +108,67 @@ function MetricGroup({
         ))}
       </dl>
     </section>
+  );
+}
+
+function TarotHealth() {
+  const [snapshot, setSnapshot] = useState<AdminTarotHealth | null | undefined>(
+    undefined,
+  );
+  const inFlight = useRef<Promise<AdminTarotHealth> | null>(null);
+  useEffect(() => {
+    let active = true;
+    inFlight.current ??= getAdminTarotHealth();
+    void inFlight.current.then(
+      (data) => {
+        if (active) setSnapshot(data);
+      },
+      () => {
+        if (active) setSnapshot(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!snapshot) {
+    return (
+      <section className={styles.card}>
+        <h2>Нейротаро</h2>
+        <p role="status" className={styles.muted}>
+          {snapshot === undefined
+            ? "Загружаем состояние Нейротаро…"
+            : "Мониторинг Нейротаро недоступен."}
+        </p>
+      </section>
+    );
+  }
+
+  const moscowTime = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <MetricGroup
+      title="Нейротаро"
+      note={`Последние 24 часа и очередь на ${moscowTime.format(new Date(snapshot.as_of))} (МСК). Фильтр дат не применяется. Учитываются сохранённые записи; повторные попытки считаются отдельно.`}
+      metrics={[
+        ["Карты дня за 24 ч", count(snapshot.daily_created)],
+        ["Расклады на вопрос за 24 ч", count(snapshot.question_created)],
+        ["Успешные попытки за 24 ч", count(snapshot.ready_attempts)],
+        ["Ошибки за 24 ч", count(snapshot.failed_attempts)],
+        ["Из них с неизвестным исходом", count(snapshot.unknown_outcomes)],
+        ["В очереди сейчас", count(snapshot.queued)],
+        ["Из них ожидают больше 5 минут", count(snapshot.overdue_queued)],
+        ["В обработке сейчас", count(snapshot.running)],
+        [
+          "Из них с истёкшим или отсутствующим сроком обработки",
+          count(snapshot.expired_leases),
+        ],
+      ]}
+    />
   );
 }
 
@@ -272,6 +335,7 @@ function OverviewDetails({
               ["Ошибки формирования", count(reports.failed)],
             ]}
           />
+          <TarotHealth />
         </div>
         <div className={styles.column}>
           <MetricGroup

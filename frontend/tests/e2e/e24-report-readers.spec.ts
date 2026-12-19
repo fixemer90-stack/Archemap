@@ -71,6 +71,7 @@ for (const width of widths) {
       await mockThemeMatrixApi(page);
       const report = structuredClone(v2ReadyReport);
       report.profile.birth_place = wideLabel;
+      report.infographic.calculation_layer.house_emphasis.bars[9].accent_weight = 5;
       await page.route("**/api/v1/astrotype-v2/reports/v2-report-1", (route) =>
         route.fulfill({ json: report }),
       );
@@ -109,6 +110,29 @@ for (const width of widths) {
         "height",
         "0px",
       );
+      const houseCards = page.locator(
+        '[data-v2-calculation-block="house_emphasis"]',
+      );
+      const houseNumber = houseCards
+        .getByText(/^10\s+дом$/)
+        .filter({ visible: true });
+      await expect(houseNumber).toBeVisible();
+      expect(
+        await houseNumber.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set(Array.from(range.getClientRects(), (rect) => rect.top))
+            .size;
+        }),
+      ).toBe(1);
+      if (width <= 360) {
+        const [label, description] = await houseNumber.evaluate((el) => [
+          el.getBoundingClientRect().toJSON(),
+          el.nextElementSibling!.getBoundingClientRect().toJSON(),
+        ]);
+        expect(description.top).toBeGreaterThanOrEqual(label.bottom);
+        expect(description.width).toBeCloseTo(label.width, 0);
+      }
       const values = page.getByText("Значения по домам", { exact: true });
       if (touch) await values.tap();
       else {

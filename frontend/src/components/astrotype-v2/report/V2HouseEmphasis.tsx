@@ -69,7 +69,7 @@ export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
   return (
     <section
       data-v2-calculation-block="house_emphasis"
-      className="w-full rounded-[22px] border border-border-default [background:var(--hero-background)] p-5 shadow-elevated"
+      className="w-full rounded-[22px] border border-border-default [background:var(--hero-background)] p-5 shadow-elevated [@media(max-width:360px)]:p-3.5"
     >
       <h3 className="mb-[14px] text-[21px] font-semibold leading-tight text-text-primary">
         Акцент домов
@@ -132,16 +132,16 @@ export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
         {topHouses.map((bar) => (
           <div
             key={bar.houseNumber}
-            className="grid min-h-[78px] min-w-0 grid-cols-[42px_minmax(0,1fr)] items-start gap-[10px] rounded-[13px] border border-border-default bg-surface-subtle p-[10px]"
+            className="grid min-h-[78px] min-w-0 grid-cols-[minmax(42px,max-content)_minmax(0,1fr)] items-start gap-[10px] rounded-[13px] border border-border-default bg-surface-subtle p-[10px] [@media(max-width:360px)]:grid-cols-1 [@media(max-width:360px)]:gap-1"
           >
-            <div className="font-extrabold text-accent-gold">
+            <div className="font-extrabold whitespace-nowrap text-accent-gold">
               {bar.houseNumber} дом
             </div>
             <div className="min-w-0">
-              <span className="block [overflow-wrap:anywhere] text-text-primary">
+              <span className="block wrap-break-word text-text-primary">
                 {HOUSE_META[bar.houseNumber]?.name ?? bar.sign}
               </span>
-              <span className="block [overflow-wrap:anywhere] text-[12px] leading-[1.5] text-text-secondary">
+              <span className="block text-[12px] leading-[1.5] wrap-break-word text-text-secondary">
                 {HOUSE_META[bar.houseNumber]?.description ?? `знак ${bar.sign}`}
               </span>
             </div>

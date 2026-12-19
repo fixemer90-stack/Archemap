@@ -27,14 +27,22 @@ const reading = {
   failure: null,
 };
 
-test("daily quips rotate once per poll without repeats or layout shifts", async ({
+test("daily quips stay readable for six seconds without slowing status polls", async ({
   page,
 }) => {
   await mockE22Child(page);
   let reads = 0;
+  let phase: "pending" | "ready" = "pending";
   await page.route(api, (route) => {
     reads++;
-    return route.fulfill({ json: reading });
+    return route.fulfill({
+      json: {
+        ...reading,
+        state: phase === "ready" ? "ready" : reading.state,
+        body: phase === "ready" ? "Ответ без задержки." : null,
+        cards: [{ ...reading.cards[0], name: `Карта ${reads}` }],
+      },
+    });
   });
   await page.clock.install();
   await page.goto(url);
@@ -56,15 +64,21 @@ test("daily quips rotate once per poll without repeats or layout shifts", async 
   const initial = reads;
   const height = (await quip.boundingBox())!.height;
   const lines = [await quip.innerText()];
-  for (let i = 1; i <= 13; i++) {
-    // Jump beyond 30s with one due tick, then verify the slower cadence.
-    if (i === 13) {
-      await page.clock.fastForward(2100);
-      expect(reads).toBe(initial + 12);
+  async function checkPoll(ms: number, rotates: boolean) {
+    const next = reads + 1;
+    await page.clock.fastForward(ms);
+    // The marker proves React has consumed the response before checking the phrase.
+    await expect(
+      page.getByText(`Карта ${next}`, { exact: true }),
+    ).toBeVisible();
+    expect(reads).toBe(next);
+    const line = await quip.innerText();
+    if (rotates) {
+      expect(line).not.toBe(lines.at(-1));
+      lines.push(line);
+    } else {
+      expect(line).toBe(lines.at(-1));
     }
-    await page.clock.fastForward(i === 12 ? 31000 : i === 13 ? 3100 : 2100);
-    await expect.poll(() => quip.innerText()).not.toBe(lines[i - 1]);
-    expect(reads).toBe(initial + i);
     expect((await quip.boundingBox())!.height).toBe(height);
     expect(
       await quip.evaluate(
@@ -73,9 +87,24 @@ test("daily quips rotate once per poll without repeats or layout shifts", async 
           el.scrollHeight <= el.clientHeight,
       ),
     ).toBe(true);
-    lines.push(await quip.innerText());
+  }
+  await checkPoll(2100, false);
+  await checkPoll(2100, false);
+  await checkPoll(2100, true);
+  await checkPoll(31_000, true);
+  await page.clock.fastForward(2100);
+  expect(reads).toBe(initial + 4);
+  while (lines.length < 13) {
+    await checkPoll(lines.length === 3 ? 3100 : 5100, false);
+    await checkPoll(5100, true);
   }
   expect(new Set(lines.slice(0, 12)).size).toBe(12);
+  phase = "ready";
+  const next = reads + 1;
+  await page.clock.fastForward(5100);
+  await expect(page.getByText("Ответ без задержки.")).toBeVisible();
+  await expect(quip).toHaveCount(0);
+  expect(reads).toBe(next);
 });
 
 test("a failed status GET keeps the cards and manual recovery is read-only", async ({

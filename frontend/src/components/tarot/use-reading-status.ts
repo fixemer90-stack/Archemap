@@ -9,6 +9,8 @@ import {
   peekTarotReading,
 } from "@/lib/tarot-transition";
 
+const MIN_QUIP_DISPLAY_MS = 6_000;
+
 function pending(reading: TarotReading | null) {
   return reading?.state === "queued" || reading?.state === "running";
 }
@@ -34,6 +36,7 @@ export function useReadingStatus(accountId: string, id: string) {
     let broken = false;
     let visibleRefresh = false;
     let start = Date.now();
+    let lastQuipAt = deck.length ? performance.now() : -Infinity;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
     const visible = () => document.visibilityState === "visible";
@@ -42,9 +45,14 @@ export function useReadingStatus(accountId: string, id: string) {
         return;
       const newAttempt = result.attempt !== current.current?.attempt;
       if (newAttempt) start = Date.now();
-      if (pending(result) && (newAttempt || visible())) {
+      const now = performance.now();
+      if (
+        pending(result) &&
+        (newAttempt || (visible() && now - lastQuipAt >= MIN_QUIP_DISPLAY_MS))
+      ) {
         if (newAttempt || !deck.length) deck = shuffleQuips();
         else deck = deck.length === 1 ? shuffleQuips(deck[0]) : deck.slice(1);
+        lastQuipAt = now;
         setQuip(deck[0]);
       }
       current.current = result;

@@ -90,6 +90,7 @@ Product report features:
 
 Cross-cutting frontend features:
 
+- `E2` — [Вход и регистрация](./E2-identity/FEATURE.md) ([SRS](../SRS/SRS-E2-identity-auth.md)); [S11 — фирменная кнопка Яндекс ID](./E2-identity/S11-yandex-id-button.md), запланирована.
 - `E21` — [Цельная светлая тема Astrotype](./E21-light-theme/FEATURE.md) ([SRS](../SRS/SRS-E21-light-theme.md))
 - `E24` — [Мобильная версия Astrotype: выравнивание и оптимизация](./E24-mobile-web-optimization/FEATURE.md) ([SRS](../SRS/SRS-E24-mobile-web-optimization.md)); закрыта в согласованном объёме, фронтенд `274e757` на проде.
 

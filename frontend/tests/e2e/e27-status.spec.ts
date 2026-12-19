@@ -94,11 +94,11 @@ test("daily quips stay readable for six seconds without slowing status polls", a
   await checkPoll(31_000, true);
   await page.clock.fastForward(2100);
   expect(reads).toBe(initial + 4);
-  while (lines.length < 13) {
+  while (lines.length < 23) {
     await checkPoll(lines.length === 3 ? 3100 : 5100, false);
     await checkPoll(5100, true);
   }
-  expect(new Set(lines.slice(0, 12)).size).toBe(12);
+  expect(new Set(lines.slice(0, 22)).size).toBe(22);
   phase = "ready";
   const next = reads + 1;
   await page.clock.fastForward(5100);

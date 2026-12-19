@@ -12,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.modules.analytics.tarot_health import read_tarot_health
 from app.modules.profiles.models import PersonProfile
 from app.modules.tarot.draw import draw
 from app.modules.tarot.models import TarotAttempt, TarotContext, TarotJournal, TarotReading, TarotRequest
@@ -110,6 +111,49 @@ def _request(row: TarotReading, *, owner: UUID | None = None) -> TarotRequest:
         accepted_no=1,
         payload_digest=INPUT,
     )
+
+
+async def test_tarot_health_recent_outcomes_and_current_backlog(tarot_session: AsyncSession) -> None:
+    as_of = TS - timedelta(days=100)
+    before = await read_tarot_health(tarot_session, as_of)
+    assert before.model_dump(exclude={"as_of"}) == dict.fromkeys(before.model_dump(exclude={"as_of"}), 0)
+    owner = await _owner(tarot_session)
+    fixtures = [
+        ("ready", "daily", timedelta(hours=24)),
+        ("failed", "question", timedelta(minutes=10)),
+        ("queued", "question", timedelta(days=2)),
+        ("running", "question", timedelta(minutes=1)),
+        ("failed", "question", timedelta(days=3)),
+        ("queued", "question", timedelta(0)),
+        ("queued", "question", timedelta(minutes=5)),
+    ]
+    for offset, (state, kind, age) in enumerate(fixtures):
+        reading = _reading(owner, state=state, kind=kind, offset=offset)
+        reading.created_at = as_of - age
+        attempt = _attempt(reading)
+        attempt.created_at = reading.created_at
+        if state in {"ready", "failed"}:
+            attempt.finished_at = reading.created_at + timedelta(seconds=5)
+        if state == "failed":
+            attempt.error_code = "outcome_unknown"
+        if state == "running":
+            attempt.lease_until = as_of
+        tarot_session.add(reading)
+        await tarot_session.flush()
+        tarot_session.add(attempt)
+        await tarot_session.flush()
+    assert (await read_tarot_health(tarot_session, as_of)).model_dump() == {
+        "as_of": as_of,
+        "daily_created": 1,
+        "question_created": 3,
+        "ready_attempts": 1,
+        "failed_attempts": 1,
+        "unknown_outcomes": 1,
+        "queued": 2,
+        "overdue_queued": 1,
+        "running": 1,
+        "expired_leases": 1,
+    }
 
 
 async def _graph(s: AsyncSession, row: TarotReading, *, missing_attempt: bool = False) -> TarotJournal:

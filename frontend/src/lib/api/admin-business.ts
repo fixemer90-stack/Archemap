@@ -86,6 +86,29 @@ export type AdminBusinessOverview = z.infer<typeof overviewSchema>;
 
 export type BusinessDateRange = { from: string; toExclusive: string };
 
+const observedCount = z.int().nonnegative();
+const tarotHealthSchema = z.object({
+  as_of: instant,
+  daily_created: observedCount,
+  question_created: observedCount,
+  ready_attempts: observedCount,
+  failed_attempts: observedCount,
+  unknown_outcomes: observedCount,
+  queued: observedCount,
+  overdue_queued: observedCount,
+  running: observedCount,
+  expired_leases: observedCount,
+});
+
+export type AdminTarotHealth = z.infer<typeof tarotHealthSchema>;
+
+export async function getAdminTarotHealth(): Promise<AdminTarotHealth> {
+  const payload = await apiClient<unknown>(
+    "/api/v1/admin/business/tarot-health",
+  );
+  return tarotHealthSchema.parse(payload);
+}
+
 export async function getAdminBusinessOverview(
   range?: BusinessDateRange,
 ): Promise<AdminBusinessOverview> {

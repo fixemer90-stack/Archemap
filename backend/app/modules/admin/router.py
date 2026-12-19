@@ -20,6 +20,7 @@ from app.modules.admin.service import AdminService
 from app.modules.analytics.funnel_acquisition import read_unique_browsers
 from app.modules.analytics.landing_documents import read_landing_documents
 from app.modules.analytics.overview import BusinessOverview, BusinessTimezone, build_overview
+from app.modules.analytics.tarot_health import TarotHealth, read_tarot_health
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -70,6 +71,16 @@ async def get_business_overview(
         overview.product_funnel.unique_visitors = unique_browsers
         overview.product_funnel.visitor_unit = "browser"
     return overview
+
+
+@router.get("/business/tarot-health", response_model=TarotHealth)
+async def get_business_tarot_health(
+    _operator: Annotated[UUID, Depends(get_current_superuser)],
+    db: Annotated[AsyncSession, Depends(business_read_session)],
+    response: Response,
+) -> TarotHealth:
+    response.headers["Cache-Control"] = "no-store"
+    return await read_tarot_health(db, datetime.now(UTC))
 
 
 @router.get("/subscriptions/support", response_model=SubscriptionSupportResponse)

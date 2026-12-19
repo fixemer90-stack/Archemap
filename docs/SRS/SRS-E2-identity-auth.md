@@ -130,7 +130,7 @@ Required endpoints:
 
 ## 7. Frontend integration
 
-**FR-E2.11.1 (запланировано):** на `/login` и первом шаге `/register` использовать единый фирменный элемент Яндекс ID. Он запускает существующий `/api/v1/auth/oauth/yandex/start`; OAuth callback и сессия не меняются. Оформление, доступность и проверки — в [E2/S11](../features/E2-identity/S11-yandex-id-button.md).
+**FR-E2.11.1:** на `/login` и первом шаге `/register` использовать единый фирменный элемент Яндекс ID. Он запускает существующий `/api/v1/auth/oauth/yandex/start`; OAuth callback и сессия не меняются. Оформление, доступность и статус проверок — в [E2/S11](../features/E2-identity/S11-yandex-id-button.md).
 
 ### 7.1 Session store
 

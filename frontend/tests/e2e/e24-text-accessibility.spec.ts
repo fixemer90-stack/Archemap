@@ -217,7 +217,7 @@ for (const width of [320, 390]) {
     await expectNoOverflow(page, width);
     for (const control of [
       submit,
-      page.getByRole("button", { name: "Войти через Яндекс" }),
+      page.getByRole("link", { name: "Войти с Яндекс ID" }),
     ]) {
       await expectReadable(control);
       await expectTouchTarget(control, width);

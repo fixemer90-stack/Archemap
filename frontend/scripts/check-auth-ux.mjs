@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 const registerPath = resolve("src/app/(auth)/register/page.tsx");
 const loginPath = resolve("src/app/(auth)/login/page.tsx");
+const yandexEntryPath = resolve("src/components/auth/yandex-id-sign-in.tsx");
 const callbackPath = resolve("src/app/(auth)/auth/callback/page.tsx");
 const apiClientPath = resolve("src/lib/api-client.ts");
 const authSessionPath = resolve("src/lib/auth-session.ts");
@@ -34,6 +35,7 @@ for (const path of [
 
 const registerPage = readFileSync(registerPath, "utf8");
 const loginPage = readFileSync(loginPath, "utf8");
+const yandexEntry = readFileSync(yandexEntryPath, "utf8");
 const callbackPage = readFileSync(callbackPath, "utf8");
 const apiClient = readFileSync(apiClientPath, "utf8");
 const authSession = readFileSync(authSessionPath, "utf8");
@@ -44,8 +46,18 @@ const reportApi = readFileSync(reportApiPath, "utf8");
 const reportPage = readFileSync(reportPagePath, "utf8");
 const nextConfig = readFileSync(nextConfigPath, "utf8");
 
+if (
+  ![loginPage, registerPage].every((page) =>
+    page.includes("<YandexIdSignIn />"),
+  ) ||
+  !yandexEntry.includes('href="/api/v1/auth/oauth/yandex/start"')
+) {
+  throw new Error(
+    "Login and registration must use the existing Yandex OAuth entry",
+  );
+}
+
 for (const marker of [
-  'window.location.href = "/api/v1/auth/oauth/yandex/start"',
   'searchParams.get("birth_date")',
   'searchParams.get("email")',
   'credentials: "include"',

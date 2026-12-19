@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { YandexIdSignIn } from "@/components/auth/yandex-id-sign-in";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bootstrapSession } from "@/lib/auth-session";
@@ -172,18 +173,7 @@ function LoginForm() {
         </div>
       </div>
 
-      <Button
-        variant="outline"
-        className="w-full"
-        onClick={() =>
-          (window.location.href = "/api/v1/auth/oauth/yandex/start")
-        }
-      >
-        <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M22.42 0H1.58C.71 0 0 .71 0 1.58v20.84C0 23.29.71 24 1.58 24h20.84c.87 0 1.58-.71 1.58-1.58V1.58C24 .71 23.29 0 22.42 0z" />
-        </svg>
-        Войти через Яндекс
-      </Button>
+      <YandexIdSignIn />
 
       <p className="text-center text-sm text-muted-foreground">
         Нет аккаунта?{" "}

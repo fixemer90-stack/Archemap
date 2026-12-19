@@ -16,6 +16,8 @@ The report card shows accepted generation requests and recorded outcomes (ready,
 
 ## Acceptance
 
+- [ ] Добавить отдельный показатель «Открытия карты дня» по контракту [E27.S04.6](../E27-tarot/S04-daily.md#s046--счётчик-открытия-карты-дня-запланировано), с общим фильтром дат и без внешнего экспорта. Это дополнительный показатель использования продукта, не один из пяти этапов воронки. Сверить число на защищённом API и в панели; проверить отсутствие доступа у гостя и обычного аккаунта.
+
 - [ ] Server-backed admin overview distinguishes unavailable/stale/estimated/unknown values.
 - [x] Server-backed landing card distinguishes unavailable from observed counts and agrees with the production API.
 - [x] Mobile/desktop/dark/light/keyboard verified with no fabricated financial totals.

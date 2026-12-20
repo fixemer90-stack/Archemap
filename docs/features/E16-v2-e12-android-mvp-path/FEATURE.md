@@ -1,5 +1,7 @@
 # V2-E12: Android MVP path
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ⬜ Не начато
@@ -21,7 +23,6 @@ Related architecture:
 - `docs/architecture/astrotype-v2-cloud-core-mobile-desktop-strategy.md`
 - `docs/SRS/SRS-E16-astrotype-v2-cloud-core.md`
 
-
 ## Scope
 
 This feature covers the `V2-E12` slice from `docs/ROADMAP-v2.md`.
@@ -42,12 +43,12 @@ This feature covers the `V2-E12` slice from `docs/ROADMAP-v2.md`.
 
 ## Stories
 
-| ID | Story | Status |
-|---|---|---|
-| S01 | [Prepare PWA readiness](./S01-pwa-readiness.md) | ⬜ Не начато |
-| S02 | [Create Capacitor Android shell](./S02-capacitor-shell.md) | ⬜ Не начато |
-| S03 | [Handle mobile auth/session](./S03-mobile-auth-session.md) | ⬜ Не начато |
-| S04 | [Verify Android report flow](./S04-android-report-flow.md) | ⬜ Не начато |
+| ID  | Story                                                                          | Status       |
+| --- | ------------------------------------------------------------------------------ | ------------ |
+| S01 | [Prepare PWA readiness](./S01-pwa-readiness.md)                                | ⬜ Не начато |
+| S02 | [Create Capacitor Android shell](./S02-capacitor-shell.md)                     | ⬜ Не начато |
+| S03 | [Handle mobile auth/session](./S03-mobile-auth-session.md)                     | ⬜ Не начато |
+| S04 | [Verify Android report flow](./S04-android-report-flow.md)                     | ⬜ Не начато |
 | S05 | [Prepare push and billing foundation](./S05-mobile-push-billing-foundation.md) | ⬜ Не начато |
 
 ## Implementation order

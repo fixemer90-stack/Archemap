@@ -1,5 +1,7 @@
 # V2-E1: Architecture & contracts
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 🟡 Contract documentation aligned; implementation not started
@@ -95,12 +97,12 @@ In scope:
 
 ## Stories
 
-| ID | Story | Status |
-|---|---|---|
-| S01 | [Align v2 architecture documents](./S01-align-v2-architecture-docs.md) | ✅ Contract docs aligned |
-| S02 | [Define v2 domain contracts](./S02-define-domain-contracts.md) | ✅ Contract docs aligned |
+| ID  | Story                                                                           | Status                   |
+| --- | ------------------------------------------------------------------------------- | ------------------------ |
+| S01 | [Align v2 architecture documents](./S01-align-v2-architecture-docs.md)          | ✅ Contract docs aligned |
+| S02 | [Define v2 domain contracts](./S02-define-domain-contracts.md)                  | ✅ Contract docs aligned |
 | S03 | [Define section taxonomy and ownership rules](./S03-define-section-taxonomy.md) | ✅ Contract docs aligned |
-| S04 | [Define multi-client API surface](./S04-define-api-surface.md) | ✅ Contract docs aligned |
+| S04 | [Define multi-client API surface](./S04-define-api-surface.md)                  | ✅ Contract docs aligned |
 
 ## Implementation order
 

@@ -1,5 +1,7 @@
 # V2-E9: Infographics & calculation layer
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

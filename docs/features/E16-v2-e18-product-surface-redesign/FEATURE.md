@@ -1,5 +1,7 @@
 # V2-E18: Product surface redesign — homepage, dashboard, billing
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Implemented and locally verified

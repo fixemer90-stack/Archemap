@@ -1,5 +1,7 @@
 # V2-E13: Desktop thin client decision
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

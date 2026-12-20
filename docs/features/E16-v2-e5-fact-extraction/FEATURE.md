@@ -1,5 +1,9 @@
 # V2-E5: Fact extraction
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
+В таблице Stories указаны основные файлы `S01–S03`. Для тех же номеров есть отдельные описания: [положения](S01-placement-facts.md), [аспекты](S02-aspect-facts.md), [баланс и паттерны](S03-balance-pattern-facts.md). Это не дополнительные задачи.
+
 ## Status
 
 ✅ Реализовано
@@ -30,12 +34,12 @@ Extract deterministic natal facts from v2 normalized chart rows for downstream s
 
 ## Stories
 
-| Story | Title | Status |
-|---|---|---|
-| S01 | [Extract placement facts](./S01-extract-placement-facts.md) | ✅ Реализовано |
-| S02 | [Extract aspect facts](./S02-extract-aspect-facts.md) | ✅ Реализовано |
-| S03 | [Extract balance and pattern facts](./S03-extract-balance-pattern-facts.md) | ✅ Реализовано |
-| S04 | [Build fact evidence API shape](./S04-fact-evidence-api-shape.md) | ✅ Реализовано |
+| Story | Title                                                                       | Status         |
+| ----- | --------------------------------------------------------------------------- | -------------- |
+| S01   | [Extract placement facts](./S01-extract-placement-facts.md)                 | ✅ Реализовано |
+| S02   | [Extract aspect facts](./S02-extract-aspect-facts.md)                       | ✅ Реализовано |
+| S03   | [Extract balance and pattern facts](./S03-extract-balance-pattern-facts.md) | ✅ Реализовано |
+| S04   | [Build fact evidence API shape](./S04-fact-evidence-api-shape.md)           | ✅ Реализовано |
 
 ## Verification
 

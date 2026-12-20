@@ -1,5 +1,7 @@
 # V2-E6: Synthesis & outline
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

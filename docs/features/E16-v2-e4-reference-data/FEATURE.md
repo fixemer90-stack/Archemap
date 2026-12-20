@@ -1,5 +1,7 @@
 # V2-E4: Reference data
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Реализовано
@@ -21,7 +23,6 @@ Related architecture:
 - `docs/architecture/astrotype-v2-cloud-core-mobile-desktop-strategy.md`
 - `docs/SRS/SRS-E16-astrotype-v2-cloud-core.md`
 
-
 ## Scope
 
 This feature covers the `V2-E4` slice from `docs/ROADMAP-v2.md`.
@@ -42,10 +43,10 @@ This feature covers the `V2-E4` slice from `docs/ROADMAP-v2.md`.
 
 ## Stories
 
-| ID | Story | Status |
-|---|---|---|
-| S01 | [Seed aspect definitions](./S01-seed-aspect-definitions.md) | ✅ Реализовано |
-| S02 | [Seed aspect pair examples](./S02-seed-aspect-pair-examples.md) | ✅ Реализовано |
+| ID  | Story                                                               | Status         |
+| --- | ------------------------------------------------------------------- | -------------- |
+| S01 | [Seed aspect definitions](./S01-seed-aspect-definitions.md)         | ✅ Реализовано |
+| S02 | [Seed aspect pair examples](./S02-seed-aspect-pair-examples.md)     | ✅ Реализовано |
 | S03 | [Implement canonical planet order](./S03-canonical-planet-order.md) | ✅ Реализовано |
 | S04 | [Build reference lookup service](./S04-reference-lookup-service.md) | ✅ Реализовано |
 

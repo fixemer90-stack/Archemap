@@ -1,5 +1,7 @@
 # V2-E11: Web responsive canonical report reader
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

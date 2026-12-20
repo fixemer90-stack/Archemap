@@ -1,5 +1,7 @@
 # V2-E14: QA, smoke, rollout
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

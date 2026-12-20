@@ -1,5 +1,7 @@
 # V2-E2: Database foundation
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Реализовано
@@ -20,7 +22,6 @@ Related architecture:
 - `docs/architecture/astrotype-v2-c4-architecture.md`
 - `docs/architecture/astrotype-v2-cloud-core-mobile-desktop-strategy.md`
 - `docs/SRS/SRS-E16-astrotype-v2-cloud-core.md`
-
 
 ## Scope
 
@@ -43,13 +44,13 @@ This feature covers the `V2-E2` slice from `docs/ROADMAP-v2.md`.
 
 ## Stories
 
-| ID | Story | Status |
-|---|---|---|
-| S01 | [Create chart storage tables](./S01-create-chart-storage-tables.md) | ✅ Реализовано |
-| S02 | [Create aspect reference tables](./S02-create-aspect-reference-tables.md) | ✅ Реализовано |
-| S03 | [Create aspect and fact tables](./S03-create-aspect-and-fact-tables.md) | ✅ Реализовано |
+| ID  | Story                                                                                     | Status         |
+| --- | ----------------------------------------------------------------------------------------- | -------------- |
+| S01 | [Create chart storage tables](./S01-create-chart-storage-tables.md)                       | ✅ Реализовано |
+| S02 | [Create aspect reference tables](./S02-create-aspect-reference-tables.md)                 | ✅ Реализовано |
+| S03 | [Create aspect and fact tables](./S03-create-aspect-and-fact-tables.md)                   | ✅ Реализовано |
 | S04 | [Create synthesis/outline/report artifact tables](./S04-create-report-artifact-tables.md) | ✅ Реализовано |
-| S05 | [Add v2 repository layer](./S05-add-repository-layer.md) | ✅ Реализовано |
+| S05 | [Add v2 repository layer](./S05-add-repository-layer.md)                                  | ✅ Реализовано |
 
 ## Implementation order
 

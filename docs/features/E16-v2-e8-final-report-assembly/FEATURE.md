@@ -1,5 +1,7 @@
 # V2-E8: Final report assembly
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

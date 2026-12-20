@@ -62,7 +62,7 @@ v2 foundation is not:
 | V2-E7  | Modular LLM generation           | ✅ Completed                           | Generate long detailed personality segments from curated facts.                                                   | `docs/features/E16-v2-e7-modular-llm-generation/FEATURE.md`                                                            |
 | V2-E8  | Final report assembly            | ✅ Completed                           | Assemble full report and validate evidence/duplication boundaries.                                                | `docs/features/E16-v2-e8-final-report-assembly/FEATURE.md`                                                             |
 | V2-E9  | Infographics & calculation layer | ✅ Completed                           | Show deterministic natal visuals and calculation/fact data without LLM.                                           | `docs/features/E16-v2-e9-infographics-factual-basis/FEATURE.md`                                                        |
-| V2-E10 | API & async runtime              | ✅ Completed                           | Expose deterministic readiness, generation status and report APIs.                                                | `docs/features/E16-v2-e10-api-async-runtime/FEATURE.md`                                                                |
+| V2-E10 | API & async runtime              | 🟡 S06 open                            | Expose deterministic readiness, generation status and report APIs.                                                | [Feature](features/E16-v2-e10-api-async-runtime/FEATURE.md)                                                            |
 | V2-E11 | Web responsive reader            | ✅ Completed                           | Build mobile-friendly web report UX.                                                                              | `docs/features/E16-v2-e11-web-responsive-reader/FEATURE.md`                                                            |
 | V2-E12 | Android MVP path                 | ⬜ Planned                             | Prepare PWA/Capacitor Android shell.                                                                              | `docs/features/E16-v2-e12-android-mvp-path/FEATURE.md`                                                                 |
 | V2-E13 | Desktop thin client decision     | ✅ Completed                           | `.exe` is not required for core launch; if built, it remains a thin API client with cache-only storage.           | `docs/features/E16-v2-e13-desktop-thin-client-decision/FEATURE.md`                                                     |
@@ -333,7 +333,7 @@ Acceptance criteria:
 
 ## V2-E10: API & async runtime
 
-Status: ✅ Completed
+Status: 🟡 S01–S05 completed; [S06 — frontend routing](features/E16-v2-e10-api-async-runtime/S06-frontend-v2-routing.md) remains open.
 
 Goal: expose v2 report generation to all clients through a stable API.
 

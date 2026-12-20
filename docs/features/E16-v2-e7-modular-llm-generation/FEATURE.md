@@ -1,5 +1,7 @@
 # V2-E7: Modular LLM generation
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Завершено

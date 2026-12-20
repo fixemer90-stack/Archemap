@@ -1,5 +1,7 @@
 # V2-E17: Section evidence grounding remediation
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 🟡 Частично закрыто в документации (S02-S07 closed; S01 needs follow-up evidence)
@@ -56,15 +58,15 @@ In scope:
 
 ## Stories
 
-| ID | Story | Status |
-|---|---|---|
-| S01 | [Reproduce current evidence starvation](./S01-reproduce-evidence-starvation.md) | ⬜ Не закрыто: original RED evidence not preserved in current tests |
-| S02 | [Build section fact usage assignment](./S02-section-fact-usage-assignment.md) | ✅ Реализовано |
-| S03 | [Enforce outline grounding invariant](./S03-outline-grounding-invariant.md) | ✅ Реализовано |
-| S04 | [Harden segment runtime and partial persistence](./S04-segment-runtime-partial-persistence.md) | ✅ Реализовано |
-| S05 | [Persist generation status and diagnostics](./S05-generation-status-diagnostics.md) | ✅ Реализовано |
-| S06 | [Production smoke and backfill/retry runbook](./S06-production-smoke-retry-runbook.md) | ✅ Реализовано |
-| S07 | [Deterministic-first report delivery](./S07-deterministic-first-report-delivery.md) | ✅ Реализовано |
+| ID  | Story                                                                                          | Status                                                              |
+| --- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| S01 | [Reproduce current evidence starvation](./S01-reproduce-evidence-starvation.md)                | ⬜ Не закрыто: original RED evidence not preserved in current tests |
+| S02 | [Build section fact usage assignment](./S02-section-fact-usage-assignment.md)                  | ✅ Реализовано                                                      |
+| S03 | [Enforce outline grounding invariant](./S03-outline-grounding-invariant.md)                    | ✅ Реализовано                                                      |
+| S04 | [Harden segment runtime and partial persistence](./S04-segment-runtime-partial-persistence.md) | ✅ Реализовано                                                      |
+| S05 | [Persist generation status and diagnostics](./S05-generation-status-diagnostics.md)            | ✅ Реализовано                                                      |
+| S06 | [Production smoke and backfill/retry runbook](./S06-production-smoke-retry-runbook.md)         | ✅ Реализовано                                                      |
+| S07 | [Deterministic-first report delivery](./S07-deterministic-first-report-delivery.md)            | ✅ Реализовано                                                      |
 
 ## Implementation order
 

@@ -1,5 +1,7 @@
 # V2-E3: Natal chart adapter
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Реализовано
@@ -21,7 +23,6 @@ Related architecture:
 - `docs/architecture/astrotype-v2-cloud-core-mobile-desktop-strategy.md`
 - `docs/SRS/SRS-E16-astrotype-v2-cloud-core.md`
 
-
 ## Scope
 
 This feature covers the `V2-E3` slice from `docs/ROADMAP-v2.md`.
@@ -42,11 +43,11 @@ This feature covers the `V2-E3` slice from `docs/ROADMAP-v2.md`.
 
 ## Stories
 
-| ID | Story | Status |
-|---|---|---|
+| ID  | Story                                                                | Status         |
+| --- | -------------------------------------------------------------------- | -------------- |
 | S01 | [Inspect current chart output](./S01-inspect-chart-engine-output.md) | ✅ Реализовано |
-| S02 | [Build chart adapter](./S02-build-chart-adapter.md) | ✅ Реализовано |
-| S03 | [Persist normalized chart rows](./S03-persist-normalized-chart.md) | ✅ Реализовано |
+| S02 | [Build chart adapter](./S02-build-chart-adapter.md)                  | ✅ Реализовано |
+| S03 | [Persist normalized chart rows](./S03-persist-normalized-chart.md)   | ✅ Реализовано |
 | S04 | [Reload chart contract from storage](./S04-reload-chart-contract.md) | ✅ Реализовано |
 
 ## Implementation order

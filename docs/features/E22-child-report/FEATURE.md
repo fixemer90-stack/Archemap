@@ -1,5 +1,7 @@
 # E22: Astrotype Child Report
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Статус
 
 🟡 В работе — BUG-50 исправлен и принят в production на `cf3a4e6` (narrative V4, immutable core version 5): **11 ready, 0 failed, 0 missing**, четыре обоснованных evidence omissions. Parent independently verified all26 source dimensions, отсутствие narrative sentence repetitions, native desktop/mobile/PDF parity и сохранность истории. S09/S10/S14 закрыты после реального provider acceptance. E22 остаётся открытым по S15–S16: quantitative/statistical budgets/window, полное independent operator-run и остальные runbook scenarios не выполнены. Предыдущие owner-исключения для budgets не являются измеренными budgets; accepted staging marker не продвинут. Active production scope явно `bug50-parent-accepted;not-e22-complete`.

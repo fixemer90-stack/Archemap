@@ -1,5 +1,7 @@
 # E19: Astrotype Career Report
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Статус
 
 🟡 В работе — stage publication полностью подтверждена; legacy readability, canary и production evidence остаются в S12

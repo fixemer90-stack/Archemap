@@ -1,8 +1,10 @@
 # V2-E10: API & async runtime
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
-✅ Завершено
+🟡 S01–S05 завершены. S06 остаётся в работе по статусу Story.
 
 ## Goal
 
@@ -48,11 +50,12 @@ This feature covers the `V2-E10` slice from `docs/ROADMAP-v2.md`.
 | S03 | [Add read APIs](./S03-report-read-apis.md)                            | ✅ Завершено |
 | S04 | [Wire async runtime](./S04-async-worker-orchestration.md)             | ✅ Завершено |
 | S05 | [Add regeneration API](./S05-regeneration-api.md)                     | ✅ Завершено |
+| S06 | [Переходы к отчёту Self v2](./S06-frontend-v2-routing.md)             | 🟡 В работе  |
 
 ## Implementation order
 
 ```text
-S01 → S02 → S03 → S04 → S05
+S01 → S02 → S03 → S04 → S05 → S06
 ```
 
 ## Verification

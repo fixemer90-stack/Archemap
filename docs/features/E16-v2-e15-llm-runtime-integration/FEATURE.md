@@ -1,5 +1,7 @@
 # V2-E15: LLM runtime integration for real V2 reports
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Готово

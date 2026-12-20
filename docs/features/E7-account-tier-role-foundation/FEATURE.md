@@ -1,5 +1,7 @@
 # E7: Account tier role foundation
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 🟡 Audit reopened: S01/S02/S04 gaps and automatic webhook smoke remain open

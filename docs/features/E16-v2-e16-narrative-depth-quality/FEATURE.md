@@ -1,5 +1,7 @@
 # V2-E16: Narrative depth quality
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Готово

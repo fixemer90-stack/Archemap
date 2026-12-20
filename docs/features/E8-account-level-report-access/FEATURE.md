@@ -1,5 +1,7 @@
 # E8: Account-level report access
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 ✅ Готово — account-level policy, regression proof and exact-SHA staging rollout verified

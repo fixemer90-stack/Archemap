@@ -1,5 +1,7 @@
 # E10: Уточнение времени и места рождения
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Статус
 
 🟡 Controlled staging workflow и rollback подтверждены; открыты буквальная 24-часовая граница и production canary

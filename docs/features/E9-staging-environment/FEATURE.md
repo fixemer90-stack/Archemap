@@ -1,5 +1,7 @@
 # E9: Изолированная staging-среда
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Статус
 
 🟡 Runtime healthy; isolation, deploy identity and automatic webhook gaps remain open.

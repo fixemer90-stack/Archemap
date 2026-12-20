@@ -1,5 +1,7 @@
 # E6: Billing & subscriptions — YooKassa payment confirmation
 
+[Все фичи](../README.md) · [Карта проекта](../../../PROJECT_INDEX.md)
+
 ## Status
 
 🟡 Частично реализовано

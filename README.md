@@ -108,6 +108,7 @@ npm run test:e2e
 
 | Где искать                                                                                                                                               | Что там                                                       |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| [Карта проекта](PROJECT_INDEX.md)                                                                                                                        | Маршруты, модули, фоновые задачи и точки входа в код          |
 | [Индекс фич](docs/features/README.md) · [Roadmap](docs/ROADMAP-v2.md)                                                                                    | Текущие задачи, границы фич и статусы приёмки                 |
 | [Self: архитектура](docs/architecture/astrotype-v2-c4-architecture.md) · [Генерация отчёта](docs/architecture/astrotype-v2-natal-report-architecture.md) | Как строятся и сохраняются расчёты и главы                    |
 | [Вход и регистрация](docs/features/E2-identity/FEATURE.md) · [Правила доступа](docs/architecture/account-levels-report-access-policy.md)                 | Авторизация, сессии, Free, Plus и прежние права               |

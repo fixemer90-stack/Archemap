@@ -434,6 +434,14 @@ function toIndicator(value: unknown): V2ChartIndicatorViewModel | undefined {
   };
 }
 
+// Saved labels may repeat the raw sign already displayed in its own column.
+function degreeWithoutSign(label: string, sign: unknown): string {
+  const suffix = typeof sign === "string" && sign ? ` ${sign}` : "";
+  return suffix && label.endsWith(suffix) && label.includes("°")
+    ? label.slice(0, -suffix.length)
+    : label;
+}
+
 function toPlanetPosition(
   record: Record<string, unknown>,
 ): V2PlanetPositionViewModel {
@@ -442,7 +450,10 @@ function toPlanetPosition(
     sign: localizedAstroLabel(stringValue(record.sign)),
     houseNumber: optionalNumber(record.house_number),
     signDegree: optionalNumber(record.sign_degree),
-    degreeLabel: stringValue(record.degree_label),
+    degreeLabel: degreeWithoutSign(
+      stringValue(record.degree_label),
+      record.sign,
+    ),
     retrograde: Boolean(record.retrograde),
     sampledAspects: recordArray(record.sampled_aspects).map(toAspect),
   };

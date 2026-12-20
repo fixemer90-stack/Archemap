@@ -1,7 +1,9 @@
 import { mockThemeMatrixApi, v2ReadyReport } from "./support/mock-theme";
 import { expect, test } from "./support/test";
 
-for (const width of [360, 390, 768, 1024, 1440]) {
+for (const width of [
+  320, 359, 360, 361, 390, 430, 639, 640, 641, 768, 1024, 1440,
+]) {
   test(`report keeps wide planet table inside its scroller at ${width}px`, async ({
     page,
   }, testInfo) => {
@@ -26,7 +28,19 @@ for (const width of [360, 390, 768, 1024, 1440]) {
     ];
     const template = payload.infographic.calculation_layer.planet_positions[0];
     payload.infographic.calculation_layer.planet_positions = bodies.map(
-      (body, index) => ({ ...template, body, degree_label: `${index}°15′` }),
+      (body, index) => ({
+        ...template,
+        body,
+        degree_label: `${index}°15′`,
+        ...(body === "Saturn"
+          ? {
+              sign: "Capricorn",
+              house_number: 12,
+              sign_degree: 19.41,
+              degree_label: "19.41° Capricorn",
+            }
+          : {}),
+      }),
     );
     await page.route("**/api/v1/astrotype-v2/reports/v2-report-1", (route) =>
       route.fulfill({
@@ -70,6 +84,38 @@ for (const width of [360, 390, 768, 1024, 1440]) {
       )
       .toBeLessThanOrEqual(0);
     const scroller = section.locator("table").locator("..");
+    const breaks = await section
+      .locator("tr > :nth-child(-n+5)")
+      .evaluateAll((cells) =>
+        cells
+          .filter((cell) => {
+            if (cell.scrollWidth > cell.clientWidth + 1) return true;
+            // Multi-word names can wrap at spaces, never within a word.
+            const walker = document.createTreeWalker(
+              cell,
+              NodeFilter.SHOW_TEXT,
+            );
+            while (walker.nextNode()) {
+              const text = walker.currentNode;
+              for (const match of (text.textContent ?? "").matchAll(/\S+/g)) {
+                const word = document.createRange();
+                word.setStart(text, match.index);
+                word.setEnd(text, match.index + match[0].length);
+                if (word.getClientRects().length > 1) return true;
+              }
+            }
+            return false;
+          })
+          .map((cell) => cell.textContent),
+      );
+    expect.soft(breaks).toEqual([]);
+    await expect.soft(rows.nth(6).locator("td").nth(3)).toHaveText("19.41°");
+    const fits = await scroller.evaluate(
+      (el) =>
+        el.querySelector("th:nth-child(4)")!.getBoundingClientRect().right <=
+        el.getBoundingClientRect().right + 1,
+    );
+    expect.soft(fits).toBe(true);
     const geometry = await scroller.evaluate((element) => {
       const table = element.querySelector("table")!;
       const rect = element.getBoundingClientRect();

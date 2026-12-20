@@ -19,13 +19,13 @@ export function V2PlanetPositionsTable({
   return (
     <section
       data-v2-calculation-block="planet_positions"
-      className="h-full w-full rounded-[22px] border border-border-default bg-[var(--hero-background)] p-5 shadow-elevated"
+      className="h-full w-full rounded-[22px] border border-border-default bg-[var(--hero-background)] px-2 py-5 shadow-elevated sm:px-5"
     >
       <h3 className="mb-4 text-[21px] font-semibold text-text-primary">
         Положения планет
       </h3>
       <V2TableScroller label="Положения планет">
-        <table className="w-full min-w-[760px] text-left text-sm">
+        <table className="w-full min-w-[760px] text-left text-sm wrap-normal min-[360px]:[&_tr>:not(:last-child)]:whitespace-nowrap max-sm:[&_tr>:nth-child(-n+4)]:w-px max-sm:[&_tr>:nth-child(-n+4)]:px-[clamp(0.25rem,calc(12.5vw-39px),1rem)] max-sm:[&_th:last-child]:w-52">
           <thead className="text-text-secondary">
             <tr>
               <th className="px-4 py-3">

@@ -24,6 +24,7 @@
 | [E25 — Загрузка текста Self](./E25-self-report-text-loading/FEATURE.md)           | [Веб-отчёт](../../frontend/src/components/astrotype-v2/report/V2ReportReader.tsx)                                                                                                                                                                     |
 | [E26 — Содержание отчёта Child](./E26-child-report-narrative-redesign/FEATURE.md) | [SRS](../SRS/SRS-E26-child-report-narrative-redesign.md) · [Приёмка](./E26-child-report-narrative-redesign/ACCEPTANCE.md) · [Обновление отчётов](./E26-child-report-narrative-redesign/S08-narrative-upgrade.md)                                      |
 | [E27 — Нейротаро](./E27-tarot/FEATURE.md)                                         | [SRS](../SRS/SRS-E27-tarot.md) · [Сценарий](./E27-tarot/WORKFLOW.md) · [API](./E27-tarot/API.md) · [Приёмка](./E27-tarot/S11-release.md) · [Открытые проверки](./E27-tarot/ACCEPTANCE-GAPS.md)                                                        |
+| [E28 — Между нами (проект)](./E28-relationships/FEATURE.md)                       | [SRS](../SRS/SRS-E28-relationships.md) · [Сценарий и примеры](./E28-relationships/WORKFLOW.md) · [Приёмка](./E28-relationships/ACCEPTANCE.md)                                                                                                         |
 
 ## Интерфейс и эксплуатация
 

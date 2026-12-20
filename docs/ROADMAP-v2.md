@@ -80,6 +80,7 @@ v2 foundation is not:
 | E25    | Self report reader improvements  | ✅ Deployed and verified               | Indicate text loading and restore wide desktop layout without changing the mobile layout.                         | [Feature](features/E25-self-report-text-loading/FEATURE.md)                                                            |
 | E26    | Child Report narrative redesign  | 🟡 V10 deployed                        | Editorial review open. S08 narrative upgrade deferred.                                                            | [Feature](features/E26-child-report-narrative-redesign/FEATURE.md)                                                     |
 | E27    | Нейротаро                        | Deployed; acceptance open              | Complete production smoke, editorial and release verification; account erasure deferred.                          | [Feature](features/E27-tarot/FEATURE.md) · [Acceptance gaps](features/E27-tarot/ACCEPTANCE-GAPS.md)                    |
+| E28    | Между нами (рабочее название)    | Proposed, not started                  | Compare two natal charts in context. Confirm roles, second-person permission and access before implementation.    | [Feature](features/E28-relationships/FEATURE.md) · [SRS](SRS/SRS-E28-relationships.md)                                 |
 
 ---
 
@@ -652,7 +653,7 @@ v2 MVP excludes:
 - desktop app as a critical-path deliverable;
 - offline LLM generation;
 - full native React Native rewrite;
-- Love/Child/Career v2 expansion;
+- E28 (proposed successor to Love), Child and Career as separate products outside the original Self MVP;
 - user-editable interpretation CMS unless needed for content ops;
 - v1 compatibility aliases or hidden migration bridges.
 

@@ -111,6 +111,7 @@ npm run test:e2e
 | [Карта проекта](PROJECT_INDEX.md)                                                                                                                        | Маршруты, модули, фоновые задачи и точки входа в код          |
 | [Индекс фич](docs/features/README.md) · [Roadmap](docs/ROADMAP-v2.md)                                                                                    | Текущие задачи, границы фич и статусы приёмки                 |
 | [Self: архитектура](docs/architecture/astrotype-v2-c4-architecture.md) · [Генерация отчёта](docs/architecture/astrotype-v2-natal-report-architecture.md) | Как строятся и сохраняются расчёты и главы                    |
+| [Self V3 · проект](docs/features/E29-self-v3/FEATURE.md) · [Главы](docs/features/E29-self-v3/CHAPTERS.md)                                                | Переработка портрета по итогам аудита Self и опыта Child      |
 | [Вход и регистрация](docs/features/E2-identity/FEATURE.md) · [Правила доступа](docs/architecture/account-levels-report-access-policy.md)                 | Авторизация, сессии, Free, Plus и прежние права               |
 | [Нейротаро: требования](docs/SRS/SRS-E27-tarot.md) · [Выпуск и приёмка](docs/features/E27-tarot/S11-release.md)                                          | Расклады, карта дня, дневник, ограничения и открытые проверки |
 | [Бизнес-мониторинг](docs/features/E23-business-monitoring/FEATURE.md) · [Метрики и приватность](docs/architecture/business-monitoring-contract.md)       | Защищённые агрегаты и условия включения источников            |

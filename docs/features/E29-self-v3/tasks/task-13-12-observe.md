@@ -8,7 +8,7 @@ depends_on: ["13.11"]
 
 # 13.12 · Принять решение по итогам окна наблюдения
 
-[13.11](task-13-11-retry.md) · [Очередь](index.md) · [S13](../S13-release.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md)
+[13.11](task-13-11-retry.md) · [Очередь](index.md) · [S13](../S13-release.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [14.01](task-14-01-mode.md)
 
 **До начала:** [13.11](task-13-11-retry.md). **Тип:** Только с допуском. **Требование:** FR-E29.13 / T13.
 

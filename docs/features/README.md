@@ -25,7 +25,7 @@
 | [E26 — Содержание отчёта Child](./E26-child-report-narrative-redesign/FEATURE.md) | [SRS](../SRS/SRS-E26-child-report-narrative-redesign.md) · [Приёмка](./E26-child-report-narrative-redesign/ACCEPTANCE.md) · [Обновление отчётов](./E26-child-report-narrative-redesign/S08-narrative-upgrade.md)                                      |
 | [E27 — Нейротаро](./E27-tarot/FEATURE.md)                                         | [SRS](../SRS/SRS-E27-tarot.md) · [Сценарий](./E27-tarot/WORKFLOW.md) · [API](./E27-tarot/API.md) · [Приёмка](./E27-tarot/S11-release.md) · [Открытые проверки](./E27-tarot/ACCEPTANCE-GAPS.md)                                                        |
 | [E28 — Между нами (проект)](./E28-relationships/FEATURE.md)                       | [SRS](../SRS/SRS-E28-relationships.md) · [Сценарий и примеры](./E28-relationships/WORKFLOW.md) · [Приёмка](./E28-relationships/ACCEPTANCE.md)                                                                                                         |
-| [E29 — Self V3 (проект)](./E29-self-v3/FEATURE.md)                                | [SRS](../SRS/SRS-E29-self-v3.md) · [Аудит](./E29-self-v3/BASELINE.md) · [Главы](./E29-self-v3/CHAPTERS.md) · [Сборка](./E29-self-v3/WORKFLOW.md) · [Приёмка](./E29-self-v3/ACCEPTANCE.md)                                                             |
+| [E29 — Self V3 (проект)](./E29-self-v3/FEATURE.md)                                | [SRS](../SRS/SRS-E29-self-v3.md) · [Задачи](./E29-self-v3/tasks/index.md) · [Аудит](./E29-self-v3/BASELINE.md) · [Главы](./E29-self-v3/CHAPTERS.md) · [Сборка](./E29-self-v3/WORKFLOW.md) · [Приёмка](./E29-self-v3/ACCEPTANCE.md)                    |
 
 ## Интерфейс и эксплуатация
 

@@ -280,3 +280,26 @@ async def test_e29_01_05_history_reads_do_not_republish_errors(monkeypatch: pyte
     ]
     db.commit.assert_not_awaited()
     db.flush.assert_not_awaited()
+
+
+def test_e29_01_06_historical_pdf_omits_diagnostics() -> None:
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    from app.modules.astrotype_v2.pdf import generate_v2_report_pdf
+    from app.modules.astrotype_v2.qa_smoke import build_smoke_report_bundle_v2
+
+    report = build_smoke_report_bundle_v2()["report_payload"]["report"]
+    narrative = report["narrative_payload"]
+    narrative["sections"][0]["body"] = PUBLIC
+    diagnostic = {"error": "preview=" + PRIVATE, "nested": {"message": PRIVATE}}
+    narrative["segment_diagnostics"] = [diagnostic]
+    narrative["sections"][0]["diagnostics"] = diagnostic
+    report["assembled_payload"]["reader_view"]["diagnostics"] = diagnostic
+    before = deepcopy(report)
+    pdf = PdfReader(BytesIO(generate_v2_report_pdf(report_payload=report)))
+    text = " ".join(" ".join(page.extract_text() for page in pdf.pages).split())
+    assert PUBLIC in text
+    assert PRIVATE not in text.replace(" ", "")
+    assert report == before

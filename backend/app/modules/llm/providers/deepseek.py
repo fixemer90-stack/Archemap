@@ -21,6 +21,7 @@ from app.modules.llm.usage import track_http_attempt
 from app.modules.report_narratives.schemas import NarrativeInput
 
 StructuredSchemaT = TypeVar("StructuredSchemaT", bound=BaseModel)
+_INVALID_JSON = object()
 
 
 class DeepSeekProvider:
@@ -122,18 +123,18 @@ class DeepSeekProvider:
                 code="llm_invalid_response",
             ) from exc
 
+        if not isinstance(content, str):
+            raise LLMInvalidResponseError("LLM provider returned non-text content", code="llm_invalid_response")
         try:
             parsed_content = _load_structured_json_content(content)
-        except json.JSONDecodeError as exc:
-            preview = content[:120].replace("\n", " ") if isinstance(content, str) else ""
-            finish_reason = _first_choice_value(response_payload, "finish_reason")
-            usage = response_payload.get("usage") if isinstance(response_payload, dict) else None
+        except json.JSONDecodeError:
+            # JSONDecodeError.doc contains raw content. Raise outside the handler to drop its context.
+            parsed_content = _INVALID_JSON
+        if parsed_content is _INVALID_JSON:
             raise LLMInvalidResponseError(
-                "LLM provider returned non-JSON content: "
-                f"finish_reason={finish_reason!r}; content_len={len(content or '')}; "
-                f"preview={preview!r}; usage={usage}",
+                "LLM provider returned non-JSON content",
                 code="llm_invalid_json" if is_self_segment else "llm_invalid_response",
-            ) from exc
+            )
 
         if isinstance(parsed_content, list) and is_self_segment:
             parsed_content = _normalize_report_segment_output_v2_shape(

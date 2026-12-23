@@ -114,3 +114,16 @@ async def test_e29_01_02_transport_timeout(monkeypatch: pytest.MonkeyPatch) -> N
             prompt="offline", narrative_input=input_stub, schema=ReportSegmentOutputV2
         )
     assert failure.value.code == "llm_timeout"
+
+
+@pytest.mark.parametrize("content", ['{"body":"SELF_PRIVATE_29', "```json\nSELF_PRIVATE_29\n```"])
+def test_e29_01_03_invalid_json_is_private(content: str, caplog: pytest.LogCaptureFixture) -> None:
+    response = _response(content, "stop")
+    response["usage"] = {"extra": "SELF_PRIVATE_29"}
+    with pytest.raises(LLMInvalidResponseError) as failure:
+        _provider()._parse_response(response, ReportSegmentOutputV2)
+    assert failure.value.code == "llm_invalid_json"
+    assert "SELF_PRIVATE_29" not in str(failure.value)
+    assert failure.value.__cause__ is None
+    assert failure.value.__context__ is None
+    assert "SELF_PRIVATE_29" not in caplog.text

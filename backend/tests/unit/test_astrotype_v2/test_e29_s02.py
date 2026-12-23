@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from app.modules.astrotype_v2 import models
-from app.modules.astrotype_v2.fact_extractor import build_placement_fact_rows
+from app.modules.astrotype_v2.fact_extractor import build_aspect_fact_rows, build_placement_fact_rows
 from workers.tasks import astrotype_v2 as worker
 
 
@@ -115,3 +115,28 @@ def test_e29_02_03_placement_distinguishes_zero_false_null_and_missing() -> None
     assert missing["missing_reasons"] == {"retrograde": "absent", "longitude": "absent"}
     assert unknown["missing_reasons"] == {"retrograde": "null", "longitude": "null"}
     assert unknown["retrograde"] is None and missing["longitude"] is None
+
+
+async def test_e29_02_04_aspect_keeps_source_and_unrounded_degrees() -> None:
+    chart = UUID(int=29)
+    aspect = models.NatalAspect(
+        id=UUID(int=32),
+        chart_id=chart,
+        body_a="Saturn",
+        body_b="Mercury",
+        aspect_code="sextile",
+        angle_degrees=60.0,
+        orb_degrees=1.23456789,
+        applying=False,
+        strength=0.8,
+    )
+    repo = AsyncMock()
+    repo.get_aspect_pair_interpretation.return_value = None
+    (fact,), (link,) = await build_aspect_fact_rows(repo, chart_id=chart, aspects=[aspect])
+    assert (fact.payload["body_a"], fact.payload["body_b"]) == ("Mercury", "Saturn")
+    assert fact.payload["aspect_code"] == "sextile"
+    assert fact.payload["orb_degrees"] == aspect.orb_degrees
+    assert fact.payload["angle_degrees"] == 60.0
+    assert fact.payload["applying"] is False
+    assert link.source_id == aspect.id and link.fact_id == fact.id
+    assert link.source_table == models.NatalAspect.__tablename__

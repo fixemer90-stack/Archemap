@@ -11,8 +11,10 @@ from app.modules.astrotype_v2.fact_extractor import build_placement_fact_rows
 from app.modules.astrotype_v2.llm_segments import StructuredSegmentProviderAdapter, build_segment_prompt
 from app.modules.astrotype_v2.models import NatalPlanetPosition
 from app.modules.astrotype_v2.outline import SECTION_ORDER, build_report_outline_v2
+from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2
 from app.modules.astrotype_v2.segment_inputs import build_section_render_inputs_v2
 from app.modules.astrotype_v2.synthesis import build_natal_synthesis_row
+from app.modules.llm.exceptions import LLMInvalidResponseError, LLMTimeoutError
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 from workers.tasks.astrotype_v2 import _synthesis_contract
 
@@ -78,3 +80,37 @@ async def test_e29_01_01_v2_mercury_wire_baseline(monkeypatch: pytest.MonkeyPatc
     assert original == changed
     _, _, control = await snapshot(False, "Gemini")
     assert original["perception_and_mind"] != control["perception_and_mind"]
+
+
+def _response(content: str, reason: str) -> dict[str, Any]:
+    return {"choices": [{"message": {"content": content}, "finish_reason": reason}]}
+
+
+def test_e29_01_02_stop_and_length_are_not_equivalent() -> None:
+    provider = _provider()
+    valid = ReportSegmentOutputV2(
+        section_id="core_pattern", title="Test", body="Short.", covered_theme_ids=["a"], evidence_ids=["b"]
+    ).model_dump_json()
+    assert provider._parse_response(_response(valid, "stop"), ReportSegmentOutputV2).body == "Short."
+    with pytest.raises(LLMInvalidResponseError) as truncated:
+        provider._parse_response(_response(valid, "length"), ReportSegmentOutputV2)
+    assert truncated.value.code == "llm_truncated_response"
+    with pytest.raises(LLMInvalidResponseError) as invalid:
+        provider._parse_response(_response("{", "stop"), ReportSegmentOutputV2)
+    assert invalid.value.code == "llm_invalid_json"
+
+
+@pytest.mark.asyncio
+async def test_e29_01_02_transport_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def timeout(self: httpx.AsyncClient, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        raise httpx.ReadTimeout("offline")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", timeout)
+    input_stub: Any = ReportSegmentOutputV2(
+        section_id="core_pattern", title="Test", body="Short.", covered_theme_ids=[], evidence_ids=[]
+    )
+    with pytest.raises(LLMTimeoutError) as failure:
+        await _provider().generate_structured(
+            prompt="offline", narrative_input=input_stub, schema=ReportSegmentOutputV2
+        )
+    assert failure.value.code == "llm_timeout"

@@ -106,6 +106,14 @@ class DeepSeekProvider:
         schema: type[StructuredSchemaT],
         narrative_input: Any | None = None,
     ) -> StructuredSchemaT:
+        is_self_segment = schema.__name__ == "ReportSegmentOutputV2"
+        if (
+            is_self_segment
+            and isinstance(response_payload, dict)
+            and _first_choice_value(response_payload, "finish_reason") == "length"
+        ):
+            raise LLMInvalidResponseError("Self segment was truncated", code="llm_truncated_response")
+
         try:
             content = response_payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
@@ -124,10 +132,10 @@ class DeepSeekProvider:
                 "LLM provider returned non-JSON content: "
                 f"finish_reason={finish_reason!r}; content_len={len(content or '')}; "
                 f"preview={preview!r}; usage={usage}",
-                code="llm_invalid_response",
+                code="llm_invalid_json" if is_self_segment else "llm_invalid_response",
             ) from exc
 
-        if isinstance(parsed_content, list) and schema.__name__ == "ReportSegmentOutputV2":
+        if isinstance(parsed_content, list) and is_self_segment:
             parsed_content = _normalize_report_segment_output_v2_shape(
                 {"sections": parsed_content},
                 narrative_input,

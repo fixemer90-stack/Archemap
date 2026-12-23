@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from time import perf_counter
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy import select, text
@@ -28,7 +27,7 @@ from app.modules.analytics.self_readiness import observe_self_readiness, stage_s
 from app.modules.analytics.service import emit_business_event
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.business_events import emit_self_generation_failure
-from app.modules.astrotype_v2.chart_adapter import NatalTimingProvenance, build_natal_chart_rows
+from app.modules.astrotype_v2.chart_adapter import NatalTimingProvenance, build_natal_chart_rows, resolve_birth_utc
 from app.modules.astrotype_v2.chart_persistence import persist_natal_chart_rows
 from app.modules.astrotype_v2.fact_extractor import (
     build_aspect_fact_rows,
@@ -981,9 +980,7 @@ async def _get_or_create_chart(
     if profile.latitude == 0.0 and profile.longitude == 0.0:
         raise ValueError("Координаты места рождения не определены. Укажите место рождения в профиле.")
     birth_time = profile.birth_time or time(12, 0)
-    local_tz = ZoneInfo(profile.timezone)
-    birth_dt_local = datetime.combine(profile.birth_date, birth_time).replace(tzinfo=local_tz)
-    birth_dt_utc = birth_dt_local.astimezone(UTC)
+    birth_dt_utc = resolve_birth_utc(profile.birth_date, birth_time, profile.timezone)
     input_payload = {
         "profile_id": str(profile.id),
         "birth_date": profile.birth_date.isoformat(),

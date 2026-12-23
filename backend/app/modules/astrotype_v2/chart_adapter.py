@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from datetime import time
+from datetime import UTC, date, datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.chart_engine.features import SIGN_ELEMENTS, SIGN_MODALITIES
 from app.chart_engine.types import ChartData
@@ -188,3 +189,23 @@ def _build_pattern_rows(
                 )
             )
     return rows
+
+
+def resolve_birth_utc(day: date, clock: time, timezone_name: str) -> datetime:
+    """Resolve a wall clock only when the zone identifies exactly one instant.
+
+    Stored profile times do not carry a confirmed fold. Try both offsets and
+    discard any candidate that maps back to a different local clock.
+    """
+    zone = ZoneInfo(timezone_name)
+    local = datetime.combine(day, clock, tzinfo=None)
+    candidates = set()
+    for fold in (0, 1):
+        instant = local.replace(tzinfo=zone, fold=fold).astimezone(UTC)
+        if instant.astimezone(zone).replace(tzinfo=None) == local:
+            candidates.add(instant)
+    if not candidates:
+        raise ValueError("Birth time is nonexistent in the selected timezone")
+    if len(candidates) != 1:
+        raise ValueError("Birth time is ambiguous in the selected timezone")
+    return candidates.pop()

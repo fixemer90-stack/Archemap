@@ -971,6 +971,20 @@ async def _wait_for_existing_report(
     return None
 
 
+async def prepare_self_v3_chart(
+    *, repository: AstrotypeV2Repository, profile: PersonProfile | _RevisionChartInput, user_id: uuid.UUID
+) -> models.NatalChart:
+    """Isolated V3 entry point. Never reuse a synthetic noon chart as exact."""
+    timing = NatalTimingProvenance(profile.birth_time_accuracy, profile.birth_time)
+    expected = resolve_birth_utc(profile.birth_date, timing.require_self_v3_time(), profile.timezone)
+    chart = await _get_or_create_chart(repository=repository, profile=profile, user_id=user_id)
+    if (chart.calculation_payload or {}).get(
+        "birth_time_proof"
+    ) != timing.as_payload() or chart.birth_datetime_utc != expected:
+        raise ValueError("birth_time_clarification_required")
+    return chart
+
+
 async def _get_or_create_chart(
     *,
     repository: AstrotypeV2Repository,

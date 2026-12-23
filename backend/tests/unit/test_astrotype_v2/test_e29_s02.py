@@ -1,5 +1,6 @@
 """E29 Self: verify local birth time at the engine boundary."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, time
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
@@ -192,3 +193,37 @@ async def test_e29_02_05_overlapping_aggregates_keep_distinct_inputs() -> None:
             "balance": balance,
             "members": lineage["members"],
         }
+
+
+@pytest.mark.parametrize(
+    ("accuracy", "clock"), [("unknown", None), ("unknown", time(12)), ("approximate", time(1)), ("exact", None)]
+)
+async def test_e29_02_06_no_interval_proof_requires_clarification(
+    monkeypatch: pytest.MonkeyPatch, accuracy: str, clock: time | None
+) -> None:
+    profile = replace(_profile(date(2001, 1, 1), time(0), "UTC"), birth_time=clock, birth_time_accuracy=accuracy)
+
+    # Both ends are Aries; the middle crosses back into Pisces. No interval solver exists.
+    def crossing(*, birth_datetime: datetime, **kwargs: object) -> ChartData:
+        longitude = 359.99 if birth_datetime.hour == 12 else 0.01
+        raise AssertionError(f"Unproven sample at {longitude}")
+
+    engine = Mock(side_effect=crossing)
+    monkeypatch.setattr(worker, "build_chart", engine)
+    repository = AsyncMock()
+    repository.get_chart_by_profile_engine_input.return_value = None
+    with pytest.raises(ValueError, match="birth_time_clarification_required"):
+        await worker.prepare_self_v3_chart(repository=repository, profile=profile, user_id=UUID(int=30))
+    repository.get_chart_by_profile_engine_input.assert_not_awaited()
+    engine.assert_not_called()
+
+
+async def test_e29_02_06_cached_chart_requires_matching_proof() -> None:
+    profile = _profile(date(2001, 1, 1), time(0), "UTC")
+    repository = AsyncMock()
+    chart = models.NatalChart(
+        calculation_payload={"birth_time_proof": NatalTimingProvenance("unknown", None).as_payload()}
+    )
+    repository.get_chart_by_profile_engine_input.return_value = chart
+    with pytest.raises(ValueError, match="birth_time_clarification_required"):
+        await worker.prepare_self_v3_chart(repository=repository, profile=profile, user_id=UUID(int=30))

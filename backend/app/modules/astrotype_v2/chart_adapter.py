@@ -24,6 +24,12 @@ class NatalTimingProvenance:
     birth_time_accuracy: str
     birth_time: time | None
 
+    def require_self_v3_time(self) -> time:
+        """Without an interval solver no single sample can establish stability."""
+        if self.birth_time_accuracy != "exact" or self.birth_time is None:
+            raise ValueError("birth_time_clarification_required")
+        return self.birth_time
+
     def as_payload(self) -> dict[str, object]:
         has_user_time = self.birth_time is not None and self.birth_time_accuracy in {"exact", "approximate"}
         return {

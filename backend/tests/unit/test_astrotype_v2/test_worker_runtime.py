@@ -152,8 +152,8 @@ async def test_llm_segments_persist_failed_validation_rows_without_losing_ready_
     ]
     assert by_key["core_pattern"].status == "ready"
     assert by_key["perception_and_mind"].status == "failed_validation"
-    assert by_key["perception_and_mind"].error == "SegmentValidationError: missing depth moves: ['lived manifestation']"
-    assert by_key["perception_and_mind"].payload["error"]["class"] == "SegmentValidationError"
+    assert by_key["perception_and_mind"].error == "validation_failed"
+    assert by_key["perception_and_mind"].payload["error"] == {"code": "validation_failed", "stage": "validation"}
     assert by_key["perception_and_mind"].payload["request"]["section_id"] == "perception_and_mind"
     assert repository.session.commits >= 1
 

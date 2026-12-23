@@ -49,9 +49,11 @@ from app.modules.astrotype_v2.report_assembler import (
 )
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
+from app.modules.astrotype_v2.segment_errors import segment_failure
 from app.modules.astrotype_v2.segment_inputs import build_section_render_inputs_v2
 from app.modules.astrotype_v2.segment_validation import SegmentValidationError
 from app.modules.astrotype_v2.synthesis import NatalSynthesisV2, build_natal_synthesis_row
+from app.modules.llm.exceptions import LLMError
 from app.modules.llm.provider import get_llm_provider
 from app.modules.profiles.models import PersonProfile, ProfileBirthDataRevision
 from app.modules.profiles.observability import birth_data_refinement_telemetry
@@ -1214,8 +1216,9 @@ def _failed_segment(
     status: str,
     exc: Exception,
 ) -> models.ReportSegmentGeneration:
-    error_class = type(exc).__name__
-    message = str(exc)
+    failure = segment_failure(status, exc.code if isinstance(exc, LLMError) else None)
+    if failure is None:
+        raise ValueError("Invalid failure status")
     request_payload = section_input.to_payload()
     return models.ReportSegmentGeneration(
         chart_id=section_input.chart_id,
@@ -1228,13 +1231,9 @@ def _failed_segment(
         payload={
             "request": request_payload,
             "request_hash": _stable_hash(request_payload),
-            "error": {
-                "class": error_class,
-                "message": message,
-                "retry_scope": "section_only",
-            },
+            "error": failure,
         },
-        error=f"{error_class}: {message}",
+        error=failure["code"],
     )
 
 

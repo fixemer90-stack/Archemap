@@ -6,17 +6,21 @@ from uuid import UUID
 
 import httpx
 import pytest
+from sqlalchemy import JSON, MetaData, Table, create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateTable
 
+from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.fact_extractor import build_placement_fact_rows
 from app.modules.astrotype_v2.llm_segments import StructuredSegmentProviderAdapter, build_segment_prompt
 from app.modules.astrotype_v2.models import NatalPlanetPosition
 from app.modules.astrotype_v2.outline import SECTION_ORDER, build_report_outline_v2
-from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2
+from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
 from app.modules.astrotype_v2.segment_inputs import build_section_render_inputs_v2
 from app.modules.astrotype_v2.synthesis import build_natal_synthesis_row
 from app.modules.llm.exceptions import LLMInvalidResponseError, LLMTimeoutError
 from app.modules.llm.providers.deepseek import DeepSeekProvider
-from workers.tasks.astrotype_v2 import _synthesis_contract
+from workers.tasks.astrotype_v2 import _generate_llm_segment_safely, _synthesis_contract
 
 
 class CapturedRequestError(Exception):
@@ -127,3 +131,59 @@ def test_e29_01_03_invalid_json_is_private(content: str, caplog: pytest.LogCaptu
     assert failure.value.__cause__ is None
     assert failure.value.__context__ is None
     assert "SELF_PRIVATE_29" not in caplog.text
+
+
+PRIVATE = "SELF_PRIVATE_29"
+
+
+@pytest.mark.parametrize(
+    ("reason", "code", "stage"),
+    [
+        ("stop", "llm_invalid_json", "parse"),
+        ("length", "llm_truncated_response", "completion"),
+        ("unknown", "provider_failed", "provider"),
+    ],
+)
+async def test_e29_01_04_committed_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, reason: str, code: str, stage: str
+) -> None:
+    async def send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        if reason == "unknown":
+            raise LLMInvalidResponseError(str({"nested": {"preview": PRIVATE}}), code=PRIVATE)
+        return httpx.Response(200, request=request, json=_response('{"body":"' + PRIVATE, reason))
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    section = SectionRenderInputV2(
+        chart_id=UUID(int=29),
+        source_version="v2.0",
+        section_id="core_pattern",
+        section_title="Test",
+        section_purpose="offline",
+        owned_themes=[],
+        reference_themes=[],
+        forbidden_theme_ids=[],
+        evidence_ids=[],
+        already_explained={},
+        style_contract={},
+        depth_contract={},
+        continuation_policy={},
+    )
+    adapter = StructuredSegmentProviderAdapter(provider=_provider(), provider_name="deepseek", model_name="offline")
+    row = await _generate_llm_segment_safely(provider=adapter, section_input=section, outline_id=UUID(int=30))
+    # Exercise the actual ORM bind and result processors in an isolated single-table database.
+    engine = create_engine("sqlite://")
+    table = Table(models.ReportSegmentGeneration.__tablename__, models.ReportSegmentGeneration.metadata).to_metadata(
+        MetaData()
+    )
+    table.c.payload.type = JSON()
+    with engine.begin() as conn:
+        conn.execute(CreateTable(table, include_foreign_key_constraints=[]))
+    with Session(engine, expire_on_commit=False) as session:
+        session.add(row)
+        session.commit()
+    with Session(engine) as reader:
+        saved = reader.get(models.ReportSegmentGeneration, row.id)
+        assert saved is not None and saved.status == "failed_provider"
+        assert PRIVATE not in json.dumps([saved.error, saved.payload]) + caplog.text
+        assert saved.error == code
+        assert saved.payload["error"] == {"stage": stage, "code": code}

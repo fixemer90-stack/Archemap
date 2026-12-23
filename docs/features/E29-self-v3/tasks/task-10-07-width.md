@@ -8,7 +8,7 @@ depends_on: ["10.06"]
 
 # 10.07 · Не разрывать слова при наличии места
 
-[10.06](task-10-06-anchor.md) · [Очередь](index.md) · [S10](../S10-reader.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [11.01](task-11-01-source.md)
+[10.06](task-10-06-anchor.md) · [Очередь](index.md) · [S10](../S10-reader.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [10.08](task-10-08-contents.md)
 
 **До начала:** [10.06](task-10-06-anchor.md). **Тип:** Веб. **Требование:** FR-E29.10 / T10.
 

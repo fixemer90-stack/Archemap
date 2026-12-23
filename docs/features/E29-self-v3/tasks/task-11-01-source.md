@@ -8,7 +8,7 @@ depends_on: ["S09"]
 
 # 11.01 · Выбрать снимок для экспорта по ID
 
-[10.07](task-10-07-width.md) · [Очередь](index.md) · [S11](../S11-pdf.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [11.02](task-11-02-access.md)
+[10.16](task-10-16-responsive.md) · [Очередь](index.md) · [S11](../S11-pdf.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [11.02](task-11-02-access.md)
 
 **До начала:** [S09](../S09-publication.md). **Тип:** Интеграция. **Требование:** FR-E29.11 / T11.
 

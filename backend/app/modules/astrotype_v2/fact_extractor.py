@@ -23,6 +23,13 @@ def build_placement_fact_rows(
     for position in positions:
         fact_id = uuid.uuid4()
         fact_key = _placement_fact_key(position)
+        # Unassigned ORM attributes also read as None. Keep explicit null distinct
+        # at extraction; a stored False or zero must not count as missing.
+        missing_reasons = {
+            key: "null" if key in vars(position) else "absent"
+            for key in ("retrograde", "longitude", "sign_degree")
+            if getattr(position, key) is None
+        }
         fact = models.NatalFact(
             id=fact_id,
             chart_id=chart_id,
@@ -41,6 +48,7 @@ def build_placement_fact_rows(
                 "house_number": position.house_number,
                 "retrograde": position.retrograde,
                 "longitude": position.longitude,
+                **({"missing_reasons": missing_reasons} if missing_reasons else {}),
             },
             source_version=source_version,
         )

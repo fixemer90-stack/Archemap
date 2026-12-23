@@ -6,6 +6,8 @@ from uuid import UUID
 
 import pytest
 
+from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.fact_extractor import build_placement_fact_rows
 from workers.tasks import astrotype_v2 as worker
 
 
@@ -77,3 +79,39 @@ async def test_e29_02_02_after_fold_is_unambiguous(monkeypatch: pytest.MonkeyPat
         _profile(date(2024, 11, 3), time(2, 30), "America/New_York"),
         datetime(2024, 11, 3, 7, 30, tzinfo=UTC),
     )
+
+
+def test_e29_02_03_placement_distinguishes_zero_false_null_and_missing() -> None:
+    chart = UUID(int=29)
+    position = models.NatalPlanetPosition(
+        id=UUID(int=31), chart_id=chart, body="Mercury", sign="Aries", sign_degree=0.0, house_number=None
+    )
+
+    def extract() -> dict[str, object]:
+        facts, links = build_placement_fact_rows(chart_id=chart, positions=[position])
+        assert links[0].source_id == position.id and links[0].fact_id == facts[0].id
+        assert facts[0].payload["house_number"] is None
+        assert facts[0].payload["sign_degree"] == 0.0
+        return facts[0].payload
+
+    missing = extract()
+    position.retrograde = False
+    position.longitude = 0.0
+    direct = extract()
+    assert direct["retrograde"] is False and direct["longitude"] == 0.0
+    assert "missing_reasons" not in direct
+    null_row = models.NatalPlanetPosition(
+        id=position.id,
+        chart_id=chart,
+        body="Mercury",
+        sign="Aries",
+        sign_degree=0.0,
+        house_number=None,
+        longitude=None,
+        retrograde=None,
+    )
+    position = null_row
+    unknown = extract()
+    assert missing["missing_reasons"] == {"retrograde": "absent", "longitude": "absent"}
+    assert unknown["missing_reasons"] == {"retrograde": "null", "longitude": "null"}
+    assert unknown["retrograde"] is None and missing["longitude"] is None

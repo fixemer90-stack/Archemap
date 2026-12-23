@@ -6,7 +6,9 @@ from uuid import UUID
 
 import pytest
 
+from app.chart_engine.types import ChartData, PlanetPosition
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.chart_adapter import NatalTimingProvenance, build_natal_chart_rows
 from app.modules.astrotype_v2.fact_extractor import build_aspect_fact_rows, build_placement_fact_rows
 from workers.tasks import astrotype_v2 as worker
 
@@ -140,3 +142,53 @@ async def test_e29_02_04_aspect_keeps_source_and_unrounded_degrees() -> None:
     assert fact.payload["applying"] is False
     assert link.source_id == aspect.id and link.fact_id == fact.id
     assert link.source_table == models.NatalAspect.__tablename__
+
+
+async def test_e29_02_05_overlapping_aggregates_keep_distinct_inputs() -> None:
+    rows = build_natal_chart_rows(
+        chart_data=ChartData(
+            datetime(2000, 1, 1, tzinfo=UTC),
+            1,
+            1,
+            "UTC",
+            planets=[
+                PlanetPosition("Mercury", 0, 0, 1, "Aries", 0, 1),
+                PlanetPosition("Sun", 120, 0, 1, "Leo", 0, 2),
+                PlanetPosition("Moon", 90, 0, 1, "Cancer", 0, 1),
+                PlanetPosition("Ascendant", 0, 0, 1, "Aries", 0, 1),
+            ],
+        ),
+        user_id=UUID(int=1),
+        profile_id=UUID(int=2),
+        engine_version="test",
+        input_hash="offline",
+        timing_provenance=NatalTimingProvenance("exact", time(0)),
+    )
+    facts, _ = await worker._create_fact_rows(
+        repository=AsyncMock(),
+        chart_id=rows.chart.id,
+        positions=rows.planet_positions,
+        aspects=[],
+        balances=rows.balances,
+        patterns=rows.patterns,
+    )
+    payload = {f.fact_key: f.payload for f in facts}
+    placements = {f.payload["body"]: f.fact_key for f in facts if f.fact_type == "placement"}
+    for key, members in [
+        ("element:fire", ["Mercury", "Sun"]),
+        ("house:1", ["Mercury", "Moon"]),
+        ("modality:cardinal", ["Mercury", "Moon"]),
+    ]:
+        balance = "balance:" + key
+        lineage = payload[balance]["lineage"]
+        assert lineage == {
+            "rule": "share_v1",
+            "members": sorted(placements[x] for x in members),
+            "population": sorted(placements[x] for x in ("Sun", "Mercury", "Moon")),
+        }
+        pattern = payload["pattern:emphasis_" + key.replace(":", "_")]
+        assert pattern["lineage"] == {
+            "rule": "rank_one_at_least_half_v1",
+            "balance": balance,
+            "members": lineage["members"],
+        }

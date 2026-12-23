@@ -132,24 +132,24 @@ def _aspect_strength(orb_degrees: float) -> float:
     return round(max(0.0, min(1.0, 1.0 - abs(orb_degrees) / 12.0)), 3)
 
 
+def balance_groups(body: str, sign: str, house: int | None) -> dict[str, str]:
+    """Use identical population rules for aggregate values and their evidence."""
+    if body in _BALANCE_BODIES_EXCLUDED:
+        return {}
+    groups = {"element": SIGN_ELEMENTS.get(sign, "unknown"), "modality": SIGN_MODALITIES.get(sign, "unknown")}
+    if house is not None:
+        groups["house"] = str(house)
+    return groups
+
+
 def _build_balance_rows(chart_id: uuid.UUID, chart_data: ChartData) -> list[models.NatalChartBalance]:
-    rows: list[models.NatalChartBalance] = []
-    element_counts: Counter[str] = Counter()
-    modality_counts: Counter[str] = Counter()
-    house_counts: Counter[int] = Counter()
-
+    counts: dict[str, Counter[str]] = {key: Counter() for key in ("element", "modality", "house")}
     for planet in chart_data.planets:
-        if planet.name in _BALANCE_BODIES_EXCLUDED:
-            continue
-        element_counts[SIGN_ELEMENTS.get(planet.sign, "unknown")] += 1
-        modality_counts[SIGN_MODALITIES.get(planet.sign, "unknown")] += 1
-        if planet.house is not None:
-            house_counts[planet.house] += 1
-
-    rows.extend(_counter_to_balance_rows(chart_id, "element", element_counts))
-    rows.extend(_counter_to_balance_rows(chart_id, "modality", modality_counts))
-    rows.extend(_counter_to_balance_rows(chart_id, "house", house_counts))
-    return rows
+        for category, key in balance_groups(planet.name, planet.sign, planet.house).items():
+            counts[category][key] += 1
+    return [
+        row for category, counter in counts.items() for row in _counter_to_balance_rows(chart_id, category, counter)
+    ]
 
 
 def _counter_to_balance_rows(

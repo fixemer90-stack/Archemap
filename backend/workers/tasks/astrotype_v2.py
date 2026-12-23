@@ -1066,6 +1066,7 @@ async def _create_fact_rows(
     placement_facts, placement_evidence = build_placement_fact_rows(chart_id=chart_id, positions=positions)
     balance_facts, balance_evidence = build_balance_pattern_fact_rows(
         chart_id=chart_id,
+        placements=placement_facts,
         balances=balances,
         patterns=patterns,
     )

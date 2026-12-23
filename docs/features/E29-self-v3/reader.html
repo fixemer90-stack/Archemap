@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Astrotype · Портрет — макет чтения</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #fbf8f2;
+        color: #201b2f;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        --accent: #5b3fd6;
+        --line: #ded8d2;
+        --muted: #675f72;
+        --paper: #fbf8f2;
+        --wash: #ede9fb;
+        --top: 68px;
+      }
+      button,
+      a {
+        color: inherit;
+        text-decoration: none;
+        font: inherit;
+        cursor: pointer;
+      }
+      button {
+        background: none;
+        border: none;
+        padding: 0;
+      }
+      button,
+      a,
+      summary {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--accent);
+      }
+      summary:before {
+        content: "＋";
+        margin-right: 8px;
+      }
+      details[open] summary:before {
+        content: "−";
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--paper);
+        border-bottom: 1px solid var(--line);
+      }
+      .bar,
+      .spread {
+        max-width: 1180px;
+        padding: 0 40px;
+        margin: auto;
+      }
+      .bar {
+        height: var(--top);
+        display: flex;
+        align-items: center;
+        gap: 22px;
+      }
+      .word {
+        font: bold 22px Georgia;
+        letter-spacing: -0.7px;
+      }
+      .star {
+        color: var(--accent);
+        font-size: 25px;
+        margin-right: 7px;
+      }
+      .tag {
+        color: var(--muted);
+        font-size: 13px;
+        border-left: 1px solid var(--line);
+        padding-left: 22px;
+      }
+      .right {
+        margin-left: auto;
+        color: var(--accent);
+        font-weight: 550;
+        font-size: 14px;
+      }
+      .spread {
+        display: grid;
+        grid-template-columns: 300px minmax(0, 1fr);
+        gap: clamp(44px, 7vw, 100px);
+      }
+      aside {
+        align-self: start;
+        position: sticky;
+        top: calc(var(--top) + 18px);
+        max-height: calc(100dvh - var(--top) - 30px);
+        overflow: auto;
+        padding: 8px 8px 18px 4px;
+      }
+      nav a {
+        display: grid;
+        grid-template-columns: 26px minmax(0, 1fr);
+        padding: 6px 10px;
+        line-height: 1.35;
+        font-size: 14px;
+        gap: 6px;
+        border-radius: 8px;
+      }
+      nav a:hover,
+      nav a[aria-current] {
+        background: var(--wash);
+        color: var(--accent);
+      }
+      nav a[aria-current] {
+        font-weight: 650;
+        box-shadow: inset 3px 0 var(--accent);
+      }
+      nav span {
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+      }
+      small,
+      .group {
+        font: 600 11px/1.5 system-ui;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .group {
+        margin: 10px 10px 3px;
+      }
+      main {
+        min-width: 0;
+        max-width: 690px;
+      }
+      section {
+        border-bottom: 1px solid var(--line);
+        padding: 58px 0 42px;
+        scroll-margin-top: calc(var(--top) + 1px);
+      }
+      section:focus {
+        outline: none;
+      }
+      h1,
+      h2 {
+        font:
+          normal clamp(36px, 4vw, 60px)/1.08 Georgia,
+          serif;
+        letter-spacing: -0.036em;
+        text-wrap: pretty;
+        margin: 18px 0 28px;
+      }
+      p {
+        font:
+          normal clamp(19px, 1.55vw, 22px)/1.68 Georgia,
+          serif;
+        margin: 0 0 1.1em;
+      }
+      small {
+        color: var(--accent);
+      }
+      .steps {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 30px;
+        color: var(--accent);
+        gap: 12px;
+        font-size: 15px;
+      }
+      .steps a {
+        padding: 0 4px;
+      }
+      .steps a:last-child {
+        text-align: right;
+        margin-left: auto;
+      }
+      #open {
+        display: none;
+      }
+      dialog {
+        border: none;
+        background: var(--paper);
+        color: inherit;
+        width: min(100%, 520px);
+        padding: 0 20px 20px;
+        max-height: 86dvh;
+        border-radius: 24px 24px 0 0;
+        margin: auto auto 0;
+      }
+      dialog::backdrop {
+        background: #19132680;
+      }
+      body:has(dialog[open]) {
+        overflow: hidden;
+      }
+      .handle {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        position: sticky;
+        top: 0;
+        background: var(--paper);
+        padding: 8px 0;
+        z-index: 1;
+      }
+      .handle button {
+        width: 44px;
+        font-size: 26px;
+        justify-content: center;
+      }
+      .note {
+        font-size: 14px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      #basis {
+        min-height: 95vh;
+      }
+      #basis a {
+        color: var(--accent);
+      }
+      #label {
+        font-weight: 600;
+      }
+      .track {
+        height: 2px;
+        background: var(--accent);
+        width: 0;
+      }
+      .caption {
+        font-size: 13px;
+        color: var(--muted);
+        padding: 16px 10px;
+      }
+      .resume {
+        display: none;
+        color: var(--accent);
+        padding: 8px 0;
+        font-size: 15px;
+        border-bottom: 1px solid var(--line);
+      }
+      @media (max-width: 959px) {
+        body {
+          --top: 56px;
+        }
+        .bar {
+          padding: 0 18px;
+          gap: 10px;
+        }
+        .spread {
+          display: block;
+          padding: 0 max(18px, 4vw);
+        }
+        aside,
+        .tag {
+          display: none;
+        }
+        main {
+          margin: auto;
+        }
+        #open {
+          display: flex;
+          gap: 8px;
+          color: var(--accent);
+          font-size: 15px;
+        }
+        .word {
+          font-size: 19px;
+        }
+        .star {
+          font-size: 18px;
+        }
+        .right {
+          font-size: 13px;
+        }
+        section {
+          padding: 36px 0 30px;
+        }
+        h1,
+        h2 {
+          font-size: clamp(29px, 7vw, 44px);
+        }
+        nav a {
+          font-size: 16px;
+          padding: 11px 8px;
+        }
+        dialog nav {
+          padding-bottom: env(safe-area-inset-bottom);
+        }
+        .word {
+          display: none;
+        }
+        .steps {
+          font-size: 14px;
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #191624;
+          color: #f5f1ea;
+          --accent: #c5b5ff;
+          --muted: #bcb5cd;
+          --line: #423c50;
+          --paper: #191624;
+          --wash: #352c51;
+        }
+      }
+      dialog {
+        overflow: hidden;
+        padding-bottom: 0;
+      }
+      dialog nav {
+        overflow-y: auto;
+        max-height: calc(86dvh - 60px);
+        padding: 3px 4px 20px;
+        overscroll-behavior: contain;
+      }
+      @media (max-width: 959px) {
+        dialog nav {
+          padding-bottom: calc(20px + env(safe-area-inset-bottom));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="word"><span class="star">✧</span>Astrotype</div>
+        <div class="tag">Личный портрет</div>
+        <button id="open" aria-haspopup="dialog">☰ Содержание</button
+        ><a class="right" href="#basis">Карта и расчёты</a>
+      </div>
+      <div class="track"></div>
+    </header>
+    <div class="spread">
+      <aside>
+        <div class="caption" id="label">Содержание</div>
+        <nav aria-label="Главы"></nav>
+      </aside>
+      <main><a class="resume"></a></main>
+    </div>
+    <dialog aria-labelledby="menuTitle">
+      <div class="handle">
+        <strong id="menuTitle">Содержание</strong
+        ><button aria-label="Закрыть">×</button>
+      </div>
+      <nav aria-label="Главы"></nav>
+    </dialog>
+    <script>
+      const chapters = [
+          [
+            "01",
+            "core",
+            "Ядро вашей личности",
+            "В новой компании вы можете долго слушать, а в незнакомой задаче почти сразу предложить свой способ работы. Возможно, в обоих случаях вам важно понять, где у вас есть свобода манёвра. Иногда для этого нужно осмотреться, иногда — попробовать самому.",
+            "Вспомните, как меняется ваше отношение к просьбе, если вместо подробной инструкции вам оставляют выбор. Задача та же, но теперь у вас есть возможность найти свой ход. Даже если в итоге вы выберете предложенный путь, само решение останется за вами.",
+          ],
+          [
+            "02",
+            "impression",
+            "Каким вас видят и какой вы внутри",
+            "Когда вы задаёте несколько точных вопросов подряд, со стороны это может выглядеть как уверенность в своей позиции. А внутри вы, возможно, пока только ищете, за что зацепиться, чтобы составить мнение.",
+            "В переписке такое различие бывает особенно заметно. Пока вы уточняете детали, собеседник может уже ждать вашего решения. Иногда достаточно сказать, что вы ещё обдумываете ответ.",
+          ],
+          [
+            "03",
+            "perception",
+            "Как вы воспринимаете мир и мыслите",
+            "Из длинного объяснения вы, возможно, первым делом выхватываете исключение. Стоит понять, почему в одном случае правило не сработало, и вся остальная схема становится яснее.",
+            "Возможно, поэтому вам проще разобраться в новом деле на конкретном примере. Когда перед глазами есть случай, который не укладывается в общее объяснение, становится ясно, какие детали стоит уточнить.",
+          ],
+          [
+            "04",
+            "emotions",
+            "Ваши эмоции и переживания",
+            "Разговор может закончиться вполне спокойно, а раздражение вы заметите уже по дороге домой, когда снова вспомните одну фразу. Иногда пауза помогает понять, что именно вас задело.",
+            "С радостью бывает похоже. Хорошая новость сначала кажется просто фактом, а желание рассказать кому-нибудь о ней приходит чуть позже.",
+          ],
+          [
+            "05",
+            "desires",
+            "Чего вы на самом деле хотите",
+            "Возможно, в приглашении возглавить проект вас сильнее всего радует право выбирать, как всё будет устроено. Если способ работы уже предписан, то и сама должность может оказаться гораздо менее заманчивой.",
+            "Простой способ различить эти желания — представить ту же задачу без названия должности. Что в ней по-прежнему вам интересно?",
+          ],
+          [
+            "06",
+            "action",
+            "Как вы принимаете решения и действуете",
+            "Вы можете неделями выбирать курс и за один вечер собрать первый учебный проект. Возможно, попробовать дело на практике для вас и есть способ принять решение. Если первый вариант не удался, легче переделать его, чем снова сравнивать программы.",
+            "На пробном этапе цена ошибки невелика. Когда решение становится обязательством, прежней лёгкости может не хватить. Здесь имеет значение, оставили ли вы себе возможность пересмотреть первый вариант.",
+          ],
+          [
+            "07",
+            "closeness",
+            "Близость, доверие и уязвимость",
+            "Вам может быть легко подхватить чужие дела в трудную неделю и гораздо труднее сказать: «Побудь со мной, пожалуйста». В такой просьбе приходится показать, насколько для вас важен ответ.",
+            "Доверие может начинаться с небольшой просьбы. Когда есть место и для согласия, и для отказа, легче понять, о чём вы готовы попросить в следующий раз.",
+          ],
+          [
+            "08",
+            "conflict",
+            "Ваши внутренние противоречия",
+            "Возможно, вам нравится договариваться заранее: тогда вы можете спокойно рассчитывать на встречу. Но когда расписаны все выходные, исчезает другое удовольствие — проснуться и решить, чего хочется именно сегодня.",
+            "Иногда обе потребности удаётся совместить, если заранее решить, с кем вы увидитесь, но оставить открытым, чем вы займётесь вместе.",
+          ],
+          [
+            "09",
+            "blindspots",
+            "Что вы можете не замечать в себе",
+            "Когда разговор заходит в тупик, вы, возможно, быстро предлагаете несколько решений. Есть любопытная деталь, за которой можно понаблюдать: успел ли собеседник закончить свою мысль к тому моменту, когда вы уже начали помогать?",
+            "Обратите внимание, что происходит, когда вы чуть дольше слушаете. Возможно, человек сам назовёт то решение, которое вы уже готовы были предложить.",
+          ],
+          [
+            "10",
+            "potential",
+            "Ваши сильные стороны и нереализованный потенциал",
+            "Возможно, вы легко замечаете тот самый шаг, на котором новичок перестаёт понимать объяснение. Если обычно вы просто помогаете одному человеку, попробуйте однажды переделать саму инструкцию. Интересно, станет ли следующий вопрос другим.",
+            "Так привычка замечать место, где теряется смысл, может пригодиться далеко за пределами одного разговора. Начать можно с объяснения, к которому вы сами возвращаетесь чаще всего.",
+          ],
+        ],
+        $ = (s) => document.querySelector(s),
+        all = (s) => [...document.querySelectorAll(s)],
+        menu = $("dialog"),
+        openMenu = $("#open"),
+        main = $("main");
+      let contents = "";
+      const group = {
+        0: "Личность",
+        2: "Восприятие и чувства",
+        4: "Желания и поступки",
+        6: "Близость и противоречия",
+        8: "Взгляд на себя",
+      };
+      chapters.forEach(([n, k, t, a, b], i) => {
+        contents +=
+          (group[i] ? `<div class="group">${group[i]}</div>` : "") +
+          `<a href="#${k}"><span>${n}</span>${t}</a>`;
+        main.insertAdjacentHTML(
+          "beforeend",
+          `<section id="${k}" tabindex="-1"><small>Глава ${n} / 10</small><h2>${t}</h2><p>${a}</p><p>${b}</p><div class="steps">${i ? `<a href="#${chapters[i - 1][1]}">← Назад</a>` : ""}<a href="#${chapters[i + 1]?.[1] || "basis"}">${i === 9 ? "Карта и расчёты" : "Далее · " + chapters[i + 1][0]} →</a></div></section>`,
+        );
+      });
+      main.insertAdjacentHTML(
+        "beforeend",
+        '<section id="basis" tabindex="-1"><small>Приложение</small><h2>Карта и расчёты</h2><p class="note">Демонстрационный макет. Тексты глав — независимые примеры, а не отчёт по одной карте.</p><details><summary>Положения планет</summary><p class="note">Пример: Венера в Овне. Знак указывает, в какой части зодиакального круга находилась планета.</p></details><details><summary>Аспекты</summary><p class="note">Аспект — угловое расстояние между объектами карты, близкое к одному из значимых углов.</p></details><a id="back">← Вернуться к тексту</a></section>',
+      );
+      all("nav").forEach((el) => (el.innerHTML = contents));
+      let active = "",
+        last = "core";
+      const secs = all("section"),
+        saveKey = "astrotype-self-reader-demo";
+      function sync() {
+        let current =
+          secs
+            .filter(
+              (s) =>
+                s.getBoundingClientRect().top <= $("header").offsetHeight + 65,
+            )
+            .pop() || secs[0];
+        if (current.id === active) return;
+        active = current.id;
+        if (active !== "basis") {
+          last = active;
+          try {
+            if (last !== "core" || location.hash === "#core")
+              localStorage.setItem(saveKey, last);
+          } catch {}
+        }
+        $("#back").href = "#" + last;
+        const ix = secs.indexOf(current);
+        $(".track").style.width = ix === 10 ? "0" : (ix + 1) * 10 + "%";
+        $("#label").textContent =
+          ix === 10 ? "Карта и расчёты" : `Содержание · ${ix + 1} из 10`;
+        openMenu.textContent =
+          ix === 10 ? "☰ Содержание" : `☰ Главы · ${ix + 1}/10`;
+        all("nav a").forEach((a) => {
+          if (a.hash === "#" + active) {
+            a.setAttribute("aria-current", "location");
+            if (a.closest("aside")) {
+              const pane = $("aside");
+              if (
+                a.offsetTop + a.offsetHeight >
+                  pane.scrollTop + pane.clientHeight ||
+                a.offsetTop < pane.scrollTop
+              )
+                pane.scrollTop = a.offsetTop - 70;
+            }
+          } else a.removeAttribute("aria-current");
+        });
+      }
+      function show() {
+        const target = document.getElementById(location.hash.slice(1));
+        if (!target || target.tagName !== "SECTION") return;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView();
+        sync();
+      }
+      openMenu.onclick = () => {
+        menu.showModal();
+        const link = $("dialog [aria-current]") || $("dialog nav a");
+        link.focus({ preventScroll: true });
+        const list = menu.querySelector("nav");
+        list.scrollTop = 0;
+        const y =
+          link.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        if (y + link.offsetHeight > list.clientHeight) list.scrollTop = y;
+      };
+      $("dialog button").onclick = () => menu.close();
+      menu.onclick = (e) => {
+        if (e.target === menu && e.clientY < menu.getBoundingClientRect().top)
+          menu.close();
+      };
+      document.addEventListener("click", (e) => {
+        const a = e.target.closest("a");
+        if (!a) return;
+        if (menu.open) menu.close();
+        if (a.hash === location.hash) {
+          e.preventDefault();
+          show();
+        }
+      });
+      addEventListener("hashchange", show);
+      addEventListener("scroll", sync, { passive: true });
+      addEventListener("resize", () => {
+        if (innerWidth >= 960 && menu.open) menu.close();
+        sync();
+      });
+      try {
+        const saved = chapters.find(
+          (c) => c[1] === localStorage.getItem(saveKey),
+        );
+        if (!location.hash && saved && saved[0] !== "01") {
+          const resume = $(".resume");
+          resume.href = "#" + saved[1];
+          resume.textContent = "Продолжить · " + saved[2] + " →";
+          resume.style.display = "flex";
+        }
+      } catch {}
+      show();
+      sync();
+    </script>
+  </body>
+</html>

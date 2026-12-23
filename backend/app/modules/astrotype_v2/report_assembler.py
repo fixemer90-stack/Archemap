@@ -12,6 +12,7 @@ from typing import Any
 
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.schemas import NatalReportSectionV2, NatalReportV2, ReportSegmentOutputV2
+from app.modules.astrotype_v2.segment_errors import public_error_code
 
 REPORT_CONTRACT_VERSION = "natal_report_v2"
 
@@ -324,7 +325,7 @@ def _segment_diagnostics(segment_rows: list[models.ReportSegmentGeneration]) -> 
         {
             "section_key": segment.section_key,
             "status": segment.status,
-            "error": segment.error,
+            "error": public_error_code(segment.status, segment.error),
         }
         for segment in segment_rows
         if segment.status != "ready"

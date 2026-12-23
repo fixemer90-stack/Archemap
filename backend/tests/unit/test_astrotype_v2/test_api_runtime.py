@@ -134,7 +134,7 @@ def test_build_report_progress_v2_exposes_segment_level_state_and_overall_status
                 "provider": "fake",
                 "model": "fake-model",
                 "prompt_version": "astrotype_v2_segment_v1",
-                "error": "provider timeout",
+                "error": "provider_failed",
             },
         ],
     }
@@ -239,7 +239,7 @@ def test_build_generation_status_payload_exposes_failed_section_diagnostics() ->
         "segment_status": "failed_validation",
         "provider": "fake",
         "model": "fake-model",
-        "error": "SegmentValidationError: missing depth moves",
+        "error": "validation_failed",
     }
 
 

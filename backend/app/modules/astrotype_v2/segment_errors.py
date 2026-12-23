@@ -23,3 +23,8 @@ def segment_failure(status: str, reason: object) -> dict[str, str] | None:
     else:
         return None
     return {"stage": _STAGES[code], "code": code}
+
+
+def public_error_code(status: str, reason: object) -> str | None:
+    failure = segment_failure(status, reason)
+    return failure["code"] if failure else None

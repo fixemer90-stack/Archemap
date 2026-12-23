@@ -305,7 +305,7 @@ def test_build_partial_natal_report_row_preserves_ready_sections_and_failed_diag
     assert report.narrative_payload["sections"][0]["section_id"] == "core_pattern"
     assert report.narrative_payload["section_order"] == ["core_pattern", "perception_and_mind"]
     assert report.narrative_payload["segment_diagnostics"] == [
-        {"section_key": "perception_and_mind", "status": "failed_validation", "error": failed.error}
+        {"section_key": "perception_and_mind", "status": "failed_validation", "error": "validation_failed"}
     ]
     assert report.assembled_payload["status"] == "partial"
     assert report.assembled_payload["reader_view"]["hero"]["status_label"] == "Часть текстовых разделов готова"

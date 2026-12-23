@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.segment_errors import public_error_code
 from app.modules.profiles.models import PersonProfile
 
 PROGRESS_CONTRACT_VERSION = "astrotype_v2_report_progress_v1"
@@ -155,7 +156,7 @@ def build_generation_status_payload(
         else None,
         "celery_task_id": generation.celery_task_id,
         "sections": segment_items,
-        "diagnostics": generation.diagnostics,
+        "diagnostics": _public_generation_diagnostics(generation.diagnostics),
     }
     if report is not None:
         payload["links"] = {
@@ -207,7 +208,7 @@ def _generation_section_diagnostics(
                 ),
                 "provider": segment.provider if segment is not None else None,
                 "model": segment.model if segment is not None else None,
-                "error": segment.error if segment is not None else None,
+                "error": public_error_code(segment.status, segment.error) if segment is not None else None,
             }
         )
     return diagnostics
@@ -243,15 +244,77 @@ def _segment_progress(segment: models.ReportSegmentGeneration, *, parent_status:
         "provider": segment.provider,
         "model": segment.model,
         "prompt_version": segment.prompt_version,
-        "error": segment.error,
+        "error": public_error_code(segment.status, segment.error),
     }
 
 
 def _segment_payload(segment: models.ReportSegmentGeneration, *, parent_status: str) -> dict[str, Any]:
     return {
         **_segment_progress(segment, parent_status=parent_status),
-        "payload": segment.payload,
+        "payload": public_segment_payload(segment),
     }
+
+
+def public_segment_payload(segment: models.ReportSegmentGeneration) -> dict[str, Any]:
+    # Never return a failed draft, provider request or arbitrary nested metadata.
+    if segment.status != "ready" or not isinstance(segment.payload, dict):
+        return {}
+    response = segment.payload.get("response")
+    if not isinstance(response, dict):
+        return {}
+    return {
+        "response": {
+            key: response[key] for key in ("section_id", "title", "body") if isinstance(response.get(key), str)
+        }
+    }
+
+
+def _public_generation_diagnostics(data: object) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        return {}
+    allowed = {
+        "stage": (
+            "started",
+            "pipeline",
+            "segments",
+            "assembled",
+            "publication_pending",
+            "existing_report_reused",
+            "existing_report_reused_after_wait",
+        ),
+        "error_code": (
+            "self_queue_unavailable",
+            "self_worker_interrupted",
+            "self_refinement_interrupted",
+            "narrative_worker_interrupted",
+            "narrative_generation_failed",
+        ),
+        "source": ("birth_data_refinement",),
+    }
+    result = {key: data[key] for key, values in allowed.items() if data.get(key) in values}
+    if isinstance(data.get("force"), bool):
+        result["force"] = data["force"]
+    return result
+
+
+def _reader_copy(value: Any) -> Any:
+    # Published V2 snapshots may embed copies of diagnostics in several layers.
+    if isinstance(value, dict):
+        private = {
+            "error",
+            "errors",
+            "error_code",
+            "error_message",
+            "diagnostics",
+            "segment_diagnostics",
+            "preview",
+            "exception",
+            "traceback",
+        }
+        return {key: _reader_copy(item) for key, item in value.items() if key not in private}
+    if isinstance(value, list):
+        return [_reader_copy(item) for item in value]
+    return value
 
 
 def _report_payload(report: models.NatalReport) -> dict[str, Any]:
@@ -260,9 +323,9 @@ def _report_payload(report: models.NatalReport) -> dict[str, Any]:
         "chart_id": str(report.chart_id),
         "status": report.status,
         "version": report.version,
-        "deterministic_payload": report.deterministic_payload,
-        "narrative_payload": report.narrative_payload,
-        "assembled_payload": report.assembled_payload,
+        "deterministic_payload": _reader_copy(report.deterministic_payload),
+        "narrative_payload": _reader_copy(report.narrative_payload),
+        "assembled_payload": _reader_copy(report.assembled_payload),
     }
 
 

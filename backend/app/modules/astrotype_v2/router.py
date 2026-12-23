@@ -23,12 +23,14 @@ from app.modules.astrotype_v2.api_runtime import (
     build_generation_status_payload,
     build_report_progress_v2,
     build_report_read_payload_v2,
+    public_segment_payload,
 )
 from app.modules.astrotype_v2.business_events import emit_self_generation_failure
 from app.modules.astrotype_v2.fact_view import build_fact_evidence_payload
 from app.modules.astrotype_v2.infographic_data import build_infographic_api_payload_v2
 from app.modules.astrotype_v2.pdf import generate_v2_report_pdf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+from app.modules.astrotype_v2.segment_errors import public_error_code
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
 from app.modules.profiles.models import PersonProfile
@@ -268,7 +270,12 @@ async def get_v2_report_segments(
         return []
     segments = await repository.list_segments_for_outline(outline.id)
     return [
-        {"section_key": row.section_key, "status": row.status, "payload": row.payload, "error": row.error}
+        {
+            "section_key": row.section_key,
+            "status": row.status,
+            "payload": public_segment_payload(row),
+            "error": public_error_code(row.status, row.error),
+        }
         for row in segments
     ]
 

@@ -1,7 +1,9 @@
 """E29 checks at the Self V2 provider boundary. Never send real HTTP."""
 
 import json
+from copy import deepcopy
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -10,7 +12,7 @@ from sqlalchemy import JSON, MetaData, Table, create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateTable
 
-from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2 import api_runtime, models, router
 from app.modules.astrotype_v2.fact_extractor import build_placement_fact_rows
 from app.modules.astrotype_v2.llm_segments import StructuredSegmentProviderAdapter, build_segment_prompt
 from app.modules.astrotype_v2.models import NatalPlanetPosition
@@ -187,3 +189,94 @@ async def test_e29_01_04_committed_failure(
         assert PRIVATE not in json.dumps([saved.error, saved.payload]) + caplog.text
         assert saved.error == code
         assert saved.payload["error"] == {"stage": stage, "code": code}
+
+
+PUBLIC = "Control paragraph for the reader."
+
+
+async def test_e29_01_05_history_reads_do_not_republish_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    chart = UUID(int=29)
+    unsafe = {"error": {"message": PRIVATE}, "diagnostics": {"deep": [PRIVATE]}}
+    report = models.NatalReport(
+        id=UUID(int=30),
+        chart_id=chart,
+        status="partial",
+        version=2,
+        narrative_payload={
+            "sections": [{"section_id": "core_pattern", "body": PUBLIC}],
+            "segment_diagnostics": [
+                {
+                    "section_key": "perception_and_mind",
+                    "status": "failed_provider",
+                    "error": PRIVATE,
+                    "diagnostics": unsafe,
+                }
+            ],
+        },
+        assembled_payload={"nested": [unsafe]},
+        deterministic_payload={"diagnostics": unsafe},
+    )
+    outline = models.ReportOutline(
+        id=UUID(int=31),
+        chart_id=chart,
+        section_keys=SECTION_ORDER[:2],
+        outline={"sections": [{"id": k} for k in SECTION_ORDER[:2]]},
+    )
+    ready = models.ReportSegmentGeneration(
+        section_key="core_pattern", status="ready", payload={"response": {"body": PUBLIC, **unsafe}, "request": unsafe}
+    )
+    failed = models.ReportSegmentGeneration(
+        section_key="perception_and_mind",
+        status="failed_provider",
+        error=PRIVATE,
+        payload={"error": unsafe, "response": {"body": PRIVATE}},
+    )
+    job = models.NatalReportGeneration(
+        generation_id=UUID(int=32),
+        profile_id=UUID(int=33),
+        status="partial",
+        diagnostics={"stage": "segments", "error_code": PRIVATE, **unsafe},
+    )
+    segments = [ready, failed]
+    source = [
+        report.narrative_payload,
+        report.assembled_payload,
+        report.deterministic_payload,
+        ready.payload,
+        failed.payload,
+        failed.error,
+        job.diagnostics,
+    ]
+    before = deepcopy(source)
+    full = api_runtime.build_report_read_payload_v2(
+        report=report, outline=outline, segments=segments, infographic=None, facts=[]
+    )
+    progress = api_runtime.build_report_progress_v2(report=report, outline=outline, segments=segments)
+    generation = api_runtime.build_generation_status_payload(
+        generation=job, report=report, outline=outline, segments=segments
+    )
+    repo = AsyncMock()
+    repo.get_outline_for_chart.return_value = outline
+    repo.list_segments_for_outline.return_value = segments
+    monkeypatch.setattr(router, "AstrotypeV2Repository", lambda db: repo)
+    monkeypatch.setattr(router, "_load_basic_report_for_user", AsyncMock(return_value=report))
+    db = AsyncMock()
+    rows = await router.get_v2_report_segments(report.id, db, UUID(int=34))
+    for result in (full, progress, generation, rows):
+        assert PRIVATE not in json.dumps(result)
+    assert full["report"]["narrative_payload"]["sections"][0]["body"] == PUBLIC
+    assert rows[0]["payload"]["response"]["body"] == PUBLIC
+    assert rows[1]["error"] == "provider_failed"
+    assert progress["segments"][1]["error"] == generation["sections"][1]["error"] == "provider_failed"
+    assert generation["diagnostics"] == {"stage": "segments"}
+    assert before == [
+        report.narrative_payload,
+        report.assembled_payload,
+        report.deterministic_payload,
+        ready.payload,
+        failed.payload,
+        failed.error,
+        job.diagnostics,
+    ]
+    db.commit.assert_not_awaited()
+    db.flush.assert_not_awaited()

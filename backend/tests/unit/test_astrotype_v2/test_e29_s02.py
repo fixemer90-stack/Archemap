@@ -334,3 +334,17 @@ def test_e29_02_12_orb_crossing_and_stable_pair() -> None:
     assert check(65.6)[key].value == "sextile"
     assert check(65.6)["Mercury:Moon.orb_degrees"].value is None
     assert check(70)[key].value is False
+
+
+def test_e29_02_13_no_renormalization_after_missing_member() -> None:
+    from app.modules.astrotype_v2.interval_claims import aggregates, check_dependencies
+    from app.modules.astrotype_v2.interval_proof import prove
+
+    a, b, _ = _moving(next(iter(_span())))
+    members = [a, replace(b, longitude=125.0)]
+    stable = prove(_span(), lambda t: aggregates(members))
+    assert stable["element:fire.share"].value == 1.0
+    assert stable["element:fire.emphasis"].value is True
+    result = check_dependencies(prove(_span(), lambda t: aggregates(members if t.second != 2 else [a])))
+    assert result["element:fire.share"].value is None
+    assert result["element:fire.emphasis"].value is None

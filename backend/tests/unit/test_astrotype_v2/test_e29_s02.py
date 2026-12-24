@@ -559,3 +559,14 @@ def test_e29_02_17_real_day_and_node_station(monkeypatch: pytest.MonkeyPatch) ->
         else:
             assert data.snapshot["proofs"]["North Node.retrograde"]["status"] == "variable"
             assert "North Node.retrograde" not in data.claims
+
+
+def test_e29_02_17_acceptance_protocol() -> None:
+    from scripts.accept_e29 import check_recall, controls, corpus
+
+    assert len(set(corpus())) == 100 and len(controls) == 5
+    assert {d.year for d, _, _, _ in corpus()} >= {1800, 2100}
+    check_recall(95, 100)
+    for n, total in [(0, 0), (949, 1000)]:
+        with pytest.raises(ValueError):
+            check_recall(n, total)

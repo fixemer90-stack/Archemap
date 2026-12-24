@@ -315,3 +315,22 @@ def test_e29_02_11_house_and_angle_are_separate() -> None:
     assert result["Ascendant.sign"].value == "Aries"
     assert result["Ascendant.longitude"].status == "variable"
     assert "Ascendant.house" not in result
+
+
+def test_e29_02_12_orb_crossing_and_stable_pair() -> None:
+    from app.modules.astrotype_v2.interval_claims import aspects
+    from app.modules.astrotype_v2.interval_proof import Proof, prove
+
+    def check(offset: float, budget: int = 5) -> dict[str, Proof]:
+        def sample(t: datetime) -> dict[str, object]:
+            a, b, _ = _moving(t)
+            return aspects([replace(a, longitude=0.0), replace(b, longitude=offset + t.second / 10)])
+
+        return prove(_span(), sample, budget=budget)
+
+    key = "Mercury:Moon.aspect"
+    assert check(65.8)[key].status == "variable"
+    assert check(65.8, 2)[key].status == "unverified"
+    assert check(65.6)[key].value == "sextile"
+    assert check(65.6)["Mercury:Moon.orb_degrees"].value is None
+    assert check(70)[key].value is False

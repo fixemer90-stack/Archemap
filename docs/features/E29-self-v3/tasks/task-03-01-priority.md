@@ -8,7 +8,7 @@ depends_on: ["S02"]
 
 # 03.01 · Согласовать правило приоритета
 
-[02.15](task-02-15-admission.md) · [Очередь](index.md) · [S03](../S03-signals.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [03.02](task-03-02-pair.md)
+[02.18](task-02-18-benchmark.md) · [Очередь](index.md) · [S03](../S03-signals.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [03.02](task-03-02-pair.md)
 
 **До начала:** [S02](../S02-facts.md). **Тип:** Решение владельца. **Требование:** FR-E29.3 / T03.
 

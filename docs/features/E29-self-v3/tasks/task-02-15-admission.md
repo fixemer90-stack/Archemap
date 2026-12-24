@@ -8,7 +8,7 @@ depends_on: ["02.06", "02.14"]
 
 # 02.15 · Допустить устойчивую часть карты
 
-[02.14](task-02-14-snapshot.md) · [Очередь](index.md) · [S02](../S02-facts.md) · [Правила](../TIME-UNCERTAINTY.md) · [Приёмка](../ACCEPTANCE.md) · [03.01](task-03-01-priority.md)
+[02.14](task-02-14-snapshot.md) · [Очередь](index.md) · [S02](../S02-facts.md) · [Правила](../TIME-UNCERTAINTY.md) · [Приёмка](../ACCEPTANCE.md) · [02.16](task-02-16-grid.md)
 
 **До начала:** [02.06](task-02-06-uncertainty.md), [02.14](task-02-14-snapshot.md). **Тип:** Интеграция. **Требование:** FR-E29.2 / T02.
 

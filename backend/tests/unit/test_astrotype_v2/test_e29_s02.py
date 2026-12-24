@@ -283,3 +283,24 @@ def test_e29_02_09_every_distinct_second_is_required() -> None:
     assert result["gap"].status == "unverified"
     assert prove(domain, lambda t: {"x": True}, budget=2)["x"].status == "unverified"
     assert prove(domain, lambda t: {"x": True} if t.second else {})["x"].status == "unverified"
+
+
+def _moving(t: datetime) -> list[PlanetPosition]:
+    return [
+        PlanetPosition("Moon", 359.99 if t.second == 2 else 0.01, 0, 1, "Aries", 0, 1),
+        PlanetPosition(
+            "Mercury", 45 + t.second / 10, 0, -1 if t.second == 3 else 1, "Taurus", 15, 1 if t.second < 3 else 2
+        ),
+        PlanetPosition("Ascendant", 5 + t.second, 0, 0, "Aries", 5, 1),
+    ]
+
+
+def test_e29_02_10_independent_position_properties() -> None:
+    from app.modules.astrotype_v2.interval_claims import properties
+    from app.modules.astrotype_v2.interval_proof import prove
+
+    result = prove(_span(), lambda t: properties(_moving(t)))
+    assert result["Moon.sign"].status == "variable"
+    assert result["Mercury.sign"].value == "Taurus"
+    assert result["Mercury.retrograde"].status == "variable"
+    assert result["Mercury.longitude"].value is None

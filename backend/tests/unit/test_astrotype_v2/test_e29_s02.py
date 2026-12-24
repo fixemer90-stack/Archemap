@@ -1,7 +1,7 @@
 """E29 Self: verify local birth time at the engine boundary."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
@@ -227,3 +227,33 @@ async def test_e29_02_06_cached_chart_requires_matching_proof() -> None:
     repository.get_chart_by_profile_engine_input.return_value = chart
     with pytest.raises(ValueError, match="birth_time_clarification_required"):
         await worker.prepare_self_v3_chart(repository=repository, profile=profile, user_id=UUID(int=30))
+
+
+def test_e29_02_08_civil_day_and_fold() -> None:
+    from app.modules.astrotype_v2.time_domain import birth_domain
+
+    for day, hours in [(date(2024, 3, 10), 23), (date(2024, 11, 3), 25)]:
+        day_span = birth_domain(day, "America/New_York", "unknown")
+        assert day_span.size == hours * 3600
+    day = date(2024, 11, 3)
+    repeated = birth_domain(day, "America/New_York", "approximate", time(1, 30), tolerance=timedelta(seconds=1))
+    assert repeated.size == 6 and len(repeated.spans) == 2
+    assert [a.hour for a, b in repeated.spans] == [5, 6]
+    with pytest.raises(ValueError):
+        birth_domain(day, "America/New_York", "exact", time(1, 30))
+    with pytest.raises(ValueError):
+        birth_domain(date(2011, 12, 30), "Pacific/Apia", "unknown")
+
+
+def test_e29_02_08_confirmed_bounds_only() -> None:
+    from app.modules.astrotype_v2.time_domain import birth_domain
+
+    day = date(2000, 1, 1)
+    assert birth_domain(day, "UTC", "exact", time(0)).size == 1
+    span = birth_domain(day, "UTC", "approximate", bounds=(datetime(1999, 12, 31, 23, 59), datetime(2000, 1, 1, 0, 1)))
+    assert span.size == 121
+    for zone in ("", "Not/Real", "UTC"):
+        with pytest.raises(ValueError):
+            birth_domain(day, zone, "approximate", time(1))
+    with pytest.raises(ValueError):
+        birth_domain(day, "Not/Real", "unknown")

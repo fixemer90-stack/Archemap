@@ -529,3 +529,33 @@ def test_e29_02_17_shared_orb_error() -> None:
     row["Uranus.speed"] = 0.05
     row["Uranus.longitude"] = 310.9925
     assert key not in _bounds(row, 1800)
+
+
+def test_e29_02_17_real_day_and_node_station(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.chart_engine import ephemeris
+    from app.modules.astrotype_v2 import interval_admission as admission
+    from app.modules.astrotype_v2.interval_snapshot import ProofContext, restore
+    from app.modules.astrotype_v2.time_domain import birth_domain
+
+    if not ephemeris._HAS_SWISSEPH or ephemeris.strict_engine_version() != "2.10.03":
+        pytest.skip("Pinned Swiss backend required")
+    monkeypatch.setattr(admission, "_VALIDATED_ENGINES", frozenset({"2.10.03"}))
+    for day in (date(2000, 1, 1), date(2024, 1, 17)):
+        profile = replace(
+            _profile(day, time(12), "UTC"),
+            birth_time=None,
+            birth_time_accuracy="unknown",
+            latitude=52.0,
+            longitude=12.0,
+        )
+        data = worker.prepare_self_v3_evidence(profile, zone_version="test", accepts_core=lambda c: "Mercury.sign" in c)
+        ctx = data.snapshot["context"]
+        standard = ProofContext(birth_domain(day, "UTC", "unknown"), "test", ctx["engine"], ctx["rule"], ctx["source"])
+        assert restore(standard, data.snapshot) is None
+        if day.year == 2000:
+            assert data.claims["Lilith.sign"] == "Sagittarius" and data.claims["North Node.sign"] == "Leo"
+            assert data.claims["Pluto:Uranus.applying"] is False
+            assert data.snapshot["proofs"]["Mercury:Moon.aspect"]["value"] is False
+        else:
+            assert data.snapshot["proofs"]["North Node.retrograde"]["status"] == "variable"
+            assert "North Node.retrograde" not in data.claims

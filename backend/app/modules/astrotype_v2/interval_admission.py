@@ -1,7 +1,7 @@
 """Private Self V3 preflight. Never pass a sampled chart or the snapshot to an author."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from math import isfinite
 from typing import Any
@@ -68,11 +68,10 @@ def admit(
                 claims[category + ".population"] = None
         return claims
 
-    proofs = check_dependencies(
-        adaptive(
-            context.domain, evaluate, budget=budget, envelopes=ephemeris.strict_engine_version() in _VALIDATED_ENGINES
-        )
-    )
+    envelopes = ephemeris.strict_engine_version() in _VALIDATED_ENGINES
+    if envelopes:
+        context = replace(context, method=METHOD + ":experimental")
+    proofs = check_dependencies(adaptive(context.domain, evaluate, budget=budget, envelopes=envelopes))
     allowed = {}
     for key, proof in proofs.items():
         if proof.status != "stable" or key.endswith((".members", ".population")):

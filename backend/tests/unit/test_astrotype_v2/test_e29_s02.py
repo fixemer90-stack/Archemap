@@ -348,3 +348,26 @@ def test_e29_02_13_no_renormalization_after_missing_member() -> None:
     result = check_dependencies(prove(_span(), lambda t: aggregates(members if t.second != 2 else [a])))
     assert result["element:fire.share"].value is None
     assert result["element:fire.emphasis"].value is None
+
+
+@pytest.mark.parametrize(("day", "count"), [(date(2024, 3, 10), 46), (date(2024, 11, 3), 50), (date(2024, 1, 1), 48)])
+def test_e29_02_16_grid(day: date, count: int) -> None:
+    from app.modules.astrotype_v2.time_domain import birth_domain, grid
+
+    domain = birth_domain(day, "America/New_York", "unknown")
+    cells = grid(domain)
+    assert len(cells) == count and len({t for cell in cells for t in cell}) == count + 1
+    assert all(b - a == timedelta(minutes=30) for a, b in cells)
+    assert list(BirthDomain(domain.zone, domain.accuracy, cells)) == list(domain)
+
+
+def test_e29_02_16_fold_tail_and_exact() -> None:
+    from app.modules.astrotype_v2.time_domain import birth_domain, grid
+
+    day = date(2024, 11, 3)
+    fold = birth_domain(day, "America/New_York", "approximate", time(1, 30), tolerance=timedelta(seconds=30))
+    assert grid(fold) == fold.spans and len(fold.spans) == 2
+    exact = birth_domain(day, "UTC", "exact", time(0))
+    assert grid(exact) == exact.spans
+    tail = birth_domain(day, "UTC", "approximate", time(12), tolerance=timedelta(minutes=15))
+    assert [int((b - a).total_seconds()) for a, b in grid(tail)] == [1800, 1]

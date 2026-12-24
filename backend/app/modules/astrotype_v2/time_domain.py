@@ -99,3 +99,15 @@ def birth_domain(
     if start is not None:
         spans.append((start, end))
     return BirthDomain(zone, accuracy, tuple(spans))
+
+
+def grid(domain: BirthDomain) -> tuple[tuple[datetime, datetime], ...]:
+    """Partition each connected component separately; right boundaries are exclusive."""
+    step = timedelta(minutes=30)
+    cells = []
+    for start, end in domain.spans:
+        while start < end:
+            stop = start + min(step, end - start)
+            cells.append((start, stop))
+            start = stop
+    return tuple(cells)

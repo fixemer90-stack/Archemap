@@ -106,3 +106,44 @@ async def test_e29_02_07_reload(db_session: AsyncSession, monkeypatch: pytest.Mo
                     assert set(f.payload["lineage"]["members"]) <= payloads.keys()
             results.append(mercury)
     assert results[1] == {**results[0], "retrograde": True}
+
+
+@pytest.mark.usefixtures("_setup_database")
+async def test_e29_02_14_proof_round_trip(db_session: AsyncSession) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    from app.modules.astrotype_v2.interval_proof import prove
+    from app.modules.astrotype_v2.interval_snapshot import ProofContext, pack, restore
+    from app.modules.astrotype_v2.time_domain import birth_domain
+
+    domain = birth_domain(
+        date(2024, 11, 3), "America/New_York", "approximate", time(1, 30), tolerance=timedelta(seconds=1)
+    )
+    context = ProofContext(domain, "test-zone", "test-engine", "test-rule", "synthetic-source")
+    proofs = prove(domain, lambda t: {"a": False, "b": t.hour, "c": None, "d": ["Moon", "Sun"]})
+    payload = pack(context, proofs)
+    sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+    # Isolated JSONB boundary. Publication tables belong to S04.
+    async with sessions() as writer:
+        await writer.execute(text("CREATE TABLE e29_test_proofs (payload jsonb NOT NULL)"))
+        await writer.execute(
+            text("INSERT INTO e29_test_proofs VALUES (CAST(:data AS jsonb))"), {"data": json.dumps(payload)}
+        )
+        await writer.commit()
+    try:
+        async with sessions() as reader:
+            stored = await reader.scalar(text("SELECT payload FROM e29_test_proofs"))
+            assert restore(context, stored) == proofs
+            assert restore(context, {"synthetic_noon": True}) is None
+            assert restore(replace(context, rule="next"), stored) is None
+            assert restore(replace(context, source="other"), stored) is None
+            changed = replace(domain, spans=domain.spans[:1])
+            assert restore(replace(context, domain=changed), stored) is None
+            stored["proofs"]["a"]["covered"] = 1
+            assert restore(context, stored) is None
+    finally:
+        async with sessions.begin() as cleanup:
+            await cleanup.execute(text("DROP TABLE e29_test_proofs"))

@@ -462,3 +462,15 @@ def test_e29_02_17_invalid_motion_fails_closed() -> None:
     assert result["Sun.sign"].status == "unverified"
     assert result["Moon.sign"].value == "Cancer"
     assert adaptive(domain, lambda t: row, envelopes=False)["Moon.sign"].status == "unverified"
+
+
+def test_e29_02_17_strict_geocentric_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.chart_engine import ephemeris
+
+    if not ephemeris._HAS_SWISSEPH:
+        pytest.skip("Swiss unavailable")
+    swe = pytest.importorskip("swisseph")
+    calc = Mock(wraps=swe.calc_ut)
+    monkeypatch.setattr(swe, "calc_ut", calc)
+    ephemeris.strict_chart_inputs(datetime(2000, 1, 1, tzinfo=UTC), 52.0, 12.0)
+    assert calc.call_args_list[0].args[2] == swe.FLG_SPEED | swe.FLG_MOSEPH

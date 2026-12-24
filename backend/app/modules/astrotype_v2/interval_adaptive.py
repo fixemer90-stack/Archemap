@@ -9,7 +9,7 @@ from app.chart_engine.ephemeris import ASPECT_ANGLES, DEFAULT_ORBS
 from app.modules.astrotype_v2.interval_proof import Proof
 from app.modules.astrotype_v2.time_domain import SECOND, BirthDomain, grid
 
-METHOD = "swiss-grid-1800-envelope-v1"
+METHOD = "swiss-grid-1800-moshier-v2"
 LIMIT = 192
 # Outward envelopes (deg/day, deg/day²), not endpoint derivatives.
 # Only for the geocentric Sun through Pluto. No extrapolation to angles or nodes.

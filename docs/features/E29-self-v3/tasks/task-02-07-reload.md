@@ -8,7 +8,7 @@ depends_on: ["02.05", "02.06"]
 
 # 02.07 · Восстановить факты из новой сессии
 
-[02.06](task-02-06-uncertainty.md) · [Очередь](index.md) · [S02](../S02-facts.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [03.01](task-03-01-priority.md)
+[02.06](task-02-06-uncertainty.md) · [Очередь](index.md) · [S02](../S02-facts.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [02.08](task-02-08-domain.md)
 
 **До начала:** [02.05](task-02-05-lineage.md), [02.06](task-02-06-uncertainty.md). **Тип:** Интеграция. **Требование:** FR-E29.2 / T02.
 

@@ -164,7 +164,6 @@ def test_e29_02_15_only_stable_evidence_reaches_core(monkeypatch: pytest.MonkeyP
         ]
 
     monkeypatch.setattr(admission, "strict_positions", positions)
-    monkeypatch.setattr(admission, "_VALIDATED_ENGINES", frozenset({"2.10.03"}))
     monkeypatch.setattr(ephemeris, "strict_engine_version", lambda: "2.10.03")
     provider = Mock(side_effect=AssertionError("Unexpected LLM call"))
     monkeypatch.setattr(worker, "get_llm_provider", provider)

@@ -1,7 +1,7 @@
 """Private Self V3 preflight. Never pass a sampled chart or the snapshot to an author."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
 from typing import Any
@@ -33,8 +33,8 @@ def strict_positions(instant: datetime, latitude: float, longitude: float) -> li
     return points
 
 
-# Empirical envelopes are for offline comparison only, not publication.
-_VALIDATED_ENGINES: frozenset[str] = frozenset()
+# E29 T02: repeat scripts.accept_e29 before adding an engine version.
+_VALIDATED_ENGINES = frozenset({"2.10.03"})
 
 
 def admit(
@@ -69,8 +69,6 @@ def admit(
         return claims
 
     envelopes = ephemeris.strict_engine_version() in _VALIDATED_ENGINES
-    if envelopes:
-        context = replace(context, method=METHOD + ":experimental")
     proofs = check_dependencies(adaptive(context.domain, evaluate, budget=budget, envelopes=envelopes))
     allowed = {}
     for key, proof in proofs.items():

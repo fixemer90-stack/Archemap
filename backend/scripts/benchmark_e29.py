@@ -54,7 +54,6 @@ def run(day: date, zone: str, clock: time | None, reference: dict[str, Proof] | 
     previous = None
     for _ in range(7 if clock is None else 1):
         with (
-            patch.object(admission, "_VALIDATED_ENGINES", frozenset({"2.10.03"})),
             patch.object(admission, "strict_positions", wraps=admission.strict_positions) as calc,
         ):
             start = perf_counter()

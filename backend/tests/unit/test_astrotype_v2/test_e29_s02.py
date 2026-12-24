@@ -476,8 +476,10 @@ def test_e29_02_17_strict_geocentric_backend(monkeypatch: pytest.MonkeyPatch) ->
     assert calc.call_args_list[0].args[2] == swe.FLG_SPEED | swe.FLG_MOSEPH
 
 
-def test_e29_02_17_no_unvalidated_envelopes_in_worker() -> None:
+def test_e29_02_17_no_unvalidated_envelopes_in_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.chart_engine import ephemeris
+
+    monkeypatch.setattr(ephemeris, "strict_engine_version", lambda: "unsupported")
 
     if not ephemeris._HAS_SWISSEPH:
         pytest.skip("Swiss unavailable")
@@ -531,15 +533,13 @@ def test_e29_02_17_shared_orb_error() -> None:
     assert key not in _bounds(row, 1800)
 
 
-def test_e29_02_17_real_day_and_node_station(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_e29_02_17_real_day_and_node_station() -> None:
     from app.chart_engine import ephemeris
-    from app.modules.astrotype_v2 import interval_admission as admission
     from app.modules.astrotype_v2.interval_snapshot import ProofContext, restore
     from app.modules.astrotype_v2.time_domain import birth_domain
 
     if not ephemeris._HAS_SWISSEPH or ephemeris.strict_engine_version() != "2.10.03":
         pytest.skip("Pinned Swiss backend required")
-    monkeypatch.setattr(admission, "_VALIDATED_ENGINES", frozenset({"2.10.03"}))
     for day in (date(2000, 1, 1), date(2024, 1, 17)):
         profile = replace(
             _profile(day, time(12), "UTC"),
@@ -551,7 +551,16 @@ def test_e29_02_17_real_day_and_node_station(monkeypatch: pytest.MonkeyPatch) ->
         data = worker.prepare_self_v3_evidence(profile, zone_version="test", accepts_core=lambda c: "Mercury.sign" in c)
         ctx = data.snapshot["context"]
         standard = ProofContext(birth_domain(day, "UTC", "unknown"), "test", ctx["engine"], ctx["rule"], ctx["source"])
-        assert restore(standard, data.snapshot) is None
+        assert restore(standard, data.snapshot) is not None
+        assert restore(replace(standard, method="swiss-grid-1800-moshier-v3:experimental"), data.snapshot) is None
+        with pytest.raises(ValueError, match="coverage"):
+            worker.prepare_self_v3_evidence(profile, zone_version="test", accepts_core=lambda c: True, budget=3)
+        partial = worker.prepare_self_v3_evidence(
+            profile, zone_version="test", accepts_core=lambda c: "Mercury.sign" in c, budget=49
+        )
+        assert (
+            "Mercury.longitude" not in partial.claims and partial.claims["Mercury.sign"] == data.claims["Mercury.sign"]
+        )
         if day.year == 2000:
             assert data.claims["Lilith.sign"] == "Sagittarius" and data.claims["North Node.sign"] == "Leo"
             assert data.claims["Pluto:Uranus.applying"] is False

@@ -139,7 +139,7 @@ def _get_planet_ids() -> list[int]:
     return _PLANET_IDS
 
 
-def _compute_real(dt: datetime, lat: float, lon: float) -> list[PlanetPosition]:
+def _compute_real(dt: datetime, lat: float, lon: float, *, log_skips: bool = True) -> list[PlanetPosition]:
     jd = datetime_to_julian_day(dt)
     positions: list[PlanetPosition] = []
     for name, pid in zip(PLANET_NAMES, _get_planet_ids(), strict=True):
@@ -148,7 +148,8 @@ def _compute_real(dt: datetime, lat: float, lon: float) -> list[PlanetPosition]:
         try:
             result = swe.calc_ut(jd, pid, swe.FLG_SPEED)
         except swe.Error:
-            logger.warning("swisseph_planet_skip", planet=name)
+            if log_skips:
+                logger.warning("swisseph_planet_skip", planet=name)
             continue
         plon, plat, _, pspeed = result[0][:4]
         sign, sign_deg = longitude_to_sign(plon)
@@ -230,3 +231,23 @@ def _houses_stub(jd: float, lat: float, lon: float) -> tuple[list[tuple[float, i
     cusps = [(lst + i * 30) % 360 for i in range(12)]
     house_list = [(c, i + 1) for i, c in enumerate(cusps)]
     return house_list, (lst, (lst + 90) % 360)
+
+
+def strict_engine_version() -> str:
+    """Never accept the deterministic stub for interval proofs."""
+    if not _HAS_SWISSEPH:
+        raise ValueError("birth_time_method_unavailable")
+    return str(swe.version)
+
+
+def strict_chart_inputs(
+    dt: datetime, lat: float, lon: float
+) -> tuple[list[PlanetPosition], list[tuple[float, int]], tuple[float, float] | None]:
+    """Interval evaluation: no stub, no repeated warnings for missing optional files."""
+    strict_engine_version()
+    planets = _compute_real(dt, lat, lon, log_skips=False)
+    try:
+        houses, angles = _houses_real(datetime_to_julian_day(dt), lat, lon, "P")
+    except swe.Error:
+        return planets, [], None
+    return planets, houses, angles

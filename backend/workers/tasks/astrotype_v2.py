@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -18,6 +18,7 @@ import structlog
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
+from app.chart_engine import ephemeris
 from app.chart_engine.chart import build_chart
 from app.config import settings
 from app.infrastructure.celery_async import check_worker_soft_timeout, run_async_in_worker
@@ -35,6 +36,8 @@ from app.modules.astrotype_v2.fact_extractor import (
     build_placement_fact_rows,
 )
 from app.modules.astrotype_v2.infographic_data import build_natal_infographic_data_row
+from app.modules.astrotype_v2.interval_admission import Admission, admit
+from app.modules.astrotype_v2.interval_snapshot import ProofContext
 from app.modules.astrotype_v2.llm_segments import (
     DEFAULT_SEGMENT_PROMPT_VERSION,
     StructuredSegmentProviderAdapter,
@@ -52,6 +55,7 @@ from app.modules.astrotype_v2.segment_errors import segment_failure
 from app.modules.astrotype_v2.segment_inputs import build_section_render_inputs_v2
 from app.modules.astrotype_v2.segment_validation import SegmentValidationError
 from app.modules.astrotype_v2.synthesis import NatalSynthesisV2, build_natal_synthesis_row
+from app.modules.astrotype_v2.time_domain import birth_domain
 from app.modules.llm.exceptions import LLMError
 from app.modules.llm.provider import get_llm_provider
 from app.modules.profiles.models import PersonProfile, ProfileBirthDataRevision
@@ -971,10 +975,44 @@ async def _wait_for_existing_report(
     return None
 
 
+def prepare_self_v3_evidence(
+    profile: PersonProfile | _RevisionChartInput,
+    *,
+    accepts_core: Callable[[dict[str, object]], bool],
+    zone_version: str,
+    tolerance: timedelta | None = None,
+    bounds: tuple[datetime, datetime] | None = None,
+    budget: int = 345600,
+) -> Admission:
+    """CPU-bound S02 preflight, before planning or provider dispatch. S03 supplies core policy."""
+    domain = birth_domain(
+        profile.birth_date,
+        profile.timezone,
+        profile.birth_time_accuracy,
+        profile.birth_time,
+        tolerance=tolerance,
+        bounds=bounds,
+    )
+    engine_version = ephemeris.strict_engine_version()
+    source = _stable_hash(
+        {
+            "profile": str(profile.id),
+            "lat": profile.latitude,
+            "lon": profile.longitude,
+            "date": profile.birth_date.isoformat(),
+            "clock": str(profile.birth_time),
+            "bounds": str(bounds),
+            "tolerance": str(tolerance),
+        }
+    )
+    context = ProofContext(domain, zone_version, f"{_ENGINE_VERSION}:swiss:{engine_version}", "self-claims-v1", source)
+    return admit(context, profile.latitude, profile.longitude, accepts_core, budget)
+
+
 async def prepare_self_v3_chart(
     *, repository: AstrotypeV2Repository, profile: PersonProfile | _RevisionChartInput, user_id: uuid.UUID
 ) -> models.NatalChart:
-    """Isolated V3 entry point. Never reuse a synthetic noon chart as exact."""
+    """Exact-only chart persistence. Use prepare_self_v3_evidence for admission."""
     timing = NatalTimingProvenance(profile.birth_time_accuracy, profile.birth_time)
     expected = resolve_birth_utc(profile.birth_date, timing.require_self_v3_time(), profile.timezone)
     chart = await _get_or_create_chart(repository=repository, profile=profile, user_id=user_id)

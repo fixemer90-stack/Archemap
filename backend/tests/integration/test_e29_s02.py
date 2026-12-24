@@ -147,3 +147,52 @@ async def test_e29_02_14_proof_round_trip(db_session: AsyncSession) -> None:
     finally:
         async with sessions.begin() as cleanup:
             await cleanup.execute(text("DROP TABLE e29_test_proofs"))
+
+
+def test_e29_02_15_only_stable_evidence_reaches_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.astrotype_v2 import interval_admission as admission
+
+    profile = worker._RevisionChartInput(uuid4(), date(2000, 1, 1), None, "unknown", "PRIVATE", 52.0, 12.0, "UTC")
+    seen = []
+
+    def positions(t: datetime, lat: float, lon: float) -> list[PlanetPosition]:
+        seen.append(t.second)
+        return [
+            PlanetPosition("Moon", 359.99 if t.hour == 12 else 0.1, 0, 1, "Aries", 0, 1 if t.hour == 12 else 2),
+            PlanetPosition("Mercury", 45 + t.hour / 100, 0, 1, "Taurus", 15, 1),
+        ]
+
+    monkeypatch.setattr(admission, "strict_positions", positions)
+    provider = Mock(side_effect=AssertionError("Unexpected LLM call"))
+    monkeypatch.setattr(worker, "get_llm_provider", provider)
+
+    def core(claims: dict[str, object]) -> bool:
+        assert "Moon.sign" not in claims and "Moon.house" not in claims
+        assert "Mercury.longitude" not in claims
+        return claims.get("Mercury.sign") == "Taurus"
+
+    result = worker.prepare_self_v3_evidence(profile, accepts_core=core, zone_version="test")
+    assert len(seen) == 86400
+    assert result.claims["Mercury.sign"] == "Taurus"
+    assert "PRIVATE" not in json.dumps(result.snapshot)
+    assert result.snapshot["proofs"]["Moon.sign"]["status"] == "variable"
+    with pytest.raises(ValueError, match="coverage"):
+        worker.prepare_self_v3_evidence(profile, accepts_core=core, zone_version="test", budget=3)
+    provider.assert_not_called()
+
+
+def test_e29_02_15_strict_engine_and_no_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.chart_engine import ephemeris
+
+    profile = worker._RevisionChartInput(uuid4(), date(2000, 1, 1), time(12), "exact", "PRIVATE", 52.0, 12.0, "UTC")
+    provider = Mock(side_effect=AssertionError("Unexpected LLM call"))
+    monkeypatch.setattr(worker, "get_llm_provider", provider)
+    if ephemeris._HAS_SWISSEPH:
+        result = worker.prepare_self_v3_evidence(profile, accepts_core=lambda c: "Sun.sign" in c, zone_version="test")
+        assert "Sun.longitude" in result.claims
+        with pytest.raises(ValueError, match="insufficient_core"):
+            worker.prepare_self_v3_evidence(profile, accepts_core=lambda c: False, zone_version="test")
+    monkeypatch.setattr(ephemeris, "_HAS_SWISSEPH", False)
+    with pytest.raises(ValueError, match="unavailable"):
+        worker.prepare_self_v3_evidence(profile, accepts_core=lambda c: True, zone_version="test")
+    provider.assert_not_called()

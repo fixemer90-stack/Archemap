@@ -390,7 +390,7 @@ def test_e29_02_17_adaptive_witness_and_budget() -> None:
         ]
         # Touch the inclusive sextile boundary only at the midpoint.
         points[1] = replace(points[1], longitude=65.999999 if mid else 66.000003)
-        return properties(points) | aspects(points) | aggregates(points)
+        return properties(points) | aspects(points) | aggregates(points) | {p.name + ".speed": p.speed for p in points}
 
     partial = check_dependencies(adaptive(domain, sample, budget=2))
     assert partial["Mercury.sign"].value == "Gemini"
@@ -415,7 +415,11 @@ def test_e29_02_17_exclusive_end() -> None:
 
     def sample(t: datetime) -> dict[str, object]:
         seen.append(t)
-        return {"Sun.sign": "Aries" if t < end else "Taurus", "Sun.longitude": 15.0 if t < end else 31.0}
+        return {
+            "Sun.speed": 1.0,
+            "Sun.sign": "Aries" if t < end else "Taurus",
+            "Sun.longitude": 15.0 if t < end else 31.0,
+        }
 
     result = adaptive(BirthDomain("UTC", "unknown", ((start, end),)), sample, budget=100)
     assert len(seen) == len(set(seen)) == 49
@@ -424,3 +428,37 @@ def test_e29_02_17_exclusive_end() -> None:
     seen.clear()
     adaptive(BirthDomain("UTC", "exact", ((start, start + timedelta(seconds=1)),)), sample, budget=1)
     assert seen == [start]
+
+
+def test_e29_02_18_compare_every_claim() -> None:
+    from scripts.benchmark_e29 import differences
+
+    from app.modules.astrotype_v2.interval_proof import Proof
+
+    stable = Proof("stable", False, 5, "complete")
+    unknown = Proof("unverified", None, 1, "budget")
+    assert differences({"a": stable, "b": unknown}, {"a": stable, "c": stable}) == {
+        "b": "unverified → missing",
+        "c": "missing → stable",
+    }
+    with pytest.raises(ValueError, match="false stability"):
+        differences({"a": stable}, {"a": replace(stable, value=0)})
+
+
+def test_e29_02_17_invalid_motion_fails_closed() -> None:
+    from app.modules.astrotype_v2.interval_adaptive import adaptive
+
+    start = datetime(2000, 1, 1, tzinfo=UTC)
+    domain = BirthDomain("UTC", "unknown", ((start, start + timedelta(days=1)),))
+    row: dict[str, object] = {
+        "Sun.sign": "Aries",
+        "Sun.longitude": 15.0,
+        "Sun.speed": 100.0,
+        "Moon.sign": "Cancer",
+        "Moon.longitude": 105.0,
+        "Moon.speed": 12.0,
+    }
+    result = adaptive(domain, lambda t: row, budget=49)
+    assert result["Sun.sign"].status == "unverified"
+    assert result["Moon.sign"].value == "Cancer"
+    assert adaptive(domain, lambda t: row, envelopes=False)["Moon.sign"].status == "unverified"

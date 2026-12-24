@@ -41,15 +41,16 @@ def _bounds(row: Row, seconds: int) -> set[str]:
         v = row.get(name + ".speed")
         if not isinstance(x, (int, float)) or not isfinite(x):
             continue
+        if not isinstance(v, (int, float)) or not isfinite(v) or abs(v) > rate:
+            continue
         positions[name] = x
         radii[name] = rate * days + 0.004
         if min(x % 30, 30 - x % 30) > radii[name]:
             safe.add(name + ".sign")
-        if isinstance(v, (int, float)) and isfinite(v) and abs(v) <= rate:
-            speeds[name] = v
-            drift[name] = accel * days + 0.001
-            if abs(v) > drift[name]:
-                safe.add(name + ".retrograde")
+        speeds[name] = v
+        drift[name] = accel * days + 0.001
+        if abs(v) > drift[name]:
+            safe.add(name + ".retrograde")
     for key in row:
         if not key.endswith(".aspect"):
             continue

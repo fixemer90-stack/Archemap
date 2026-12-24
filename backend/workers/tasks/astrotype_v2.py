@@ -36,6 +36,7 @@ from app.modules.astrotype_v2.fact_extractor import (
     build_placement_fact_rows,
 )
 from app.modules.astrotype_v2.infographic_data import build_natal_infographic_data_row
+from app.modules.astrotype_v2.interval_adaptive import LIMIT
 from app.modules.astrotype_v2.interval_admission import Admission, admit
 from app.modules.astrotype_v2.interval_snapshot import ProofContext
 from app.modules.astrotype_v2.llm_segments import (
@@ -982,7 +983,7 @@ def prepare_self_v3_evidence(
     zone_version: str,
     tolerance: timedelta | None = None,
     bounds: tuple[datetime, datetime] | None = None,
-    budget: int = 345600,
+    budget: int = LIMIT,
 ) -> Admission:
     """CPU-bound S02 preflight, before planning or provider dispatch. S03 supplies core policy."""
     domain = birth_domain(

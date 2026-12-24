@@ -9,8 +9,8 @@ from typing import Any
 from app.chart_engine import ephemeris
 from app.chart_engine.chart import _assign_houses
 from app.chart_engine.types import PlanetPosition, longitude_to_sign
+from app.modules.astrotype_v2.interval_adaptive import METHOD, adaptive
 from app.modules.astrotype_v2.interval_claims import ANGLES, aggregates, aspects, check_dependencies, properties
-from app.modules.astrotype_v2.interval_proof import prove
 from app.modules.astrotype_v2.interval_snapshot import ProofContext, pack
 
 
@@ -43,7 +43,7 @@ def admit(
     ephemeris.strict_engine_version()
     if not (-90 <= latitude <= 90 and -180 <= longitude <= 180) or (latitude == 0 and longitude == 0):
         raise ValueError("birth_place_clarification_required")
-    if budget < context.domain.size:
+    if context.method != METHOD:
         raise ValueError("birth_time_coverage_incomplete")
     ephemeris.init_ephemeris()
     expected = set(ephemeris.PLANET_NAMES)
@@ -51,6 +51,7 @@ def admit(
     def evaluate(t: datetime) -> dict[str, object]:
         points = strict_positions(t, latitude, longitude)
         claims = properties(points)
+        claims.update({p.name + ".speed": p.speed for p in points if p.name not in ANGLES})
         claims.update(aspects(points))
         bodies = {p.name for p in points if p.name not in ANGLES}
         for missing in expected - bodies:
@@ -63,7 +64,9 @@ def admit(
                 claims[category + ".population"] = None
         return claims
 
-    proofs = check_dependencies(prove(context.domain, evaluate, budget=budget))
+    proofs = check_dependencies(
+        adaptive(context.domain, evaluate, budget=budget, envelopes=ephemeris.strict_engine_version() == "2.10.03")
+    )
     allowed = {}
     for key, proof in proofs.items():
         if proof.status != "stable" or key.endswith((".members", ".population")):

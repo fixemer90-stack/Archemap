@@ -3,7 +3,8 @@
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from app.modules.astrotype_v2.interval_proof import METHOD, Proof
+from app.modules.astrotype_v2.interval_adaptive import METHOD
+from app.modules.astrotype_v2.interval_proof import Proof
 from app.modules.astrotype_v2.time_domain import BirthDomain
 
 

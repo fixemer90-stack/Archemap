@@ -150,6 +150,7 @@ async def test_e29_02_14_proof_round_trip(db_session: AsyncSession) -> None:
 
 
 def test_e29_02_15_only_stable_evidence_reaches_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.chart_engine import ephemeris
     from app.modules.astrotype_v2 import interval_admission as admission
 
     profile = worker._RevisionChartInput(uuid4(), date(2000, 1, 1), None, "unknown", "PRIVATE", 52.0, 12.0, "UTC")
@@ -163,6 +164,7 @@ def test_e29_02_15_only_stable_evidence_reaches_core(monkeypatch: pytest.MonkeyP
         ]
 
     monkeypatch.setattr(admission, "strict_positions", positions)
+    monkeypatch.setattr(ephemeris, "strict_engine_version", lambda: "2.10.03")
     provider = Mock(side_effect=AssertionError("Unexpected LLM call"))
     monkeypatch.setattr(worker, "get_llm_provider", provider)
 
@@ -172,7 +174,7 @@ def test_e29_02_15_only_stable_evidence_reaches_core(monkeypatch: pytest.MonkeyP
         return claims.get("Mercury.sign") == "Taurus"
 
     result = worker.prepare_self_v3_evidence(profile, accepts_core=core, zone_version="test")
-    assert len(seen) == 86400
+    assert 49 <= len(seen) <= 192
     assert result.claims["Mercury.sign"] == "Taurus"
     assert "PRIVATE" not in json.dumps(result.snapshot)
     assert result.snapshot["proofs"]["Moon.sign"]["status"] == "variable"

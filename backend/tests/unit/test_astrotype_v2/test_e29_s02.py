@@ -371,3 +371,56 @@ def test_e29_02_16_fold_tail_and_exact() -> None:
     assert grid(exact) == exact.spans
     tail = birth_domain(day, "UTC", "approximate", time(12), tolerance=timedelta(minutes=15))
     assert [int((b - a).total_seconds()) for a, b in grid(tail)] == [1800, 1]
+
+
+def test_e29_02_17_adaptive_witness_and_budget() -> None:
+    from app.modules.astrotype_v2.interval_adaptive import adaptive
+    from app.modules.astrotype_v2.interval_claims import aggregates, aspects, check_dependencies, properties
+    from app.modules.astrotype_v2.interval_snapshot import ProofContext, pack, restore
+
+    domain = _span()
+    seen = []
+
+    def sample(t: datetime) -> dict[str, object]:
+        seen.append(t)
+        mid = t.second == 2
+        points = [
+            PlanetPosition("Moon", 359.999999 if mid else 0.000001, 0, 12, "Aries", 0, 1 if mid else 2),
+            PlanetPosition("Mercury", 66.000001, 0, -0.000001 if mid else 0.000001, "Gemini", 6, 1),
+        ]
+        # Touch the inclusive sextile boundary only at the midpoint.
+        points[1] = replace(points[1], longitude=65.999999 if mid else 66.000003)
+        return properties(points) | aspects(points) | aggregates(points)
+
+    partial = check_dependencies(adaptive(domain, sample, budget=2))
+    assert partial["Mercury.sign"].value == "Gemini"
+    assert partial["Moon.sign"].status == "unverified"
+    assert partial["element:fire.share"].status == "unverified"
+    assert len(seen) == 2
+    seen.clear()
+    full = check_dependencies(adaptive(domain, sample, budget=10))
+    for key in ("Moon.sign", "Moon.house", "Mercury.retrograde", "Mercury:Moon.aspect"):
+        assert full[key].status == "variable", key
+    assert len(seen) == len(set(seen))
+    context = ProofContext(domain, "zone", "engine", "rule", "source")
+    assert restore(context, pack(replace(context, method="swiss-all-utc-seconds-v1"), full)) is None
+
+
+def test_e29_02_17_exclusive_end() -> None:
+    from app.modules.astrotype_v2.interval_adaptive import adaptive
+
+    start = datetime(2000, 1, 1, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    seen = []
+
+    def sample(t: datetime) -> dict[str, object]:
+        seen.append(t)
+        return {"Sun.sign": "Aries" if t < end else "Taurus", "Sun.longitude": 15.0 if t < end else 31.0}
+
+    result = adaptive(BirthDomain("UTC", "unknown", ((start, end),)), sample, budget=100)
+    assert len(seen) == len(set(seen)) == 49
+    assert result["Sun.sign"].value == "Aries" and result["Sun.sign"].covered == 86400
+    assert result["Sun.longitude"].status == "unverified"
+    seen.clear()
+    adaptive(BirthDomain("UTC", "exact", ((start, start + timedelta(seconds=1)),)), sample, budget=1)
+    assert seen == [start]

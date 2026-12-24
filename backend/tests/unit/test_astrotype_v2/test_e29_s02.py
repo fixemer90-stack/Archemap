@@ -484,3 +484,48 @@ def test_e29_02_17_no_unvalidated_envelopes_in_worker() -> None:
     profile = replace(_profile(date(2000, 1, 1), time(12), "UTC"), birth_time=None, birth_time_accuracy="unknown")
     with pytest.raises(ValueError, match="insufficient_core"):
         worker.prepare_self_v3_evidence(profile, zone_version="test", accepts_core=lambda c: True)
+
+
+@pytest.mark.parametrize("name,speed", [("Lilith", 0.111), ("North Node", -0.05)])
+def test_e29_02_17_lunar_points(name: str, speed: float) -> None:
+    from app.modules.astrotype_v2.interval_adaptive import adaptive
+
+    start = datetime(2000, 1, 1, tzinfo=UTC)
+    domain = BirthDomain("UTC", "unknown", ((start, start + timedelta(days=1)),))
+    row: dict[str, object] = {
+        name + ".longitude": 125.0,
+        name + ".sign": "Leo",
+        name + ".speed": speed,
+        name + ".retrograde": speed < 0,
+        "Sun.longitude": 65.0,
+        "Sun.speed": 1.0,
+        name + ":Sun.aspect": "sextile",
+    }
+    result = adaptive(domain, lambda t: row, budget=49, envelopes=True)
+    assert result[name + ".sign"].value == "Leo"
+    assert result[name + ".retrograde"].value is (speed < 0)
+    assert result[name + ":Sun.aspect"].value == "sextile"
+    row[name + ".longitude"] = 120.00001
+    row[name + ".speed"] = 0.00001
+    result = adaptive(domain, lambda t: row, budget=49, envelopes=True)
+    assert result[name + ".sign"].status == result[name + ".retrograde"].status == "unverified"
+
+
+def test_e29_02_17_shared_orb_error() -> None:
+    from app.modules.astrotype_v2.interval_adaptive import _bounds
+
+    row: dict[str, object] = {
+        "Pluto.longitude": 251.0,
+        "Uranus.longitude": 314.0,
+        "Pluto.speed": 0.035,
+        "Uranus.speed": 0.05,
+        "Pluto:Uranus.aspect": "sextile",
+        "Pluto:Uranus.applying": False,
+    }
+    key = "Pluto:Uranus.applying"
+    assert key in _bounds(row, 1800)
+    row["Uranus.speed"] = 0.036
+    assert key not in _bounds(row, 1800)
+    row["Uranus.speed"] = 0.05
+    row["Uranus.longitude"] = 310.9925
+    assert key not in _bounds(row, 1800)

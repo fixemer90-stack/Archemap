@@ -9,10 +9,10 @@ from app.chart_engine.ephemeris import ASPECT_ANGLES, DEFAULT_ORBS
 from app.modules.astrotype_v2.interval_proof import Proof
 from app.modules.astrotype_v2.time_domain import SECOND, BirthDomain, grid
 
-METHOD = "swiss-grid-1800-moshier-v2"
+METHOD = "swiss-grid-1800-moshier-v3"
 LIMIT = 192
 # Outward envelopes (deg/day, deg/day²), not endpoint derivatives.
-# Only for the geocentric Sun through Pluto. No extrapolation to angles or nodes.
+# TNODE and MAPOGEE only; not mean node, osculating apogee, Chiron or angles.
 MOTION = {
     "Sun": (2.0, 0.01),
     "Moon": (32.0, 2.0),
@@ -24,6 +24,8 @@ MOTION = {
     "Uranus": (0.2, 0.003),
     "Neptune": (0.1, 0.002),
     "Pluto": (0.1, 0.002),
+    "North Node": (0.6, 0.2),
+    "Lilith": (0.3, 0.001),
 }
 Row = dict[str, object]
 
@@ -69,7 +71,13 @@ def _bounds(row: Row, seconds: int) -> set[str]:
         if isinstance(kind, str) and a in speeds and b in speeds:
             future = abs((delta + speeds[a] - speeds[b] + 180) % 360 - 180)
             angle = ASPECT_ANGLES[kind]
-            if abs(abs(distance - angle) - abs(future - angle)) > 2 * radius + drift[a] + drift[b]:
+            error = drift[a] + drift[b]
+            # On one affine branch of the folded orb, the same longitude
+            # error cancels from both terms. Never cross 0, 180 or exactness.
+            shift = abs(speeds[a] - speeds[b])
+            clearance = min(distance, 180 - distance, abs(distance - angle))
+            same_branch = clearance > radius + shift + error and shift > error + 1e-10
+            if same_branch or abs(abs(distance - angle) - abs(future - angle)) > 2 * radius + error:
                 safe.add(pair + ".applying")
     for category in ("element", "modality"):
         members = row.get(category + ".population")

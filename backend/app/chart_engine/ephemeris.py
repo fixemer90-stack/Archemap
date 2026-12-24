@@ -149,7 +149,7 @@ def _compute_real(
         # Chiron may fail without ephemeris files — skip gracefully
         try:
             flags = swe.FLG_SPEED
-            if pin_moshier and name not in {"North Node", "Lilith", "Chiron"}:
+            if pin_moshier and name != "Chiron":
                 flags |= swe.FLG_MOSEPH
             result = swe.calc_ut(jd, pid, flags)
         except swe.Error:

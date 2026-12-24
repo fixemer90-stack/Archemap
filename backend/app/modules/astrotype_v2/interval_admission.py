@@ -33,6 +33,10 @@ def strict_positions(instant: datetime, latitude: float, longitude: float) -> li
     return points
 
 
+# Empirical envelopes are for offline comparison only, not publication.
+_VALIDATED_ENGINES: frozenset[str] = frozenset()
+
+
 def admit(
     context: ProofContext,
     latitude: float,
@@ -65,7 +69,9 @@ def admit(
         return claims
 
     proofs = check_dependencies(
-        adaptive(context.domain, evaluate, budget=budget, envelopes=ephemeris.strict_engine_version() == "2.10.03")
+        adaptive(
+            context.domain, evaluate, budget=budget, envelopes=ephemeris.strict_engine_version() in _VALIDATED_ENGINES
+        )
     )
     allowed = {}
     for key, proof in proofs.items():

@@ -79,7 +79,7 @@ def _bounds(row: Row, seconds: int) -> set[str]:
 
 
 def adaptive(
-    domain: BirthDomain, evaluate: Callable[[datetime], Row], *, budget: int = LIMIT, envelopes: bool = True
+    domain: BirthDomain, evaluate: Callable[[datetime], Row], *, budget: int = LIMIT, envelopes: bool = False
 ) -> dict[str, Proof]:
     cells = grid(domain)
     cache: dict[datetime, Row] = {}

@@ -53,7 +53,10 @@ def run(day: date, zone: str, clock: time | None, reference: dict[str, Proof] | 
     calls = []
     previous = None
     for _ in range(7 if clock is None else 1):
-        with patch.object(admission, "strict_positions", wraps=admission.strict_positions) as calc:
+        with (
+            patch.object(admission, "_VALIDATED_ENGINES", frozenset({"2.10.03"})),
+            patch.object(admission, "strict_positions", wraps=admission.strict_positions) as calc,
+        ):
             start = perf_counter()
             result = prepare_self_v3_evidence(
                 profile, zone_version="benchmark", tolerance=tolerance, accepts_core=lambda c: "Mercury.sign" in c

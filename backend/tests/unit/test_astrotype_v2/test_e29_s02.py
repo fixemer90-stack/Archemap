@@ -392,13 +392,13 @@ def test_e29_02_17_adaptive_witness_and_budget() -> None:
         points[1] = replace(points[1], longitude=65.999999 if mid else 66.000003)
         return properties(points) | aspects(points) | aggregates(points) | {p.name + ".speed": p.speed for p in points}
 
-    partial = check_dependencies(adaptive(domain, sample, budget=2))
+    partial = check_dependencies(adaptive(domain, sample, budget=2, envelopes=True))
     assert partial["Mercury.sign"].value == "Gemini"
     assert partial["Moon.sign"].status == "unverified"
     assert partial["element:fire.share"].status == "unverified"
     assert len(seen) == 2
     seen.clear()
-    full = check_dependencies(adaptive(domain, sample, budget=10))
+    full = check_dependencies(adaptive(domain, sample, budget=10, envelopes=True))
     for key in ("Moon.sign", "Moon.house", "Mercury.retrograde", "Mercury:Moon.aspect"):
         assert full[key].status == "variable", key
     assert len(seen) == len(set(seen))
@@ -421,7 +421,7 @@ def test_e29_02_17_exclusive_end() -> None:
             "Sun.longitude": 15.0 if t < end else 31.0,
         }
 
-    result = adaptive(BirthDomain("UTC", "unknown", ((start, end),)), sample, budget=100)
+    result = adaptive(BirthDomain("UTC", "unknown", ((start, end),)), sample, budget=100, envelopes=True)
     assert len(seen) == len(set(seen)) == 49
     assert result["Sun.sign"].value == "Aries" and result["Sun.sign"].covered == 86400
     assert result["Sun.longitude"].status == "unverified"
@@ -458,7 +458,7 @@ def test_e29_02_17_invalid_motion_fails_closed() -> None:
         "Moon.longitude": 105.0,
         "Moon.speed": 12.0,
     }
-    result = adaptive(domain, lambda t: row, budget=49)
+    result = adaptive(domain, lambda t: row, budget=49, envelopes=True)
     assert result["Sun.sign"].status == "unverified"
     assert result["Moon.sign"].value == "Cancer"
     assert adaptive(domain, lambda t: row, envelopes=False)["Moon.sign"].status == "unverified"
@@ -474,3 +474,13 @@ def test_e29_02_17_strict_geocentric_backend(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(swe, "calc_ut", calc)
     ephemeris.strict_chart_inputs(datetime(2000, 1, 1, tzinfo=UTC), 52.0, 12.0)
     assert calc.call_args_list[0].args[2] == swe.FLG_SPEED | swe.FLG_MOSEPH
+
+
+def test_e29_02_17_no_unvalidated_envelopes_in_worker() -> None:
+    from app.chart_engine import ephemeris
+
+    if not ephemeris._HAS_SWISSEPH:
+        pytest.skip("Swiss unavailable")
+    profile = replace(_profile(date(2000, 1, 1), time(12), "UTC"), birth_time=None, birth_time_accuracy="unknown")
+    with pytest.raises(ValueError, match="insufficient_core"):
+        worker.prepare_self_v3_evidence(profile, zone_version="test", accepts_core=lambda c: True)

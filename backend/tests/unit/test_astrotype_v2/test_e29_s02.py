@@ -304,3 +304,14 @@ def test_e29_02_10_independent_position_properties() -> None:
     assert result["Mercury.sign"].value == "Taurus"
     assert result["Mercury.retrograde"].status == "variable"
     assert result["Mercury.longitude"].value is None
+
+
+def test_e29_02_11_house_and_angle_are_separate() -> None:
+    from app.modules.astrotype_v2.interval_claims import properties
+    from app.modules.astrotype_v2.interval_proof import prove
+
+    result = prove(_span(), lambda t: properties(_moving(t)))
+    assert result["Mercury.house"].status == "variable"
+    assert result["Ascendant.sign"].value == "Aries"
+    assert result["Ascendant.longitude"].status == "variable"
+    assert "Ascendant.house" not in result

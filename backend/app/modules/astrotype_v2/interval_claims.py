@@ -17,5 +17,6 @@ def properties(points: list[PlanetPosition]) -> dict[str, object]:
         result[p.name + ".longitude"] = p.longitude % 360
         result[p.name + ".sign_degree"] = degree
         if p.name not in ANGLES:
+            result[p.name + ".house"] = p.house if p.house is not None and 1 <= p.house <= 12 else None
             result[p.name + ".retrograde"] = p.is_retrograde if isfinite(p.speed) else None
     return result

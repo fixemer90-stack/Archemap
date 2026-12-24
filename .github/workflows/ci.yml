@@ -307,7 +307,18 @@ jobs:
         working-directory: backend
 
       - name: pip-audit
-        run: pip-audit
+        # Pillow is pulled in by WeasyPrint; neither the backend nor the
+        # installed PDF renderer uses ImageMath. Remove on a patched release.
+        # https://github.com/advisories/GHSA-rr9w-vmjp-9cg9
+        run: |
+          today=$(date -u +%F)
+          pillow=$(python -c 'from importlib.metadata import version; print(version("Pillow"))')
+          if [[ "$today" < 2027-01-08 && "$pillow" == 13.0.0 ]]; then
+            echo '::warning::Pillow 13.0.0: CVE-2026-137940 exception expires 2027-01-08 UTC'
+            pip-audit --ignore-vuln CVE-2026-137940
+          else
+            pip-audit
+          fi
         working-directory: backend
 
       - name: npm audit

@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from datetime import time
+from datetime import UTC, date, datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.chart_engine.features import SIGN_ELEMENTS, SIGN_MODALITIES
 from app.chart_engine.types import ChartData
@@ -22,6 +23,12 @@ class NatalTimingProvenance:
 
     birth_time_accuracy: str
     birth_time: time | None
+
+    def require_self_v3_time(self) -> time:
+        """Without an interval solver no single sample can establish stability."""
+        if self.birth_time_accuracy != "exact" or self.birth_time is None:
+            raise ValueError("birth_time_clarification_required")
+        return self.birth_time
 
     def as_payload(self) -> dict[str, object]:
         has_user_time = self.birth_time is not None and self.birth_time_accuracy in {"exact", "approximate"}
@@ -131,24 +138,24 @@ def _aspect_strength(orb_degrees: float) -> float:
     return round(max(0.0, min(1.0, 1.0 - abs(orb_degrees) / 12.0)), 3)
 
 
+def balance_groups(body: str, sign: str, house: int | None) -> dict[str, str]:
+    """Use identical population rules for aggregate values and their evidence."""
+    if body in _BALANCE_BODIES_EXCLUDED:
+        return {}
+    groups = {"element": SIGN_ELEMENTS.get(sign, "unknown"), "modality": SIGN_MODALITIES.get(sign, "unknown")}
+    if house is not None:
+        groups["house"] = str(house)
+    return groups
+
+
 def _build_balance_rows(chart_id: uuid.UUID, chart_data: ChartData) -> list[models.NatalChartBalance]:
-    rows: list[models.NatalChartBalance] = []
-    element_counts: Counter[str] = Counter()
-    modality_counts: Counter[str] = Counter()
-    house_counts: Counter[int] = Counter()
-
+    counts: dict[str, Counter[str]] = {key: Counter() for key in ("element", "modality", "house")}
     for planet in chart_data.planets:
-        if planet.name in _BALANCE_BODIES_EXCLUDED:
-            continue
-        element_counts[SIGN_ELEMENTS.get(planet.sign, "unknown")] += 1
-        modality_counts[SIGN_MODALITIES.get(planet.sign, "unknown")] += 1
-        if planet.house is not None:
-            house_counts[planet.house] += 1
-
-    rows.extend(_counter_to_balance_rows(chart_id, "element", element_counts))
-    rows.extend(_counter_to_balance_rows(chart_id, "modality", modality_counts))
-    rows.extend(_counter_to_balance_rows(chart_id, "house", house_counts))
-    return rows
+        for category, key in balance_groups(planet.name, planet.sign, planet.house).items():
+            counts[category][key] += 1
+    return [
+        row for category, counter in counts.items() for row in _counter_to_balance_rows(chart_id, category, counter)
+    ]
 
 
 def _counter_to_balance_rows(
@@ -188,3 +195,23 @@ def _build_pattern_rows(
                 )
             )
     return rows
+
+
+def resolve_birth_utc(day: date, clock: time, timezone_name: str) -> datetime:
+    """Resolve a wall clock only when the zone identifies exactly one instant.
+
+    Stored profile times do not carry a confirmed fold. Try both offsets and
+    discard any candidate that maps back to a different local clock.
+    """
+    zone = ZoneInfo(timezone_name)
+    local = datetime.combine(day, clock, tzinfo=None)
+    candidates = set()
+    for fold in (0, 1):
+        instant = local.replace(tzinfo=zone, fold=fold).astimezone(UTC)
+        if instant.astimezone(zone).replace(tzinfo=None) == local:
+            candidates.add(instant)
+    if not candidates:
+        raise ValueError("Birth time is nonexistent in the selected timezone")
+    if len(candidates) != 1:
+        raise ValueError("Birth time is ambiguous in the selected timezone")
+    return candidates.pop()

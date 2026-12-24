@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Sequence
 
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.chart_adapter import balance_groups
 from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
 from app.modules.astrotype_v2.reference_lookup import SupportsReferenceLookupRepository, resolve_aspect_interpretation
 
@@ -23,6 +24,13 @@ def build_placement_fact_rows(
     for position in positions:
         fact_id = uuid.uuid4()
         fact_key = _placement_fact_key(position)
+        # Unassigned ORM attributes also read as None. Keep explicit null distinct
+        # at extraction; a stored False or zero must not count as missing.
+        missing_reasons = {
+            key: "null" if key in vars(position) else "absent"
+            for key in ("retrograde", "longitude", "sign_degree")
+            if getattr(position, key) is None
+        }
         fact = models.NatalFact(
             id=fact_id,
             chart_id=chart_id,
@@ -41,6 +49,7 @@ def build_placement_fact_rows(
                 "house_number": position.house_number,
                 "retrograde": position.retrograde,
                 "longitude": position.longitude,
+                **({"missing_reasons": missing_reasons} if missing_reasons else {}),
             },
             source_version=source_version,
         )
@@ -69,12 +78,18 @@ def build_balance_pattern_fact_rows(
     chart_id: uuid.UUID,
     balances: Sequence[models.NatalChartBalance],
     patterns: Sequence[models.NatalChartPattern],
+    placements: Sequence[models.NatalFact] | None = None,
     source_version: str = "v2.0",
 ) -> tuple[list[models.NatalFact], list[models.NatalFactEvidence]]:
     """Build balance and pattern facts from deterministic v2 aggregate rows."""
     facts: list[models.NatalFact] = []
     evidence_rows: list[models.NatalFactEvidence] = []
 
+    groups = {
+        fact.fact_key: balance_groups(fact.payload["body"], fact.payload["sign"], fact.payload["house_number"])
+        for fact in placements or ()
+    }
+    by_pattern: dict[str, models.NatalFact] = {}
     for balance in balances:
         fact_id = uuid.uuid4()
         fact_key = f"balance:{_slug(balance.category)}:{_slug(balance.key)}"
@@ -92,6 +107,14 @@ def build_balance_pattern_fact_rows(
             payload={"category": balance.category, "key": balance.key, "value": balance.value, "rank": balance.rank},
             source_version=source_version,
         )
+        if placements is not None:
+            population = sorted(key for key, labels in groups.items() if balance.category in labels)
+            members = [key for key in population if groups[key][balance.category] == balance.key]
+            if not members or round(len(members) / len(population), 3) != balance.value:
+                raise ValueError("Inconsistent balance inputs")
+            fact.payload["lineage"] = {"rule": "share_v1", "members": members, "population": population}
+            if balance.rank == 1 and balance.value >= 0.5:
+                by_pattern[f"emphasis_{balance.category}_{balance.key}"] = fact
         facts.append(fact)
         evidence_rows.append(
             models.NatalFactEvidence(
@@ -126,6 +149,15 @@ def build_balance_pattern_fact_rows(
             },
             source_version=source_version,
         )
+        if placements is not None:
+            source = by_pattern.get(pattern.pattern_code)
+            if source is None or source.payload["value"] != pattern.weight:
+                raise ValueError("Inconsistent emphasis inputs")
+            fact.payload["lineage"] = {
+                "rule": "rank_one_at_least_half_v1",
+                "balance": source.fact_key,
+                "members": list(source.payload["lineage"]["members"]),
+            }
         facts.append(fact)
         evidence_rows.append(
             models.NatalFactEvidence(

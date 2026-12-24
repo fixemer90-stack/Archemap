@@ -11,6 +11,7 @@ from app.chart_engine.types import ChartData, PlanetPosition
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.chart_adapter import NatalTimingProvenance, build_natal_chart_rows
 from app.modules.astrotype_v2.fact_extractor import build_aspect_fact_rows, build_placement_fact_rows
+from app.modules.astrotype_v2.time_domain import BirthDomain
 from workers.tasks import astrotype_v2 as worker
 
 
@@ -257,3 +258,28 @@ def test_e29_02_08_confirmed_bounds_only() -> None:
             birth_domain(day, zone, "approximate", time(1))
     with pytest.raises(ValueError):
         birth_domain(day, "Not/Real", "unknown")
+
+
+def _span() -> BirthDomain:
+    from app.modules.astrotype_v2.time_domain import birth_domain
+
+    return birth_domain(date(2000, 1, 1), "UTC", "approximate", time(0, 0, 2), tolerance=timedelta(seconds=2))
+
+
+def test_e29_02_09_every_distinct_second_is_required() -> None:
+    from app.chart_engine.ephemeris import datetime_to_julian_day
+    from app.modules.astrotype_v2.interval_proof import prove
+
+    domain = _span()
+    for t in domain:
+        assert datetime_to_julian_day(t) == datetime_to_julian_day(t.replace(microsecond=999999))
+    result = prove(
+        domain,
+        lambda t: {"turn": t.second == 2, "touch": t.second <= 4, "absent": False, "gap": None if t.second == 1 else 0},
+    )
+    assert result["turn"].status == "variable"
+    assert result["touch"].value is True
+    assert result["absent"].value is False
+    assert result["gap"].status == "unverified"
+    assert prove(domain, lambda t: {"x": True}, budget=2)["x"].status == "unverified"
+    assert prove(domain, lambda t: {"x": True} if t.second else {})["x"].status == "unverified"

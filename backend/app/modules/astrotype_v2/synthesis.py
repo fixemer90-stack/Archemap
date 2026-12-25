@@ -402,6 +402,7 @@ def self_v3_links(claims: dict[str, object]) -> tuple[SelfLinkV3, ...]:
 
 @dataclass(frozen=True, slots=True)
 class SelfGroupV3:
+    counter: tuple[str, ...]
     support: tuple[str, ...]
     links: tuple[SelfLinkV3, ...]
     derived: tuple[str, ...]
@@ -423,14 +424,22 @@ def _signal_key(key: str) -> str:
 
 
 def self_v3_group(
-    claims: dict[str, object], support: tuple[str, ...], *, configurations: tuple[tuple[str, ...], ...] = ()
+    claims: dict[str, object],
+    support: tuple[str, ...],
+    *,
+    counter: tuple[str, ...] = (),
+    configurations: tuple[tuple[str, ...], ...] = (),
 ) -> SelfGroupV3:
     """Resolve thematic references against a single S02 admission, not caller weights."""
     links = {link.source: link for link in self_v3_links(claims)}
     accepted: set[str] = set()
     derived: set[str] = set()
     excluded: dict[str, str] = {}
-    for key in map(_signal_key, support):
+    positive = set(map(_signal_key, support))
+    opposite = set(map(_signal_key, counter))
+    if positive & opposite:
+        raise ValueError("overlapping_sources")
+    for key in positive | opposite:
         body, _, prop = key.rpartition(".")
         if key in links:
             reason = links[key].reason
@@ -454,7 +463,8 @@ def self_v3_group(
             excluded[key] = "not_primary"
     patterns = {tuple(sorted(set(map(_signal_key, row)))) for row in configurations}
     return SelfGroupV3(
-        support=tuple(sorted(accepted)),
+        support=tuple(sorted(accepted & positive)),
+        counter=tuple(sorted(accepted & opposite)),
         links=tuple(links[k] for k in sorted(accepted & links.keys())),
         derived=tuple(sorted(derived)),
         configurations=tuple(sorted(row for row in patterns if row and accepted.issuperset(row))),

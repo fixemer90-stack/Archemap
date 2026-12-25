@@ -58,3 +58,18 @@ def test_e29_03_04_orb(orb: float | None, reason: str) -> None:
         assert group.excluded == ((key, reason),) and not group.support and not group.links
     else:
         assert group.links[0].reason == reason and group.support == (key,)
+
+
+def test_e29_03_05_counter() -> None:
+    support = ("Moon:Sun.aspect",)
+    key = "Mars:Moon.aspect"
+    claims: dict[str, object] = {support[0]: "trine", key: "square"}
+    group = s.self_v3_group(claims, support, counter=(key, "Moon:Mars.aspect"))
+    assert group.counter == (key,) and group.independent == 1 and len(group.links) == 2
+    assert group == s.self_v3_group(claims, support, counter=(key,))
+    del claims[key]
+    neutral = s.self_v3_group(claims, support, counter=(key,))
+    assert not neutral.counter and neutral.support == support
+    assert not s.self_v3_group(claims, support).counter
+    with pytest.raises(ValueError, match="overlap"):
+        s.self_v3_group(claims, support, counter=("Sun:Moon.aspect",))

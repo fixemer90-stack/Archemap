@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.chart_engine.ephemeris import DEFAULT_ORBS, PLANET_NAMES
 from app.modules.astrotype_v2 import models
 
 SYNTHESIS_CONTRACT_VERSION = "natal_synthesis_v2"
@@ -337,3 +338,51 @@ def _evidence_strength(confidence: float) -> str:
     if confidence >= 0.6:
         return "medium"
     return "supporting"
+
+
+@dataclass(frozen=True, slots=True)
+class SelfLinkV3:
+    participants: tuple[str, str]
+    aspect: str
+    orb: float | None
+    applying: bool | None
+
+    @property
+    def source(self) -> str:
+        return ":".join(self.participants) + ".aspect"
+
+
+def self_v3_links(claims: dict[str, object]) -> tuple[SelfLinkV3, ...]:
+    """Consume only S02 admitted claims, never the private proof snapshot."""
+    pairs: dict[tuple[str, str], dict[str, object]] = {}
+    for key, value in claims.items():
+        pair, _, prop = key.rpartition(".")
+        if prop not in {"aspect", "orb_degrees", "applying"}:
+            continue
+        left, _, right = pair.partition(":")
+        if left not in PLANET_NAMES or right not in PLANET_NAMES or left == right:
+            raise ValueError("invalid_pair")
+        fields = pairs.setdefault((min(left, right), max(left, right)), {})
+        if prop == "orb_degrees" and type(value) not in (int, float):
+            raise ValueError("invalid_orb")
+        if prop == "applying" and type(value) is not bool:
+            raise ValueError("invalid_direction")
+        if prop in fields and fields[prop] != value:
+            raise ValueError("conflicting_pair")
+        fields[prop] = value
+    links = []
+    for participants, fields in sorted(pairs.items()):
+        kind = fields.get("aspect")
+        if not isinstance(kind, str) or kind not in DEFAULT_ORBS:
+            raise ValueError("invalid_aspect")
+        orb = fields.get("orb_degrees")
+        direction = fields.get("applying")
+        links.append(
+            SelfLinkV3(
+                participants,
+                kind,
+                float(orb) if isinstance(orb, (int, float)) else None,
+                direction if isinstance(direction, bool) else None,
+            )
+        )
+    return tuple(links)

@@ -386,3 +386,61 @@ def self_v3_links(claims: dict[str, object]) -> tuple[SelfLinkV3, ...]:
             )
         )
     return tuple(links)
+
+
+@dataclass(frozen=True, slots=True)
+class SelfGroupV3:
+    support: tuple[str, ...]
+    links: tuple[SelfLinkV3, ...]
+    derived: tuple[str, ...]
+    configurations: tuple[tuple[str, ...], ...]
+    excluded: tuple[tuple[str, str], ...]
+    version: str = "self_signals_v1"
+
+    @property
+    def independent(self) -> int:
+        # A body placement is one source, even if several properties are used.
+        return len({key.rpartition(".")[0] for key in self.support})
+
+
+def _signal_key(key: str) -> str:
+    pair, _, prop = key.rpartition(".")
+    if prop == "aspect":
+        return ":".join(sorted(pair.split(":"))) + ".aspect"
+    return key
+
+
+def self_v3_group(
+    claims: dict[str, object], support: tuple[str, ...], *, configurations: tuple[tuple[str, ...], ...] = ()
+) -> SelfGroupV3:
+    """Resolve thematic references against a single S02 admission, not caller weights."""
+    links = {link.source: link for link in self_v3_links(claims)}
+    accepted: set[str] = set()
+    derived: set[str] = set()
+    excluded: dict[str, str] = {}
+    for key in map(_signal_key, support):
+        body, _, prop = key.rpartition(".")
+        if key in links:
+            accepted.add(key)
+        elif claims.get(key) is None:
+            excluded[key] = "not_admitted"
+        elif prop in {"share", "emphasis"}:
+            derived.add(key)
+        elif body in (*PLANET_NAMES, "Ascendant", "MC") and prop in {
+            "sign",
+            "house",
+            "retrograde",
+            "longitude",
+            "sign_degree",
+        }:
+            accepted.add(key)
+        else:
+            excluded[key] = "not_primary"
+    patterns = {tuple(sorted(set(map(_signal_key, row)))) for row in configurations}
+    return SelfGroupV3(
+        support=tuple(sorted(accepted)),
+        links=tuple(links[k] for k in sorted(accepted & links.keys())),
+        derived=tuple(sorted(derived)),
+        configurations=tuple(sorted(row for row in patterns if row and accepted.issuperset(row))),
+        excluded=tuple(sorted(excluded.items())),
+    )

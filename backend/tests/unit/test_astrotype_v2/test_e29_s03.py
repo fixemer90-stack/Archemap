@@ -35,3 +35,26 @@ def test_e29_03_03_independence() -> None:
     assert extended.configurations == (group.support,)
     assert extended.excluded == (("Moon.house", "not_admitted"),)
     assert len(s.self_v3_group(claims, (*group.support, "Moon:Mars.aspect")).support) == 3
+
+
+@pytest.mark.parametrize(
+    ("orb", "reason"),
+    [
+        (6.99, "within"),
+        (7, "boundary"),
+        (7.01, "outside_orb"),
+        (-1, "invalid_orb"),
+        (float("nan"), "invalid_orb"),
+        (None, "unknown"),
+    ],
+)
+def test_e29_03_04_orb(orb: float | None, reason: str) -> None:
+    key = "Moon:Sun.aspect"
+    claims: dict[str, object] = {key: "square"}
+    if orb is not None:
+        claims["Moon:Sun.orb_degrees"] = orb
+    group = s.self_v3_group(claims, (key,))
+    if reason in ("invalid_orb", "outside_orb"):
+        assert group.excluded == ((key, reason),) and not group.support and not group.links
+    else:
+        assert group.links[0].reason == reason and group.support == (key,)

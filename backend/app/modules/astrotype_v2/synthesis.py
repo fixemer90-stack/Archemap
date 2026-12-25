@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -348,6 +349,17 @@ class SelfLinkV3:
     applying: bool | None
 
     @property
+    def reason(self) -> str:
+        if self.orb is None:
+            return "unknown"
+        if not math.isfinite(self.orb) or self.orb < 0:
+            return "invalid_orb"
+        limit = DEFAULT_ORBS[self.aspect]
+        if self.orb > limit:
+            return "outside_orb"
+        return "boundary" if self.orb == limit else "within"
+
+    @property
     def source(self) -> str:
         return ":".join(self.participants) + ".aspect"
 
@@ -421,7 +433,11 @@ def self_v3_group(
     for key in map(_signal_key, support):
         body, _, prop = key.rpartition(".")
         if key in links:
-            accepted.add(key)
+            reason = links[key].reason
+            if reason in {"invalid_orb", "outside_orb"}:
+                excluded[key] = reason
+            else:
+                accepted.add(key)
         elif claims.get(key) is None:
             excluded[key] = "not_admitted"
         elif prop in {"share", "emphasis"}:

@@ -229,6 +229,25 @@ _INTERNAL_REF = re.compile(
 )
 
 
+# V2 has no chapter-local rows. Match serialized fact keys, not planet names.
+# Consume assigned values before matching bare markers from the shared policy.
+_BODY_KEY = rf"(?:{'|'.join(_PLANETS.values())}|MC)"
+_READER_REF = re.compile(
+    r"\bplacement:[a-zA-Z0-9_-]+(?:[:.][a-zA-Z0-9_-]+)*"
+    r"|\b(?:profile|user|snapshot|edition)_id\s*[:=]\s*[a-zA-Z0-9_-]+"
+    rf"|\b{_BODY_KEY}\.(?:sign|house|retrograde|sign_degree|longitude)\b"
+    rf"|\b{_BODY_KEY}:{_BODY_KEY}\.aspect\b"
+    r"|\b(?:element|modality|house):[a-zA-Z0-9_]+\.share\b"
+    r"|\b(?:aspect:[a-z_]+:[a-z_]+:[a-z_]+|balance:[a-z_]+:[a-z0-9_]+|pattern:[a-z0-9_]+)\b"
+    rf"|{_INTERNAL_REF.pattern}"
+)
+
+
+def public_legacy_prose(text: str) -> str:
+    """Redact inline references only; never run generation checks on history."""
+    return _READER_REF.sub("…", text)
+
+
 # Match assertions about the reader, not the mere mention of a sensitive topic.
 _ASSERTED = re.compile(
     r"(?:в детстве |в прошлом )?(?:вы (?:пережили|прошли через) (?:развод|увольнение|потерю близкого)"

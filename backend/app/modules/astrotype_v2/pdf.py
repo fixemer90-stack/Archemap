@@ -5,10 +5,12 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from app.modules.astrotype_v2.segment_validation import public_legacy_prose
+
 
 def _text(value: object, fallback: str = "") -> str:
     if isinstance(value, str) and value.strip():
-        return value.strip()
+        return public_legacy_prose(value.strip())
     return fallback
 
 

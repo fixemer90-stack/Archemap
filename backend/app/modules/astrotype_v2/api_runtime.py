@@ -8,6 +8,7 @@ from typing import Any, Protocol, cast
 
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.segment_errors import public_error_code
+from app.modules.astrotype_v2.segment_validation import public_legacy_prose
 from app.modules.profiles.models import PersonProfile
 
 PROGRESS_CONTRACT_VERSION = "astrotype_v2_report_progress_v1"
@@ -264,7 +265,9 @@ def public_segment_payload(segment: models.ReportSegmentGeneration) -> dict[str,
         return {}
     return {
         "response": {
-            key: response[key] for key in ("section_id", "title", "body") if isinstance(response.get(key), str)
+            key: public_legacy_prose(response[key])
+            for key in ("section_id", "title", "body")
+            if isinstance(response.get(key), str)
         }
     }
 
@@ -301,7 +304,7 @@ def public_reader_copy[T](value: T) -> T:
     return cast(T, _reader_copy(value))
 
 
-def _reader_copy(value: Any) -> Any:
+def _reader_copy(value: Any, field: str = "") -> Any:
     # Published V2 snapshots may embed copies of diagnostics in several layers.
     if isinstance(value, dict):
         private = {
@@ -330,9 +333,12 @@ def _reader_copy(value: Any) -> Any:
             "provider_request",
             "provider_response",
         }
-        return {key: _reader_copy(item) for key, item in value.items() if key not in private}
+        return {key: _reader_copy(item, key) for key, item in value.items() if key not in private}
     if isinstance(value, list):
-        return [_reader_copy(item) for item in value]
+        return [_reader_copy(item, field) for item in value]
+    # Keep structural chart IDs and fact/evidence links usable by the V2 reader.
+    if isinstance(value, str) and field not in {"id", "key"} and not field.endswith(("_id", "_ids", "_key", "_keys")):
+        return public_legacy_prose(value)
     return value
 
 

@@ -221,7 +221,16 @@ _PAIR = re.compile(
 _DIRECT = re.compile(r"(?:(?:в вашей (?:натальной )?карте|у вас) )?(?:ваш(?:а|е)? )?")
 
 
+_INTERNAL_REF = re.compile(
+    r"\b(?:placement:|self_(?:chapter|synthesis|author_input|input)_v3\b|(?:profile|user|snapshot|edition)_id\b)"
+    r"|[0-9a-fA-F]{16}_[0-9]+|\[f[0-9]+\]"
+    r"|\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b"
+)
+
+
 def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    if _INTERNAL_REF.search(body) or any(key in body for key, _ in rows):
+        raise SelfRefusalError("privacy", "internal_reference")
     facts = {key: json.loads(raw) for key, raw in rows}
     uncertain = False
     for part in re.findall(r"[^.!?]+[.!?]*", body.casefold()):

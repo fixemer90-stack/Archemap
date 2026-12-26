@@ -110,3 +110,26 @@ async def test_e29_07_02_relation() -> None:
         "Представьте ситуацию:\nВенера в Рыбах.",
     ):
         assert (await chapter(body)).body == body
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "placement:",
+        "placement:Venus.sign",
+        "Venus.sign",
+        "a03fbdab93124567_2",
+        "[f1]",
+        "self_chapter_v3",
+        "profile_id=47",
+    ],
+)
+async def test_e29_07_03_leak(marker: str) -> None:
+    with pytest.raises(v.SelfRefusalError, match="privacy:internal_reference") as error:
+        await chapter(f"В разговоре {marker} легче начать с вопроса.")
+    assert marker not in str(error.value)
+
+
+async def test_e29_07_03_explanation() -> None:
+    text = "Ключ к пониманию: Венера в Овне. Первый дом — это не номер квартиры. Нажмите F1."
+    assert (await chapter(text)).body == text

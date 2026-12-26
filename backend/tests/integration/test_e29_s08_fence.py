@@ -8,10 +8,13 @@ import pytest
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2.outline import SELF_V3
+from app.modules.astrotype_v2.segment_inputs import SelfPacket
 from tests.integration.test_e29_s04 import edition, fresh, migrate, owner, snapshot
 from tests.integration.test_e29_s04 import private_pg as private_pg
-from tests.unit.test_astrotype_v2.test_e29_s06 import facts
+from tests.unit.test_astrotype_v2.test_e29_s06 import facts, synthesis
 
 Factory = async_sessionmaker[AsyncSession]
 
@@ -39,6 +42,8 @@ async def seed(factory: Factory) -> UUID:
         db.add(source)
         await db.flush()
         ed = edition(source)
+        ed.plan = [x.key for x in SELF_V3]
+        ed.plan_version = "self_v3"
         db.add(ed)
         return ed.id
 
@@ -124,3 +129,37 @@ async def test_e29_08_05_crash(factory: Factory) -> None:
                 select(m.SelfAttemptV3.status).where(m.SelfAttemptV3.edition_id == eid).order_by(m.SelfAttemptV3.number)
             )
         ) == ["cancelled", "unknown"]
+
+
+async def ready(factory: Factory) -> UUID:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await seed(factory)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "")
+    assert token
+    req = await jobs.intent(eid, "", token)
+    assert req and isinstance(req.source, SelfPacket)
+    result = ll.accept_self(req.source, synthesis(req.source))
+    assert await jobs.finish(eid, "", token, result)
+    return eid
+
+
+async def test_e29_08_06_late(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await ready(factory)
+    jobs = Jobs(factory)
+    key = "core"
+    old = await jobs.claim(eid, key)
+    assert old and await jobs.intent(eid, key, old)
+    assert await jobs.fail(eid, key, old, unknown=False, code="invalid_json")
+    winner = await jobs.claim(eid, key)
+    assert winner and await jobs.intent(eid, key, winner)
+    body = ll.SelfChapter(version="self_chapter_v3", key=key, body="  Original.\n")
+    assert await jobs.finish(eid, key, winner, body)
+    assert not await jobs.finish(eid, key, old, body.model_copy(update={"body": "late"}))
+    assert not await jobs.finish(eid, key, winner, body)
+    async with factory() as db:
+        assert await db.scalar(select(m.SelfChapterV3.body).where(m.SelfChapterV3.edition_id == eid)) == body.body
+        assert not await db.scalar(select(m.SelfPublicationV3.id).where(m.SelfPublicationV3.edition_id == eid))

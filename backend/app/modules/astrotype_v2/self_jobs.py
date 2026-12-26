@@ -11,13 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
+from app.modules.astrotype_v2.models import SelfChapterV3, SelfSynthesisV3
 from app.modules.astrotype_v2.models import SelfEditionV3 as Edition
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
 
 
 async def _lock(db: AsyncSession, eid: UUID) -> Edition | None:
-    return await db.scalar(select(Edition).where(Edition.id == eid).with_for_update(key_share=True))
+    ed: Edition | None = await db.scalar(select(Edition).where(Edition.id == eid).with_for_update(key_share=True))
+    return ed
 
 
 async def _now(db: AsyncSession) -> datetime:
@@ -82,6 +84,8 @@ class Jobs:
             ed = await _lock(db, eid)
             if not ed or (key and key not in ed.plan):
                 return None
+            if bool(key) != bool(await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))):
+                return None
             history = await _history(db, eid)
             _recover(history, await _now(db))
             same = [a for a in history if a.chapter_key == key]
@@ -131,4 +135,41 @@ class Jobs:
                 return False
             row.status = "unknown" if unknown else "failed"
             row.error_code = "outcome_unknown" if unknown else code
+            return True
+
+    async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed:
+                return False
+            row = await _owned(db, ed, key, token)
+            if not row or not row.intent_at:
+                return False
+            row.status = "succeeded"
+            await db.flush()
+            if isinstance(result, ll.AcceptedSelf):
+                if key or result.packet != (await _request(db, ed, key)).source:
+                    raise ValueError("wrong_self_source")
+                await AstrotypeV2Repository(db).save_self_synthesis(
+                    user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid, attempt_id=row.id, accepted=result
+                )
+            else:
+                if not key or result.key != key:
+                    raise ValueError("wrong_self_chapter")
+                db.add(
+                    SelfChapterV3(
+                        user_id=ed.user_id,
+                        profile_id=ed.profile_id,
+                        edition_id=eid,
+                        attempt_id=row.id,
+                        stage="chapter",
+                        chapter_key=key,
+                        body=result.body,
+                        provenance={"snapshot": str(ed.snapshot_id), "plan": ed.plan_version},
+                    )
+                )
+            await db.flush()
+            if not row.lease_until or row.lease_until <= await _now(db):
+                await db.rollback()
+                return False
             return True

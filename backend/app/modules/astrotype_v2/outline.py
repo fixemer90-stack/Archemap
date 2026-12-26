@@ -268,3 +268,66 @@ def _debug_theme_payload(theme: SynthesisThemeV2) -> dict[str, Any]:
 
 def _theme_rank_key(theme: SynthesisThemeV2) -> tuple[float, str]:
     return (-theme.weight, theme.id)
+
+
+# V3 has a separate, immutable editorial registry. Never derive it from SECTION_ORDER.
+@dataclass(frozen=True, slots=True)
+class SelfTopic:
+    key: str
+    title: str
+    question: str
+
+
+SELF_V3 = (
+    SelfTopic("core", "Ядро вашей личности", "Какая внутренняя потребность связывает внешне разные поступки?"),
+    SelfTopic(
+        "impression",
+        "Каким вас видят и какой вы внутри",
+        "Какое впечатление вы можете произвести и чего в нём не видно?",
+    ),
+    SelfTopic(
+        "perception",
+        "Как вы воспринимаете мир и мыслите",
+        "На что вы обращаете внимание и как проверяете первое впечатление?",  # noqa: RUF001 — CHAPTERS.md
+    ),
+    SelfTopic(
+        "emotions",
+        "Ваши эмоции и переживания",
+        "Как вы замечаете чувство, выражаете его и возвращаетесь в равновесие?",  # noqa: RUF001 — CHAPTERS.md
+    ),
+    SelfTopic(
+        "desires",
+        "Чего вы на самом деле хотите",
+        "Ради чего результат стоит усилий, даже если его никто не заметит?",  # noqa: RUF001 — CHAPTERS.md
+    ),
+    SelfTopic(
+        "action",
+        "Как вы принимаете решения и действуете",
+        "Что переводит намерение в поступок и как вы меняете способ действия при сопротивлении?",
+    ),
+    SelfTopic(
+        "closeness",
+        "Близость, доверие и уязвимость",
+        "Как меняется ваше поведение, когда другой человек становится важен?",
+    ),
+    SelfTopic(
+        "conflict",
+        "Ваши внутренние противоречия",
+        "Какие два важных для вас стремления трудно удовлетворить одновременно?",
+    ),
+    SelfTopic(
+        "blindspots",
+        "Что вы можете не замечать в себе",  # noqa: RUF001 — CHAPTERS.md
+        "Где привычный способ помочь или справиться может дать неожиданный эффект?",
+    ),
+    SelfTopic(
+        "potential",
+        "Ваши сильные стороны и нереализованный потенциал",
+        "Что у вас уже получается и где эта способность могла бы пригодиться ещё?",  # noqa: RUF001 — CHAPTERS.md
+    ),
+)
+
+
+def validate_self_catalog(rows: tuple[tuple[str, str], ...]) -> None:
+    if rows != tuple((topic.key, topic.title) for topic in SELF_V3):
+        raise ValueError("invalid_self_catalog")

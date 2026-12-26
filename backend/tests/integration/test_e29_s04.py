@@ -275,3 +275,26 @@ async def test_e29_04_03_upgrade(private_pg: dict[str, str]) -> None:
             report = await AstrotypeV2Repository(db).get_latest_report_for_profile(user_id=uid, profile_id=pid)
             assert report and report.id == rid and report.narrative_payload["sections"][0]["body"] == "original"
         await engine.dispose()
+
+
+async def test_e29_04_04_guard(private_pg: dict[str, str]) -> None:
+    empty = fresh(private_pg, "empty")
+    migrate(empty)
+    migrate(empty, BASE, down=True)
+    await verify_schema(empty, BASE)
+    migrate(empty)
+    await verify_schema(empty, HEAD)
+    full = fresh(private_pg, "full")
+    migrate(full)
+    engine = create_async_engine(full["DATABASE_URL"])
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        row = snapshot(await owner(db))
+        db.add(row)
+        await db.commit()
+    error = migrate(full, BASE, down=True, fail=True)
+    assert "Refusing lossy downgrade: Self V3" in error
+    await verify_schema(full, HEAD)
+    async with AsyncSession(engine) as db:
+        saved = await db.get(m.SelfSnapshotV3, row.id)
+        assert saved and saved.facts == row.facts and saved.limitations == row.limitations
+    await engine.dispose()

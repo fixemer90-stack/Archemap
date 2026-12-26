@@ -170,4 +170,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise RuntimeError("E29 downgrade disabled pending safety rehearsal")
+    # Check every table under one transaction-wide write fence, also for offline SQL.
+    op.execute("LOCK TABLE " + ", ".join(_TABLES) + " IN ACCESS EXCLUSIVE MODE")
+    for table in _TABLES:
+        op.execute(f"""
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM {table}) THEN
+                    RAISE EXCEPTION 'Refusing lossy downgrade: Self V3 table {table} is populated';
+                END IF;
+            END $$
+        """)  # noqa: S608
+    for table in reversed(_TABLES):
+        op.drop_table(table)
+    op.execute("DROP FUNCTION e29_protect_history()")
+    op.drop_index("uq_e29_profile_owner", table_name="person_profiles")

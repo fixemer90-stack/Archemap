@@ -172,6 +172,13 @@ async def test_e29_08_10_parallel(factory: Factory) -> None:
     async def hold(request: httpx.Request) -> httpx.Response:
         nonlocal active, peak
         key = key_of(request)
+        async with factory() as db:
+            attempt = (
+                await db.scalars(
+                    select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid, m.SelfAttemptV3.chapter_key == key)
+                )
+            ).one()
+            assert attempt.status == "running" and attempt.intent_at is not None
         if key:
             active += 1
             peak = max(peak, active)
@@ -188,6 +195,9 @@ async def test_e29_08_10_parallel(factory: Factory) -> None:
             group.create_task(worker.run_self_job(eid, Jobs(factory), provider()))
             first = {await entered.get(), await entered.get()}
             assert len(first) == active == 2
+            # A duplicate delivery must see both occupied slots across sessions.
+            await worker.run_self_job(eid, Jobs(factory), provider())
+            assert active == 2 and entered.empty()
             permits.release()
             assert await entered.get() not in first
             assert active == 2

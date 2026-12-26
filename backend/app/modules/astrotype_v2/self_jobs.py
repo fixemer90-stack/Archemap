@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text
@@ -11,8 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
-from app.modules.astrotype_v2.models import SelfChapterV3, SelfSynthesisV3
+from app.modules.astrotype_v2.models import SelfChapterV3, SelfSnapshotV3, SelfSynthesisV3
 from app.modules.astrotype_v2.models import SelfEditionV3 as Edition
+from app.modules.astrotype_v2.models import SelfJobV3 as Job
+from app.modules.astrotype_v2.outline import accepts_self_core
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
 
@@ -75,6 +78,34 @@ def _recover(history: list[Attempt], now: datetime) -> None:
             row.error_code = "outcome_unknown" if row.intent_at else "lease_expired"
 
 
+def exhaustion(history: list[Attempt], key: str, *, calls: int, attempts: int) -> str | None:
+    sent = [row.chapter_key for row in history if row.intent_at is not None]
+    if len(sent) >= calls:
+        return "calls_exhausted"
+    if sent.count(key) >= attempts:
+        return "attempts_exhausted"
+    return None
+
+
+async def _job(db: AsyncSession, eid: UUID) -> Job:
+    job: Job | None = await db.scalar(select(Job).where(Job.edition_id == eid).with_for_update(key_share=True))
+    if not job:
+        raise ValueError("missing_self_job")
+    if job.policy["prompt"] != "self_chapter_v3_free":
+        raise ValueError("incompatible_prompt")
+    return job
+
+
+def _blocked(job: Job, history: list[Attempt], key: str, now: datetime) -> bool:
+    if job.stop_reason:
+        return True
+    if now >= job.deadline:
+        job.stop_reason = "deadline_exhausted"
+    else:
+        job.stop_reason = exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"])
+    return bool(job.stop_reason)
+
+
 class Jobs:
     def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self.factory = factory
@@ -91,6 +122,17 @@ class Jobs:
             same = [a for a in history if a.chapter_key == key]
             if any(a.status not in ("failed", "cancelled") for a in same):
                 return None
+            job = await _job(db, eid)
+            now = await _now(db)
+            if _blocked(job, history, key, now):
+                return None
+            if sum(a.status == "running" for a in history) >= job.policy["parallel"]:
+                return None
+            if not key:
+                facts = await db.scalar(select(SelfSnapshotV3.facts).where(SelfSnapshotV3.id == ed.snapshot_id))
+                if not facts or not accepts_self_core(facts):
+                    job.stop_reason = "birth_time_insufficient_core"
+                    return None
             token = uuid4()
             db.add(
                 Attempt(
@@ -104,7 +146,7 @@ class Jobs:
                     status="running",
                     lease_token=token,
                     usage=None if key else {"scope": secrets.token_hex(8)},
-                    lease_until=await _now(db) + timedelta(seconds=60),
+                    lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
                 )
             )
             return token
@@ -121,6 +163,14 @@ class Jobs:
             request = await _request(db, ed, key)
             now = await _now(db)
             if not row.lease_until or row.lease_until <= now:
+                return None
+            job = await _job(db, eid)
+            history = await _history(db, eid)
+            now = await _now(db)
+            if request.input_bytes > job.policy["input_bytes"]:
+                job.stop_reason = "self_context_exceeded"
+            if _blocked(job, history, key, now) or row.lease_until <= now:
+                row.status = "cancelled"
                 return None
             row.intent_at = now
             return request
@@ -156,6 +206,7 @@ class Jobs:
             else:
                 if not key or result.key != key:
                     raise ValueError("wrong_self_chapter")
+                job = await _job(db, eid)
                 db.add(
                     SelfChapterV3(
                         user_id=ed.user_id,
@@ -165,7 +216,12 @@ class Jobs:
                         stage="chapter",
                         chapter_key=key,
                         body=result.body,
-                        provenance={"snapshot": str(ed.snapshot_id), "plan": ed.plan_version},
+                        provenance={
+                            "snapshot": str(ed.snapshot_id),
+                            "plan": ed.plan_version,
+                            "prompt": job.policy["prompt"],
+                            "model": job.policy["model"],
+                        },
                     )
                 )
             await db.flush()
@@ -173,3 +229,29 @@ class Jobs:
                 await db.rollback()
                 return False
             return True
+
+    async def prepare(
+        self, eid: UUID, *, prompt: str | None = None, snapshot_id: UUID | None = None
+    ) -> tuple[dict[str, Any], tuple[str, ...]]:
+        """Return only work whose predecessors are durably accepted, never in-memory output."""
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed:
+                raise ValueError("missing_self_edition")
+            job = await _job(db, eid)
+            policy = dict(job.policy)
+            if (prompt is not None and prompt != policy["prompt"]) or (
+                snapshot_id is not None and snapshot_id != ed.snapshot_id
+            ):
+                raise ValueError("incompatible_self_retry")
+            history = await _history(db, eid)
+            _recover(history, await _now(db))
+            if job.stop_reason:
+                return policy, ()
+            accepted = await AstrotypeV2Repository(db).load_self_synthesis(
+                user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid
+            )
+            done = set(await db.scalars(select(SelfChapterV3.chapter_key).where(SelfChapterV3.edition_id == eid)))
+            frozen = {a.chapter_key for a in history if a.status in ("running", "unknown", "pending")}
+            keys = accepted.plan.keys if accepted else ("",)
+            return policy, tuple(k for k in keys if k not in done and k not in frozen)

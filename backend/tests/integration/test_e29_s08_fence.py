@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select, text, update
@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.outline import SELF_V3
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import SelfPacket
-from tests.integration.test_e29_s04 import edition, fresh, migrate, owner, snapshot
+from tests.integration.test_e29_s04 import fresh, migrate, owner, snapshot
 from tests.integration.test_e29_s04 import private_pg as private_pg
 from tests.unit.test_astrotype_v2.test_e29_s06 import facts, synthesis
 
@@ -35,17 +36,29 @@ async def factory(url: str) -> AsyncIterator[Factory]:
         await engine.dispose()
 
 
-async def seed(factory: Factory) -> UUID:
+async def seed(factory: Factory, *, calls: int = 25) -> UUID:
     async with factory.begin() as db:
         source = snapshot(await owner(db))
         source.facts = facts()
         db.add(source)
         await db.flush()
-        ed = edition(source)
-        ed.plan = [x.key for x in SELF_V3]
-        ed.plan_version = "self_v3"
-        db.add(ed)
-        return ed.id
+        return await AstrotypeV2Repository(db).admit_self_job(
+            user_id=source.user_id,
+            profile_id=source.profile_id,
+            snapshot_id=source.id,
+            request_id=uuid4(),
+            quota=2,
+            policy=dict(
+                seconds=180,
+                calls=calls,
+                parallel=2,
+                lease=30,
+                prompt="self_chapter_v3_free",
+                model="mock",
+                input_bytes=100000,
+                attempts=3,
+            ),
+        )
 
 
 async def test_e29_08_03_claim(factory: Factory) -> None:
@@ -163,3 +176,89 @@ async def test_e29_08_06_late(factory: Factory) -> None:
     async with factory() as db:
         assert await db.scalar(select(m.SelfChapterV3.body).where(m.SelfChapterV3.edition_id == eid)) == body.body
         assert not await db.scalar(select(m.SelfPublicationV3.id).where(m.SelfPublicationV3.edition_id == eid))
+
+
+async def test_e29_08_07_budget(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await seed(factory, calls=1)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "")
+    assert token and await jobs.intent(eid, "", token)
+    assert await jobs.fail(eid, "", token, unknown=False, code="invalid_json")
+    for _ in range(2):
+        assert await Jobs(factory).claim(eid, "") is None
+    async with factory() as db:
+        assert (
+            await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid)) == "calls_exhausted"
+        )
+
+
+async def test_e29_08_07_intent_count(factory: Factory) -> None:
+    from app.modules.astrotype_v2 import self_jobs as jobs
+
+    eid = await seed(factory)
+    worker = jobs.Jobs(factory)
+    token = await worker.claim(eid, "")
+    assert token
+    async with factory() as db:
+        history = await jobs._history(db, eid)
+        assert jobs.exhaustion(history, "", calls=1, attempts=1) is None
+    assert await worker.intent(eid, "", token)
+    async with factory() as db:
+        history = await jobs._history(db, eid)
+        assert jobs.exhaustion(history, "", calls=1, attempts=2) == "calls_exhausted"
+        assert jobs.exhaustion(history, "", calls=2, attempts=1) == "attempts_exhausted"
+
+
+async def test_e29_08_08_reuse(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await ready(factory)
+    jobs = Jobs(factory)
+    policy, keys = await jobs.prepare(eid)
+    assert keys == tuple(x.key for x in SELF_V3)
+    async with factory() as db:
+        sid = await db.scalar(select(m.SelfEditionV3.snapshot_id).where(m.SelfEditionV3.id == eid))
+        assert sid
+    with pytest.raises(ValueError, match="incompatible"):
+        await jobs.prepare(eid, prompt="self_chapter_v3_initial")
+    with pytest.raises(ValueError, match="incompatible"):
+        await jobs.prepare(eid, snapshot_id=uuid4())
+    assert await jobs.prepare(eid, snapshot_id=sid, prompt=policy["prompt"]) == (policy, keys)
+    assert not await jobs.claim(eid, "")
+
+
+async def test_e29_08_03_processes(factory: Factory, url: str) -> None:
+    import sys
+
+    eid = await seed(factory)
+    code = """
+import asyncio,sys
+from uuid import UUID
+from sqlalchemy.ext.asyncio import async_sessionmaker,create_async_engine
+from app.modules.astrotype_v2.self_jobs import Jobs
+async def claim():
+    url,eid=sys.stdin.readline().split()
+    engine=create_async_engine(url)
+    try:
+        print(bool(await Jobs(async_sessionmaker(engine)).claim(UUID(eid),'')))
+    finally:await engine.dispose()
+asyncio.run(claim())
+"""
+
+    async def launch() -> bytes:
+        p = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", code, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+        )
+        out, _ = await p.communicate(f"{url} {eid}\n".encode())
+        assert p.returncode == 0
+        return out.strip().splitlines()[-1]
+
+    async with factory.begin() as db:
+        await db.scalar(select(m.SelfEditionV3.id).where(m.SelfEditionV3.id == eid).with_for_update())
+        tasks = [asyncio.create_task(launch()) for _ in range(2)]
+        async with asyncio.timeout(30):
+            while await db.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted")) != 2:  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
+    assert sorted(await asyncio.gather(*tasks)) == [b"False", b"True"]

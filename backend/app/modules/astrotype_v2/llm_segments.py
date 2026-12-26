@@ -15,8 +15,10 @@ from app.infrastructure.celery_async import check_worker_soft_timeout
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.outline import SelfIdea, SelfOutline, plan_self
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
-from app.modules.astrotype_v2.segment_inputs import SelfPacket
+from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_chapter
 from app.modules.astrotype_v2.segment_validation import SegmentValidationError, validate_segment_output_v2
+from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, SYNTHESIS_V3
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 DEFAULT_SEGMENT_PROMPT_VERSION = "astrotype_v2_segment_v2_depth"
 
@@ -249,3 +251,47 @@ def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
     if not plan.complete or any(ch.excluded for ch in plan.chapters):
         raise ValueError("incomplete_self_outline")
     return AcceptedSelf(packet, result.model_dump_json(), plan)
+
+
+class SelfChapter(_SelfResponse):
+    version: Literal["self_chapter_v3"]
+    key: str
+    body: str = Field(min_length=1)
+
+
+@dataclass(frozen=True, slots=True)
+class SelfRequest:
+    source: SelfPacket | AcceptedSelf
+    key: str | None
+
+    def messages(self) -> list[dict[str, str]]:
+        if isinstance(self.source, SelfPacket) and self.key is None:
+            prompt, payload = SYNTHESIS_V3, self.source.payload()
+        elif isinstance(self.source, AcceptedSelf) and self.key is not None:
+            prompt, payload = CHAPTER_V3, self_chapter(self.source, self.key)
+        else:
+            raise ValueError("invalid_self_stage")
+        return [
+            {"role": "system", "content": prompt},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    payload, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+                ),
+            },
+        ]
+
+
+def self_request(source: SelfPacket | AcceptedSelf, key: str | None = None) -> SelfRequest:
+    return SelfRequest(source, key)
+
+
+async def send_self(provider: DeepSeekProvider, request: SelfRequest) -> AcceptedSelf | SelfChapter:
+    messages = request.messages()
+    if isinstance(request.source, SelfPacket):
+        response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
+        return accept_self(request.source, response.model_dump())
+    chapter = await provider.send_messages(messages=messages, schema=SelfChapter)
+    if chapter.key != request.key:
+        raise ValueError("unexpected_self_chapter")
+    return chapter

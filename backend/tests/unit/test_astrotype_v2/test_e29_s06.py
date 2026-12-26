@@ -5,9 +5,11 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import respx
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import segment_inputs as si
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 
 def facts(retro: bool = False) -> dict[str, object]:
@@ -107,3 +109,37 @@ def test_e29_06_04_scope() -> None:
     assert "Mercury" not in json.dumps(other) and "hypothesis cue" not in json.dumps(other)
     with pytest.raises(ValueError):
         make(True, "wrong")
+
+
+async def capture_wire(accepted: ll.AcceptedSelf, key: str | None) -> list[dict[str, str]]:
+    request = ll.self_request(accepted.packet if key is None else accepted, key)
+    expected = request.messages()
+    provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
+    body = (
+        {"version": "self_chapter_v3", "key": key, "body": "An alternative interpretation."}
+        if key
+        else json.loads(accepted.synthesis_json)
+    )
+    response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}]}
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post("https://api.deepseek.com/chat/completions").respond(200, json=response)
+        result = await ll.send_self(provider, request)
+        assert route.call_count == 1
+        messages: list[dict[str, str]] = json.loads(route.calls[0].request.content)["messages"]
+    assert messages == expected and [x["role"] for x in messages] == ["system", "user"]
+    payload = si.self_chapter(accepted, key) if key else accepted.packet.payload()
+    assert json.loads(messages[1]["content"]) == payload
+    assert "local caveat" not in messages[0]["content"]
+    assert str(accepted.packet.snapshot_id) not in json.dumps(messages)
+    if key:
+        assert isinstance(result, ll.SelfChapter) and result.body == body["body"]
+    else:
+        assert result == accepted
+    return messages
+
+
+async def test_e29_06_05_wire() -> None:
+    packet = si.self_packet(uuid4(), facts(), ())
+    accepted = ll.accept_self(packet, synthesis(packet))
+    for key in (None, "perception", "closeness"):
+        await capture_wire(accepted, key)

@@ -909,3 +909,33 @@ async def test_e29_08_15_scheduled_dispatch(wake_url: str, scope: str) -> None:
                 assert set(await saved(factory, eid)) == {"", *accepted.plan.keys}
     finally:
         await engine.dispose()
+
+
+async def test_e29_08_15_due_at_commit(wake_url: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    engine = create_async_engine(wake_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    eid, accepted = await seed(factory)
+
+    async def deliver(key: UUID) -> None:
+        await worker.run_self_job(key, Jobs(factory), provider())
+
+    try:
+        async with factory() as db, respx.mock(assert_all_mocked=True) as mock:
+            repo = AstrotypeV2Repository(db)
+            route = mock.post(URL).respond(429, headers={"Retry-After": "0", "X-RateLimit-Scope": "job"})
+            assert await repo.dispatch_self_job(deliver) == eid
+            assert route.call_count == 1
+            first = await failed(factory, eid, "")
+            route.mock(side_effect=lambda req: reply(req, accepted, key_of(req), "Да."))
+            assert await repo.dispatch_self_job(deliver) == eid
+            assert await repo.dispatch_self_job(deliver) is None
+            assert route.call_count == 2 + len(accepted.plan.keys)
+            attempt = m.SelfAttemptV3
+            usage = await db.scalar(
+                select(attempt.usage).where(attempt.edition_id == eid, attempt.chapter_key == "", attempt.number == 2)
+            )
+            assert usage and usage["predecessor"] == str(first.lease_token)
+    finally:
+        await engine.dispose()

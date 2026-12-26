@@ -246,6 +246,9 @@ class Jobs:
                     job.stop_reason = "birth_time_insufficient_core"
                     return None
             token = uuid4()
+            usage = {} if key else {"scope": secrets.token_hex(8)}
+            if retry_after:
+                usage["predecessor"] = str(retry_after)
             db.add(
                 Attempt(
                     id=uuid4(),
@@ -257,9 +260,7 @@ class Jobs:
                     number=len(same) + 1,
                     status="running",
                     lease_token=token,
-                    usage=({"predecessor": str(retry_after)} if retry_after else None)
-                    if key
-                    else {"scope": secrets.token_hex(8)},
+                    usage=usage or None,
                     lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
                 )
             )
@@ -365,7 +366,9 @@ class Jobs:
             if action == "defer" and (not row.usage.get("stop_reason") or row.usage["limit_scope"] != "chapter"):
                 # Commit the wake even if the worker dies before the next prepare.
                 await db.flush()
-                await _waiting(db, job, key)
+                if not await _waiting(db, job, key):
+                    # Retry-After: 0 or a barrier that elapsed during persistence.
+                    _schedule(job, now)
             keep = row.usage["action"] == "repair" and not job.stop_reason and not row.usage.get("stop_reason")
         if keep and repair and repair.draft:
             self._drafts[eid, key, token] = repair.draft

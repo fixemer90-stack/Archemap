@@ -38,7 +38,8 @@ class Reading:
         if self.plan and not self.missing:
             return (
                 "narrative_generating"
-                if self.job.stop_reason in (None, "publication_pending", "calls_exhausted")
+                if self.job.stop_reason == "publication_pending"
+                and self.job.policy.get("publication", {}).get("revision")
                 else "narrative_failed"
             )
         latest = {a.chapter_key: a for a in self.history if a.status != "cancelled"}

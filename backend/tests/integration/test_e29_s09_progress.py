@@ -1,11 +1,12 @@
 """Mounted Self reader, intercepted provider and a private migrated database per case."""
 
-from datetime import UTC, datetime
+from io import BytesIO
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import respx
+from pypdf import PdfReader
 from sqlalchemy import select, update
 
 from app.core.security import create_access_token
@@ -21,6 +22,7 @@ from tests.integration.test_e29_s08_worker import URL, key_of, provider, reply, 
 from tests.integration.test_e29_s09_access import client as client
 from tests.integration.test_e29_s09_access import legacy
 from tests.integration.test_e29_s09_access import sql as sql
+from tests.integration.test_e29_s09_switch import admit, setup
 from workers.tasks.self_jobs import run_self_job
 
 BASE = "/api/v1/astrotype-v2/reports"
@@ -36,7 +38,17 @@ async def login(client: httpx.AsyncClient, sessions: Sessions, eid: UUID) -> m.S
 
 @pytest.mark.parametrize("outcome", ["first", "upgrade", "publish"])
 async def test_e29_09_08_progress(client: httpx.AsyncClient, sessions: Sessions, sql: list[str], outcome: str) -> None:
-    eid, accepted = await seed(sessions)
+    if outcome in {"upgrade", "publish"}:
+        source, old_id, accepted = await setup(sessions)
+        client.cookies.set("access_token", create_access_token(str(source.user_id))[0])
+        old_path = f"{BASE}/{old_id}"
+        original = (await client.get(old_path)).json()
+        assert original["report"]["id"] == str(old_id)
+        pdf = await client.get(old_path + "/pdf")
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+        eid = await admit(sessions, source, uuid4())
+    else:
+        eid, accepted = await seed(sessions)
     job = await login(client, sessions, eid)
     detail = f"{BASE}/{eid}"
     calls: list[str] = []
@@ -95,41 +107,30 @@ async def test_e29_09_08_progress(client: httpx.AsyncClient, sessions: Sessions,
         await run_self_job(eid, Jobs(sessions), provider(), retry_after={})
         assert calls.count("desires") == 1
         assert (await observe("narrative_generating", 9, 0))["narrative_payload"] is None
-        await run_self_job(eid, Jobs(sessions), provider())
+
+        class PausePublication(Jobs):
+            async def publish(self, eid: UUID) -> None:
+                pass
+
+        await run_self_job(eid, PausePublication(sessions), provider())
         assert (await client.get(detail + "/pdf")).status_code == 409
         if outcome == "publish":
-            async with sessions.begin() as db:
-                await db.execute(update(m.SelfJobV3).values(stop_reason="publication_pending"))
             assert (await observe("narrative_generating", 10, 0))["narrative_payload"] is None
-            async with sessions.begin() as db:
+            async with sessions() as db:
                 scope = dict(user_id=job.user_id, profile_id=job.profile_id, edition_id=eid)
                 payload = await load_self_payload_v3(db, **scope)
-                db.add(m.SelfPublicationV3(**scope, result=payload))
+            await Jobs(sessions).publish(eid)
             assert (await observe("complete", 10, 0))["narrative_payload"] == payload
             return
         assert calls.count("desires") == 3
         if outcome == "upgrade":
-            async with sessions.begin() as db:
-                chart = m.NatalChart(
-                    user_id=job.user_id,
-                    profile_id=job.profile_id,
-                    engine_version="fixture",
-                    input_hash=uuid4().hex,
-                    birth_datetime_utc=datetime.now(UTC),
-                    timezone="UTC",
-                    latitude=1,
-                    longitude=1,
-                )
-                db.add(chart)
-                await db.flush()
-                old = m.NatalReport(
-                    chart_id=chart.id,
-                    generation_id=uuid4(),
-                    status="complete",
-                    narrative_payload={"sections": [{"body": "Legacy."}]},
-                )
-                db.add(old)
-            assert "Legacy." in (await client.get(f"{BASE}/{old.id}")).text
+            assert (await client.get(old_path)).json() == original
+            current = await client.get(old_path + "/pdf")
+            assert current.status_code == 200
+            # PDF font subsets and object offsets can vary between renders.
+            pages = [page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages]
+            assert pages and "original" in " ".join(pages).lower()
+            assert [page.extract_text() for page in PdfReader(BytesIO(current.content)).pages] == pages
             assert (await observe("partial", 9, 1))["narrative_payload"] is None
         else:
             report = await observe("partial", 9, 1)
@@ -178,3 +179,22 @@ async def test_e29_09_08_failed_synthesis(client: httpx.AsyncClient, sessions: S
         assert progress["status"] == "narrative_failed" and progress["failed_segments"] is None
         assert progress["error_code"] == "narrative_unavailable" and not progress["can_retry"]
         assert route.call_count == 1
+
+
+@pytest.mark.parametrize("reason", [None, "calls_exhausted", "publication_pending"])
+async def test_e29_09_08_unpinned(client: httpx.AsyncClient, sessions: Sessions, reason: str | None) -> None:
+    # Unverified at admission: no immutable publication authorization.
+    eid, accepted = await seed(sessions)
+    job = await login(client, sessions, eid)
+    assert "publication" not in job.policy
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(
+            side_effect=lambda req: reply(req, accepted, key_of(req), f"Synthetic {key_of(req)}.")
+        )
+        await run_self_job(eid, Jobs(sessions), provider())
+        async with sessions.begin() as db:
+            await db.execute(update(m.SelfJobV3).where(m.SelfJobV3.id == job.id).values(stop_reason=reason))
+        progress = (await client.get(f"{BASE}/{eid}/progress")).json()
+        assert progress["ready_segments"] == 10
+        assert progress["status"] == "narrative_failed" and not progress["can_retry"]
+        assert route.call_count == 11

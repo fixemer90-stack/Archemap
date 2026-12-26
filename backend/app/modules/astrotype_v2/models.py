@@ -6,12 +6,24 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import BaseModel
-from app.modules.profiles import models as _profiles_models  # noqa: F401 - register person_profiles metadata
+from app.modules.profiles import models as _profiles_models
 from app.modules.users import models as _users_models  # noqa: F401 - register users metadata
 
 
@@ -351,3 +363,86 @@ class NatalReport(BaseModel):
     assembled_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # Private candidate, never serialized by report readers until terminal publication succeeds.
     pending_publication: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+
+
+# The existing PK alone cannot target a composite ownership FK.
+Index("uq_e29_profile_owner", _profiles_models.PersonProfile.id, _profiles_models.PersonProfile.user_id, unique=True)
+
+
+class _SelfOwner:
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    profile_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+
+
+class SelfSnapshotV3(_SelfOwner, BaseModel):
+    """Private calculation input, including limitations. Never substitute a point chart."""
+
+    __tablename__ = "self_v3_snapshots"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["profile_id", "user_id"], ["person_profiles.id", "person_profiles.user_id"], ondelete="CASCADE"
+        ),
+        UniqueConstraint("id", "profile_id", "user_id"),
+        Index("ix_e29_snapshots_owner", "profile_id", "user_id"),
+        CheckConstraint(
+            "jsonb_typeof(chart)='object' AND jsonb_typeof(facts)='object' AND jsonb_typeof(limitations)='array'"
+        ),
+    )
+    source_revision: Mapped[str] = mapped_column(String(128))
+    engine_version: Mapped[str] = mapped_column(String(128))
+    rules_version: Mapped[str] = mapped_column(String(128))
+    chart: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    limitations: Mapped[list[str]] = mapped_column(JSONB)
+
+
+class SelfEditionV3(_SelfOwner, BaseModel):
+    """Immutable V3 identity; candidates are never rows in the legacy report table."""
+
+    __tablename__ = "self_v3_editions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["snapshot_id", "profile_id", "user_id"],
+            ["self_v3_snapshots.id", "self_v3_snapshots.profile_id", "self_v3_snapshots.user_id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("id", "profile_id", "user_id"),
+        UniqueConstraint("profile_id", "version"),
+        UniqueConstraint("profile_id", "request_id"),
+        CheckConstraint("version > 0 AND narrative_version = 'self_v3'"),
+        CheckConstraint("jsonb_typeof(plan)='array' AND jsonb_array_length(plan)>0"),
+    )
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    version: Mapped[int] = mapped_column(Integer)
+    narrative_version: Mapped[str] = mapped_column(String(32))
+    plan_version: Mapped[str] = mapped_column(String(128))
+    plan: Mapped[list[str]] = mapped_column(JSONB)
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        source: SelfSnapshotV3,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        version: int,
+        request_id: uuid.UUID,
+        plan_version: str,
+        plan: list[str],
+    ) -> SelfEditionV3:
+        if source.id is None or (user_id, profile_id) != (source.user_id, source.profile_id):
+            raise ValueError("snapshot_owner_mismatch")
+        if not plan_version.strip() or not plan or any(not k.strip() for k in plan) or len(set(plan)) != len(plan):
+            raise ValueError("invalid_plan")
+        return cls(
+            id=uuid.uuid4(),
+            snapshot_id=source.id,
+            user_id=user_id,
+            profile_id=profile_id,
+            version=version,
+            request_id=request_id,
+            plan_version=plan_version,
+            plan=list(plan),
+            narrative_version="self_v3",
+        )

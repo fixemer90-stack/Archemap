@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidatorFunctionWrapHandler, WrapValidator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -75,6 +75,7 @@ async def generate_v2_report(
     """Queue v2 report generation for a profile owned by the current user."""
 
     repository = AstrotypeV2Repository(db)
+    await _lock_report_owner(db, current_user)
     if not await repository.profile_is_owned(profile_id=body.profile_id, user_id=current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found")
     await _require_basic_report_access(db=db, user_id=current_user)
@@ -113,6 +114,7 @@ async def get_v2_generation_status(
 ) -> dict[str, Any]:
     """Return persisted status for an accepted generation id."""
 
+    await _lock_report_owner(db, current_user)
     edition_id = await _owned_generation_edition(db=db, generation_id=generation_id, current_user=current_user)
     await _require_basic_report_access(db=db, user_id=current_user)
     repository = AstrotypeV2Repository(db)
@@ -321,13 +323,6 @@ async def regenerate_v2_report(
     """Keep legacy regeneration distinct from continuation of one frozen edition."""
 
     retry = body if isinstance(body, RetrySelfV3Request) else None
-    if retry:
-        # Serialize owner-scoped keys before acquiring any shared report/job lock.
-        owner = await db.scalar(
-            select(User.id).filter_by(id=current_user, is_active=True, is_verified=True).with_for_update(key_share=True)
-        )
-        if not owner:
-            raise HTTPException(403, "Access denied")
     repository = AstrotypeV2Repository(db)
     report = await _authorized_report(
         repository=repository,
@@ -395,14 +390,38 @@ async def _enqueue_persisted_v2_generation(
         )
     await db.commit()
 
+    # Committing the queue row released the admission locks. Reacquire them
+    # through dispatch, but release them before racing the worker for its receipt.
+    publish_error = None
     try:
-        task = queue.delay(
-            profile_id=str(profile_id),
-            user_id=str(user_id),
-            generation_id=str(generation_id),
-            force=force,
-        )
-    except Exception as exc:
+        async with db.begin():
+            await _lock_report_owner(db, user_id)
+            if not await repository.profile_is_owned(profile_id=profile_id, user_id=user_id):
+                raise HTTPException(404, "Profile not found")
+            await _require_basic_report_access(db=db, user_id=user_id)
+            try:
+                task = queue.delay(
+                    profile_id=str(profile_id),
+                    user_id=str(user_id),
+                    generation_id=str(generation_id),
+                    force=force,
+                )
+            except Exception as exc:
+                publish_error = exc
+    except HTTPException:
+        # Do not reload diagnostics after revocation, or leave undispatched work queued.
+        job = models.NatalReportGeneration
+        async with db.begin():
+            failed = await db.scalar(
+                update(job)
+                .where(job.generation_id == generation_id, job.status == "queued")
+                .values(status="failed", diagnostics={"force": force, "error_code": "access_revoked"})
+                .returning(job.id)
+            )
+            if failed is not None:
+                await emit_self_generation_failure(db, generation)
+        raise
+    if publish_error is not None:
         # A publish error is ambiguous. Only abandon work that has not been
         # claimed under the same row lock; late deliveries of it will no-op.
         async with db.begin():
@@ -415,7 +434,7 @@ async def _enqueue_persisted_v2_generation(
         if abandoned:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Self queue unavailable"
-            ) from exc
+            ) from publish_error
     else:
         async with db.begin():
             await db.refresh(generation, with_for_update=True)
@@ -487,6 +506,7 @@ async def _authorized_report(
     retry: RetrySelfV3Request | None = None,
 ) -> models.NatalReport | None:
     """An authorized V3 identity is not a legacy report."""
+    await _lock_report_owner(db, user_id, retry=retry is not None)
     chart_id = await repository.get_owned_report_chart_id(report_id=report_id, user_id=user_id)
     if chart_id is None and await repository.get_owned_self_edition_id(report_id=report_id, user_id=user_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
@@ -506,6 +526,17 @@ async def _authorized_report(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     return report
+
+
+async def _lock_report_owner(db: AsyncSession, user_id: UUID, *, retry: bool = False) -> None:
+    # Auth predates the operation. Lock before profile/report rows and read a
+    # scalar, not the cached User. Retries also serialize owner-scoped keys.
+    query = select(User.is_verified).where(User.id == user_id, User.is_active.is_(True))
+    verified = await db.scalar(query.with_for_update(read=not retry, key_share=retry))
+    if verified is None:
+        raise HTTPException(401, "User not found or inactive")
+    if not verified:
+        raise HTTPException(403, "Access denied")
 
 
 async def _require_basic_report_access(*, db: AsyncSession, user_id: UUID) -> None:

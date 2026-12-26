@@ -124,3 +124,41 @@ sys.stdout.buffer.write(p.freeze())"""
     for key, value in [("version", "other"), ("chapters", json.loads(blob)["chapters"][:-1])]:
         with pytest.raises(ValueError):
             o.restore_self_outline(json.dumps(json.loads(blob) | {key: value}).encode())
+
+
+def test_e29_05_05_contrast() -> None:
+    from datetime import date, time
+    from uuid import UUID
+
+    from app.chart_engine import ephemeris
+    from workers.tasks.astrotype_v2 import _RevisionChartInput, prepare_self_v3_evidence
+
+    if not ephemeris._HAS_SWISSEPH or ephemeris.strict_engine_version() != "2.10.03":
+        pytest.skip("Pinned Swiss backend required")
+    from dataclasses import replace
+
+    sources = ("Mercury", "Moon", "Venus", "Mars", "Venus", "Saturn", "Sun", "Jupiter")
+    proposed = (
+        *ideas()[:2],
+        *(
+            replace(item, support=(body + ".sign",), counter=())
+            for item, body in zip(ideas()[2:], sources, strict=True)
+        ),
+    )
+    for day in (date(2000, 1, 1), date(2024, 11, 3)):
+        for clock in (time(8), None):
+            profile = _RevisionChartInput(
+                UUID(int=1), day, clock, "exact" if clock else "unknown", "synthetic", 40.7, -74.0, "America/New_York"
+            )
+            admitted = prepare_self_v3_evidence(profile, zone_version="test", accepts_core=o.accepts_self_core)
+            plan = o.plan_self(admitted.claims, proposed)
+            if clock:
+                assert o.restore_self_outline(plan.freeze()) == plan
+            else:
+                assert "Ascendant.sign" not in admitted.claims
+                assert plan.missing == (
+                    ("impression",) if day.year == 2000 else ("core", "impression", "emotions", "action")
+                )
+                assert all(row.excluded for row in plan.chapters if row.reason)
+                with pytest.raises(ValueError):
+                    plan.freeze()

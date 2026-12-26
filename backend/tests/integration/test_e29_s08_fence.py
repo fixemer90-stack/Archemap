@@ -52,10 +52,7 @@ async def test_e29_08_03_claim(factory: Factory) -> None:
         tasks = [asyncio.create_task(Jobs(factory).claim(eid, "")) for _ in range(2)]
         async with asyncio.timeout(5):
             while (  # noqa: ASYNC110 - observe actual waiting backends
-                await db.scalar(
-                    text("SELECT count(*) FROM pg_locks WHERE NOT granted")
-                )
-                != 2
+                await db.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted")) != 2
             ):
                 await asyncio.sleep(0.02)
     winners = await asyncio.gather(*tasks)
@@ -63,3 +60,37 @@ async def test_e29_08_03_claim(factory: Factory) -> None:
     async with factory() as db:
         row = (await db.scalars(select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid))).one()
         assert row.lease_token and row.lease_token in winners and not row.intent_at
+
+
+async def test_e29_08_04_intent(factory: Factory) -> None:
+    from sqlalchemy import event
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await seed(factory)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "")
+    assert token
+    sent = []
+
+    async def transport() -> None:
+        if await jobs.intent(eid, "", token):
+            async with factory() as db:
+                assert await db.scalar(select(m.SelfAttemptV3.intent_at).where(m.SelfAttemptV3.edition_id == eid))
+                sent.append(token)
+
+    def reject(*args: object) -> None:
+        raise RuntimeError("commit lost")
+
+    async with factory() as session:
+        engine = session.get_bind()
+    event.listen(engine, "commit", reject)
+    try:
+        with pytest.raises(RuntimeError, match="commit lost"):
+            await transport()
+    finally:
+        event.remove(engine, "commit", reject)
+    assert not sent
+    await transport()
+    await transport()
+    assert sent == [token]

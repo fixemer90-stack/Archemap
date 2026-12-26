@@ -733,13 +733,48 @@ async def assert_private(factory: Factory, eid: UUID, *markers: str) -> None:
             assert rows and all(marker not in repr(tuple(row)) for row in rows for marker in markers)
 
 
-@pytest.mark.parametrize("outcome", ["second", "third", "exhausted", "lost"])
-async def test_e29_08_15_restart(factory: Factory, worker_url: str, outcome: str) -> None:
+@pytest.fixture
+async def wake_factory(wake_url: str) -> AsyncIterator[Factory]:
+    engine = create_async_engine(wake_url)
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+async def publish(factory: Factory) -> UUID:
+    messages: list[UUID] = []
+
+    async def enqueue(key: UUID) -> None:
+        messages.append(key)
+
+    async with factory() as db:
+        assert await AstrotypeV2Repository(db).dispatch_self_job(enqueue) is not None
+    (eid,) = messages
+    async with factory() as db:
+        assert await db.scalar(select(m.SelfJobV3.dispatched_at).where(m.SelfJobV3.edition_id == eid))
+    return eid
+
+
+async def drain(factory: Factory, *, deliveries: int = 1) -> UUID | None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    async def deliver(key: UUID) -> None:
+        await asyncio.gather(*(worker.run_self_job(key, Jobs(factory), provider()) for _ in range(deliveries)))
+
+    async with factory() as db:
+        return await AstrotypeV2Repository(db).dispatch_self_job(deliver)
+
+
+@pytest.mark.parametrize("outcome", ["second", "third", "exhausted", "lost", "regenerate"])
+async def test_e29_08_15_restart(wake_factory: Factory, wake_url: str, outcome: str) -> None:
     import sys
 
     from app.modules.astrotype_v2.self_jobs import Jobs
 
+    factory = wake_factory
     eid, accepted = await seed(factory, parallel=1)
+    assert await publish(factory) == eid
     code = """
 import asyncio, json, os, sys
 from uuid import UUID
@@ -766,6 +801,8 @@ async def start():
         print('SEND', json.dumps([key, request.content.decode() if key == 'desires' else '']), flush=True)
         if key == 'desires' and outcome == 'lost':
             raise httpx.ReadTimeout('lost')
+        if key == 'desires' and outcome == 'regenerate':
+            return httpx.Response(200, json={'choices': []})
         return reply(request, accepted, key, 'Ваша Венера в Рыбах. DRAFT' if key == 'desires' else 'Да.')
     with respx.mock(assert_all_mocked=True) as mock:
         mock.post(URL).mock(side_effect=respond)
@@ -775,7 +812,7 @@ asyncio.run(start())
     child = await asyncio.create_subprocess_exec(
         sys.executable, "-c", code, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
     )
-    output, _ = await child.communicate(f"{worker_url} {eid} {outcome}\n".encode())
+    output, _ = await child.communicate(f"{wake_url} {eid} {outcome}\n".encode())
     assert child.returncode == 73
     sends = [json.loads(line[5:]) for line in output.splitlines() if line.startswith(b"SEND ")]
     assert sorted(key for key, _ in sends) == sorted(["", *accepted.plan.keys])
@@ -790,14 +827,17 @@ asyncio.run(start())
         assert key_of(request) == "desires"
         actual.append(request.content)
         await asyncio.sleep(0)
-        ok = outcome == "second" or (outcome == "third" and len(actual) == 2)
+        ok = outcome in {"second", "regenerate"} or (outcome == "third" and len(actual) == 2)
         return reply(request, accepted, "desires", body if ok else "У вас депрессия.")
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
         mock.post(URL).mock(side_effect=respond)
-        await asyncio.gather(*(worker.run_self_job(eid, Jobs(factory), provider()) for _ in range(2)))
-        assert len(actual) == {"second": 1, "third": 2, "exhausted": 2, "lost": 0}[outcome]
-        if actual:
+        assert await drain(factory, deliveries=2) == (None if outcome == "lost" else eid)
+        assert await drain(factory) is None
+        assert len(actual) == {"second": 1, "regenerate": 1, "third": 2, "exhausted": 2, "lost": 0}[outcome]
+        if outcome == "regenerate":
+            assert actual == [sends[-1][1].encode()]
+        elif actual:
             assert actual[0] != sends[-1][1].encode() and b"DRAFT" not in actual[0]
             assert "Венера в Овне" in json.loads(actual[0])["messages"][0]["content"]
         if len(actual) == 2:
@@ -807,7 +847,7 @@ asyncio.run(start())
         await worker.run_self_job(eid, Jobs(factory), provider())
         assert len(actual) == count
     after = await saved(factory, eid)
-    if outcome in {"second", "third"}:
+    if outcome in {"second", "third", "regenerate"}:
         assert after.pop("desires")[2] == body
     assert after == before
     async with factory() as db:
@@ -939,3 +979,112 @@ async def test_e29_08_15_due_at_commit(wake_url: str) -> None:
             assert usage and usage["predecessor"] == str(first.lease_token)
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize("delay", ["45", "600"])
+async def test_e29_08_15_two_local_wakes(wake_factory: Factory, delay: str) -> None:
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    factory = wake_factory
+    eid, accepted = await seed(factory, parallel=1)
+    assert await publish(factory) == eid
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        if key in {"core", "action"} and sent.count(key) == 1:
+            return httpx.Response(
+                429, headers={"X-RateLimit-Scope": "chapter", "Retry-After": "0" if key == "core" else delay}
+            )
+        return reply(request, accepted, key, "Да.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(eid, Jobs(factory), provider(), retry_after={})
+        assert sent == ["", *accepted.plan.keys]
+        assert await drain(factory) == eid
+        assert sent == ["", *accepted.plan.keys, "core"]
+        assert await drain(factory) is None
+        job = m.SelfJobV3
+        later = await failed(factory, eid, "action")
+        assert later.usage
+        async with factory.begin() as db:
+            row = (await db.scalars(select(job).where(job.edition_id == eid))).one()
+            assert row.dispatch_until == min(row.deadline, datetime.fromisoformat(later.usage["not_before"]))
+            stmt = update(job).where(job.edition_id == eid).values(dispatch_until=func.clock_timestamp())
+            if delay == "600":
+                stmt = stmt.values(deadline=func.clock_timestamp())
+            await db.execute(stmt)
+        if delay != "600":
+            await expire_delay(factory, eid, "action")
+        assert await drain(factory) == eid
+        assert sent.count("action") == (1 if delay == "600" else 2)
+        assert await drain(factory) is None
+
+
+@pytest.mark.parametrize("stage", ["manual", "pre_send"])
+async def test_e29_08_15_busy_continuation(wake_factory: Factory, stage: str) -> None:
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    factory = wake_factory
+    eid, accepted = await seed(factory, parallel=1)
+    assert await publish(factory) == eid
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls: list[bytes] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        if key == "desires":
+            calls.append(request.content)
+            if len(calls) == 1:
+                return reply(request, accepted, key, "Ваша Венера в Рыбах.")
+            if len(calls) == 2 and stage == "manual":
+                entered.set()
+                await release.wait()
+                return reply(request, accepted, key, "У вас депрессия.")
+        return reply(request, accepted, key, "Да.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(eid, Jobs(factory), provider(), retry_after={})
+        first = await failed(factory, eid, "desires")
+        assert first.lease_token
+        # The queued automatic delivery arrives only after another worker has won.
+        message = await publish(factory)
+        assert message == eid
+        if stage == "manual":
+            async with asyncio.TaskGroup() as group:
+                group.create_task(
+                    worker.run_self_job(eid, Jobs(factory), provider(), retry_after={"desires": first.lease_token})
+                )
+                try:
+                    await asyncio.wait_for(entered.wait(), 10)
+                    await worker.run_self_job(message, Jobs(factory), provider())
+                    assert len(calls) == 2 and await drain(factory) is None
+                finally:
+                    release.set()
+            assert (await failed(factory, eid, "desires")).number == 2
+        else:
+            token = await Jobs(factory).claim(eid, "desires", retry_after=first.lease_token)
+            assert token
+            await worker.run_self_job(message, Jobs(factory), provider())
+            assert len(calls) == 1 and await drain(factory) is None
+            async with factory.begin() as db:
+                attempt, job = m.SelfAttemptV3, m.SelfJobV3
+                lease = await db.scalar(select(attempt.lease_until).where(attempt.lease_token == token))
+                assert lease and await db.scalar(select(job.dispatch_until).where(job.edition_id == eid)) == lease
+                await db.execute(
+                    update(attempt).where(attempt.lease_token == token).values(lease_until=func.clock_timestamp())
+                )
+                await db.execute(update(job).where(job.edition_id == eid).values(dispatch_until=func.clock_timestamp()))
+        assert await drain(factory, deliveries=2) == eid
+        assert await drain(factory) is None
+        assert (await saved(factory, eid))["desires"][2] == "Да."
+        assert len(calls) == (3 if stage == "manual" else 2)
+        if stage == "manual":
+            assert calls[2] == calls[0] != calls[1]

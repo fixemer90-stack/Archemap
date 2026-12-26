@@ -133,3 +133,14 @@ def test_e29_09_04_contradiction(candidate: Candidate) -> None:
     second.body = "Перед обязательством вы можете долго сомневаться."
     sections = assembly.assemble_self_v3(*candidate)["sections"]
     assert [s["body"] for s in sections[-2:]] == [second.body, first.body]
+
+
+def test_e29_09_05_duplicate(candidate: Candidate) -> None:
+    first, second = candidate[-1][:2]
+    first.body = second.body = "Выбор.\n\nВы можете взять паузу."
+    with pytest.raises(ValueError, match=r"^self_duplicate_body$"):
+        assembly.assemble_self_v3(*candidate)
+    for allowed in ("Выбор может быть быстрым.", first.body + " ", first.body.lower()):
+        second.body = allowed
+        sections = assembly.assemble_self_v3(*candidate)["sections"]
+        assert [s["body"] for s in sections[-2:]] == [allowed, first.body]

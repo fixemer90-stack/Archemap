@@ -536,6 +536,8 @@ def assemble_self_v3(
     validate_self_chapters(edition, job, accepted, chapters)
     _check_self_facts(accepted, chapters)
     bodies = {row.chapter_key: row.body for row in chapters}
+    if len(set(bodies.values())) != len(bodies):
+        raise ValueError("self_duplicate_body")
     return {
         "sections": [
             {"key": c.topic.key, "title": c.topic.title, "body": bodies[c.topic.key]} for c in accepted.plan.chapters

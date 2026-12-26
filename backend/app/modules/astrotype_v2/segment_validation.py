@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 
+from app.chart_engine.types import ZODIAC_SIGNS
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
 
 
@@ -164,3 +166,84 @@ class SelfRefusalError(ValueError):
         self.code = code
         self.retryable = stage in {"transport", "json", "contract"}
         super().__init__(f"{stage}:{code}")
+
+
+# V3 checks only explicit, unqualified statements. A lexical hit on its own is not a refusal.
+_PLANETS = {
+    "солнце": "Sun",
+    "луна": "Moon",
+    "меркурий": "Mercury",
+    "венера": "Venus",
+    "марс": "Mars",
+    "юпитер": "Jupiter",
+    "сатурн": "Saturn",
+    "уран": "Uranus",
+    "нептун": "Neptune",
+    "плутон": "Pluto",
+    "асцендент": "Ascendant",
+}
+_SIGNS = dict(
+    zip(
+        [
+            "овне",
+            "тельце",
+            "близнецах",
+            "раке",
+            "льве",
+            "деве",
+            "весах",
+            "скорпионе",
+            "стрельце",
+            "козероге",
+            "водолее",
+            "рыбах",
+        ],
+        ZODIAC_SIGNS,
+        strict=True,
+    )
+)
+_PLACEMENT = re.compile(
+    rf"\b(?P<planet>{'|'.join(_PLANETS)})\s+(?:(?:находится|стоит|расположена?|—)\s+)?"
+    rf"(?P<neg>не\s+)?в(?:о)?\s+(?:(?P<sign>{'|'.join(_SIGNS)})|(?P<house>1[0-2]|[1-9])(?:-м)?\s+доме)\b"
+)
+_ASPECTS = {
+    "квадрат": "square",
+    "квадратуру": "square",
+    "тригон": "trine",
+    "секстиль": "sextile",
+    "оппозицию": "opposition",
+    "соединение": "conjunction",
+    "квинконс": "quincunx",
+}
+_PAIR = re.compile(
+    rf"(?:в вашей карте )?({'|'.join(_PLANETS)}) и ({'|'.join(_PLANETS)}) (не )?образуют ({'|'.join(_ASPECTS)})[.!]?"
+)
+_DIRECT = re.compile(r"(?:(?:в вашей (?:натальной )?карте|у вас) )?(?:ваш(?:а|е)? )?")
+
+
+def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    facts = {key: json.loads(raw) for key, raw in rows}
+    uncertain = False
+    for part in re.findall(r"[^.!?]+[.!?]*", body.casefold()):
+        sentence = " ".join(part.split())
+        pair = _PAIR.fullmatch(sentence)
+        if pair:
+            left, right, negative, kind = pair.groups()
+            source = ":".join(sorted((_PLANETS[left], _PLANETS[right]))) + ".aspect"
+            if source not in facts:
+                uncertain = True
+            elif (facts[source]["aspect"] == _ASPECTS[kind]) == bool(negative):
+                raise SelfRefusalError("fact", "contradiction")
+        for match in _PLACEMENT.finditer(sentence):
+            if not _DIRECT.fullmatch(sentence[: match.start()]) or sentence[match.end() :] not in ("", ".", "!"):
+                uncertain = True
+                continue
+            prop = "sign" if match["sign"] else "house"
+            fact = facts.get(_PLANETS[match["planet"]] + "." + prop)
+            if not fact:
+                uncertain = True
+                continue
+            stated = _SIGNS[match["sign"]] if match["sign"] else int(match["house"])
+            if (fact["value"] == stated) == bool(match["neg"]):
+                raise SelfRefusalError("fact", "contradiction")
+    return ("uncertain_attribution",) if uncertain else ()

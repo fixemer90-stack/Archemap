@@ -2,7 +2,7 @@
 
 [Feature](../FEATURE.md) · [Все фичи](../../README.md) · [Карта проекта](../../../../PROJECT_INDEX.md) · [SRS](../../../SRS/SRS-E29-self-v3.md) · [Матрица приёмки](../ACCEPTANCE.md)
 
-**В работе:** завершены S01 (6/6), S02 (18/18), S03 (6/6), S04 (7/7) и S05 (5/5), всего 49 из 127 карточек. [Приёмка 02.17](task-02-17-refine.md) — `3cad195`, `3dc7378`. [CI №51599298409](https://github.com/fixemer90-stack/Archemap/actions/runs/51599298409) на `8ad5e13`: 8/8 проверок прошли. [03.01](task-03-01-priority.md) согласована, T03 принят в ветке PR #63. [CI №51869288993](https://github.com/fixemer90-stack/Archemap/actions/runs/51869288993) на `94dd3b8`: 8/8 проверок прошли. T04: 11/11 PostgreSQL, [CI №51877317865](https://github.com/fixemer90-stack/Archemap/actions/runs/51877317865) на `1668e14` — 8/8. T05: 6/6 на `4681031`. [CI №51914236643](https://github.com/fixemer90-stack/Archemap/actions/runs/51914236643) на `249e021` — 8/8. [CI №51917840286](https://github.com/fixemer90-stack/Archemap/actions/runs/51917840286) на `ce6e8c1`: 8/8.
+**В работе:** завершены S01 (6/6), S02 (18/18), S03 (6/6), S04 (7/7) и S05 (5/5), всего 50 из 127 карточек. [Приёмка 02.17](task-02-17-refine.md) — `3cad195`, `3dc7378`. [CI №51599298409](https://github.com/fixemer90-stack/Archemap/actions/runs/51599298409) на `8ad5e13`: 8/8 проверок прошли. [03.01](task-03-01-priority.md) согласована, T03 принят в ветке PR #63. [CI №51869288993](https://github.com/fixemer90-stack/Archemap/actions/runs/51869288993) на `94dd3b8`: 8/8 проверок прошли. T04: 11/11 PostgreSQL, [CI №51877317865](https://github.com/fixemer90-stack/Archemap/actions/runs/51877317865) на `1668e14` — 8/8. T05: 6/6 на `4681031`. [CI №51914236643](https://github.com/fixemer90-stack/Archemap/actions/runs/51914236643) на `249e021` — 8/8. [CI №51917840286](https://github.com/fixemer90-stack/Archemap/actions/runs/51917840286) на `ce6e8c1`: 8/8.
 
 ## Как выбрать работу
 
@@ -145,7 +145,7 @@ flowchart LR
 | Карточка                                                                     | После                                                                                       | Тип    | Статус   |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------ | -------- |
 | [07.01 · Проверить ответ по контракту главы](task-07-01-envelope.md)         | [S06](../S06-authors.md)                                                                    | Модуль | Локально |
-| [07.02 · Распознать прямое противоречие положению](task-07-02-claim.md)      | [07.01](task-07-01-envelope.md)                                                             | Модуль | Ждёт     |
+| [07.02 · Распознать прямое противоречие положению](task-07-02-claim.md)      | [07.01](task-07-01-envelope.md)                                                             | Модуль | Локально |
 | [07.03 · Отсеять служебный ключ в прозе](task-07-03-leak.md)                 | [07.01](task-07-01-envelope.md)                                                             | Модуль | Ждёт     |
 | [07.04 · Отделить гипотезу от приписанного события](task-07-04-biography.md) | [07.01](task-07-01-envelope.md)                                                             | Модуль | Ждёт     |
 | [07.05 · Снять лексический шаблон V2 с новой редакции](task-07-05-voice.md)  | [07.02](task-07-02-claim.md), [07.03](task-07-03-leak.md), [07.04](task-07-04-biography.md) | Модуль | Ждёт     |

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from app.infrastructure.celery_async import check_worker_soft_timeout
 from app.modules.astrotype_v2 import models
@@ -21,6 +21,7 @@ from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_chapter
 from app.modules.astrotype_v2.segment_validation import (
     SegmentValidationError,
     SelfRefusalError,
+    check_self_prose,
     validate_segment_output_v2,
 )
 from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, SYNTHESIS_V3
@@ -271,6 +272,12 @@ def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
 
 class SelfChapter(_SelfResponse):
     model_config = ConfigDict(str_strip_whitespace=False)
+    _notes: tuple[str, ...] = PrivateAttr(default=())
+
+    @property
+    def review_notes(self) -> tuple[str, ...]:
+        return self._notes
+
     version: Literal["self_chapter_v3"]
     key: str
     body: str = Field(min_length=1)
@@ -332,9 +339,11 @@ async def send_self(
     if isinstance(request.source, SelfPacket):
         response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
         return accept_self(request.source, response.model_dump())
-    return await provider.send_messages(
+    chapter = await provider.send_messages(
         messages=messages, schema=SelfChapter, decode=lambda response: decode_self_chapter(response, request.key)
     )
+    chapter._notes = check_self_prose(chapter.body, request.source.packet.rows)
+    return chapter
 
 
 def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:

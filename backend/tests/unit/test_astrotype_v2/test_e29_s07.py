@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 import json
@@ -61,3 +62,51 @@ async def test_e29_07_01_envelope(case: str, stage: str, code: str) -> None:
 
 async def test_e29_07_01_no_invented_citations() -> None:
     assert (await chapter("Да.")).model_dump() == {"version": "self_chapter_v3", "key": "closeness", "body": "Да."}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Венера в Рыбах.",
+        "В вашей карте Венера находится в Рыбах.",
+        "Ваша Венера не в Овне.",
+        "Венера в Овне. Луна в Тельце.",
+    ],
+)
+async def test_e29_07_02_conflict(text: str) -> None:
+    with pytest.raises(v.SelfRefusalError, match="fact:contradiction"):
+        await chapter(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Венера не в Рыбах.",
+        "Венера в Овне.",
+        "Две минуты или 20 минут?",
+        "Представьте человека: Венера в Рыбах.",
+        "Если бы ваша Венера была в Рыбах, вы могли бы заметить другое.",
+        "Венера в Рыбах?",
+        "У партнёра Венера в Рыбах.",
+        "«Венера в Рыбах» — пример, а не ваш случай.",
+        "Венера в Рыбах или в Овне — это разные варианты.",
+    ],
+)
+async def test_e29_07_02_context(text: str) -> None:
+    assert (await chapter(text)).body == text
+
+
+async def test_e29_07_02_uncertain() -> None:
+    out = await chapter("Венера в Рыбах?")
+    assert out.review_notes == ("uncertain_attribution",) and "review_notes" not in out.model_dump()
+
+
+async def test_e29_07_02_relation() -> None:
+    with pytest.raises(v.SelfRefusalError, match="fact:contradiction"):
+        await chapter("Луна и Марс образуют тригон.")
+    for body in (
+        "Марс и Луна образуют квадрат.",
+        "Луна и Марс не образуют тригон.",
+        "Представьте ситуацию:\nВенера в Рыбах.",
+    ):
+        assert (await chapter(body)).body == body

@@ -766,15 +766,9 @@ async def drain(factory: Factory, *, deliveries: int = 1) -> UUID | None:
         return await AstrotypeV2Repository(db).dispatch_self_job(deliver)
 
 
-@pytest.mark.parametrize("outcome", ["second", "third", "exhausted", "lost", "regenerate"])
-async def test_e29_08_15_restart(wake_factory: Factory, wake_url: str, outcome: str) -> None:
+async def crash_after_commit(wake_url: str, eid: UUID, outcome: str) -> list[tuple[str, str]]:
     import sys
 
-    from app.modules.astrotype_v2.self_jobs import Jobs
-
-    factory = wake_factory
-    eid, accepted = await seed(factory, parallel=1)
-    assert await publish(factory) == eid
     code = """
 import asyncio, json, os, sys
 from uuid import UUID
@@ -783,7 +777,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.modules.astrotype_v2.self_jobs import Jobs
 from tests.integration.test_e29_s08_worker import URL, provider, worker, key_of, reply, facts, si, ll, synthesis
 
+url, eid, outcome = sys.stdin.readline().split()
+
 class Crash(Jobs):
+    async def finish(self, eid, key, token, result):
+        ok = await super().finish(eid, key, token, result)
+        if ok and (outcome, key) in {('synthesis', ''), ('success', 'core')}:
+            os._exit(73)
+        return ok
+
     async def prepare(self, *args, **kwargs):
         policy, keys = await super().prepare(*args, **kwargs)
         return policy, tuple(sorted(keys, key=lambda key: key == 'desires'))
@@ -793,12 +795,15 @@ class Crash(Jobs):
             os._exit(73)
 
 async def start():
-    url, eid, outcome = sys.stdin.readline().split()
     packet = si.self_packet(UUID(eid), facts(), ("Moon.house",))
     accepted = ll.accept_self(packet, synthesis(packet))
     def respond(request):
         key = key_of(request)
         print('SEND', json.dumps([key, request.content.decode() if key == 'desires' else '']), flush=True)
+        if key == 'core' and outcome in {'reserved', 'local', 'budget'}:
+            return reply(request, accepted, key, '')
+        if key == 'core' and outcome == 'unknown':
+            raise httpx.ReadTimeout('lost')
         if key == 'desires' and outcome == 'lost':
             raise httpx.ReadTimeout('lost')
         if key == 'desires' and outcome == 'regenerate':
@@ -814,7 +819,58 @@ asyncio.run(start())
     )
     output, _ = await child.communicate(f"{wake_url} {eid} {outcome}\n".encode())
     assert child.returncode == 73
-    sends = [json.loads(line[5:]) for line in output.splitlines() if line.startswith(b"SEND ")]
+    return [json.loads(line[5:]) for line in output.splitlines() if line.startswith(b"SEND ")]
+
+
+@pytest.mark.parametrize("outcome", ["reserved", "synthesis", "success", "local", "budget", "unknown"])
+async def test_e29_08_15_unstarted(wake_factory: Factory, wake_url: str, outcome: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    factory = wake_factory
+    calls = {"reserved": 11, "budget": 2}.get(outcome, 30)
+    eid, accepted = await seed(factory, parallel=1, calls=calls, attempts=1 if outcome == "local" else 3)
+    assert await publish(factory) == eid
+    assert (await Jobs(factory).prepare(eid))[1] == ("",)
+    assert await drain(factory) is None  # inspecting the first delivery is not a continuation
+    sends = await crash_after_commit(wake_url, eid, outcome)
+    assert [key for key, _ in sends] == ([""] if outcome == "synthesis" else ["", "core"])
+    before = await saved(factory, eid)
+    stopped = outcome in {"budget", "unknown"}
+    expected = list(accepted.plan.keys) if outcome == "synthesis" else list(accepted.plan.keys[1:])
+    if stopped:
+        expected = []
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        route = mock.post(URL).mock(side_effect=lambda req: reply(req, accepted, key_of(req), "Да."))
+        assert await drain(factory) == (None if stopped else eid)
+        assert await drain(factory) is None
+        assert [key_of(call.request) for call in route.calls] == expected
+    after = await saved(factory, eid)
+    assert set(after) == set(before) | set(expected)
+    assert all(after[key] == row for key, row in before.items())
+    async with factory() as db:
+        job = (await db.scalars(select(m.SelfJobV3).where(m.SelfJobV3.edition_id == eid))).one()
+        assert job.stop_reason == ("calls_exhausted" if outcome in {"budget", "reserved"} else None)
+        debit = m.SelfQuotaDebitV3
+        assert (await db.scalars(select(debit.edition_id).where(debit.user_id == job.user_id))).all() == [eid]
+        attempt = m.SelfAttemptV3
+        sent = list(
+            await db.scalars(
+                select(attempt.chapter_key).where(attempt.edition_id == eid, attempt.intent_at.is_not(None))
+            )
+        )
+        assert sorted(sent) == sorted([key for key, _ in sends] + expected)
+    if outcome == "unknown":
+        assert (await failed(factory, eid, "core")).status == "unknown"
+
+
+@pytest.mark.parametrize("outcome", ["second", "third", "exhausted", "lost", "regenerate"])
+async def test_e29_08_15_restart(wake_factory: Factory, wake_url: str, outcome: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    factory = wake_factory
+    eid, accepted = await seed(factory, parallel=1)
+    assert await publish(factory) == eid
+    sends = await crash_after_commit(wake_url, eid, outcome)
     assert sorted(key for key, _ in sends) == sorted(["", *accepted.plan.keys])
     before = await saved(factory, eid)
     assert set(before) == {"", *accepted.plan.keys} - {"desires"}

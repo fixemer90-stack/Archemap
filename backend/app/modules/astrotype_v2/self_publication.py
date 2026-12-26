@@ -38,7 +38,13 @@ async def publication_pin(repo: AstrotypeV2Repository, uid: UUID, pid: UUID, sid
             ).filter_by(id=pid, user_id=uid)
         )
     ).one()
-    revision = await db.scalar(select(s.source_revision).filter_by(id=sid, user_id=uid, profile_id=pid))
+    # A caller may have admitted an already obsolete snapshot. Its immutable
+    # revision can never prove a newer profile, even if the profile then stays put.
+    revision = await db.scalar(
+        select(s.source_revision)
+        .filter_by(id=sid, user_id=uid, profile_id=pid)
+        .where(s.created_at >= profile.updated_at)
+    )
     previous = await repo.get_self_publication(user_id=uid, profile_id=pid)
     return {
         "profile": hashlib.sha256(json.dumps(tuple(profile), default=str).encode()).hexdigest(),
@@ -61,6 +67,10 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
     pin = await publication_pin(AstrotypeV2Repository(db), uid, pid, ed.snapshot_id)
     if not pin["revision"] or pin != job.policy.get("publication"):
         return False
+    try:
+        payload = await load_self_payload_v3(db, user_id=uid, profile_id=pid, edition_id=ed.id)
+    except ValueError:
+        return False
     # A newer source revision supersedes the admitted one, not a sibling edition
     # of the same snapshot. The immutable snapshot itself cannot be rewritten.
     s = m.SelfSnapshotV3
@@ -71,9 +81,9 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
         .limit(1)
     ):
         return False
-    try:
-        payload = await load_self_payload_v3(db, user_id=uid, profile_id=pid, edition_id=ed.id)
-    except ValueError:
+    # NO KEY UPDATE permits a concurrent first V2 insert. Recheck the fallback
+    # after assembly as well as locking any existing legacy pointer above.
+    if active is None and pin != await publication_pin(AstrotypeV2Repository(db), uid, pid, ed.snapshot_id):
         return False
     db.add(m.SelfPublicationV3(user_id=uid, profile_id=pid, edition_id=ed.id, result=payload))
     await db.flush()

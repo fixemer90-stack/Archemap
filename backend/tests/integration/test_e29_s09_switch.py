@@ -1,12 +1,13 @@
 """Atomic Self publication on a migrated, private PostgreSQL cluster."""
 
 import asyncio
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import respx
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import models as m
@@ -96,20 +97,29 @@ async def test_e29_09_07_worker_switch(factory: Factory) -> None:
             }
 
 
-@pytest.mark.parametrize("change", ["revoke", "profile", "source", "invalid", "pointer"])
+@pytest.mark.parametrize("change", ["revoke", "inactive", "profile", "pre_stale", "source", "invalid", "pointer"])
 async def test_e29_09_07_preserves_previous(factory: Factory, change: str) -> None:
     source, old, accepted = await setup(factory)
+    if change == "pre_stale":
+        async with factory.begin() as db:
+            await db.execute(update(PersonProfile).where(PersonProfile.id == source.profile_id).values(latitude=40))
     eid = await admit(factory, source, uuid4())
+    with pytest.raises(InterruptedError):
+        await generate(factory, eid, accepted, jobs=Interrupted(factory), duplicate=change == "invalid")
     async with factory.begin() as db:
         if change == "revoke":
             await db.execute(update(User).where(User.id == source.user_id).values(is_verified=False))
+        elif change == "inactive":
+            await db.execute(update(User).where(User.id == source.user_id).values(is_active=False))
         elif change == "profile":
             await db.execute(update(PersonProfile).where(PersonProfile.id == source.profile_id).values(latitude=40))
         elif change == "source":
             db.add(snapshot((source.user_id, source.profile_id)))
         elif change == "pointer":
             old = await legacy(db, (source.user_id, source.profile_id), True)
-    await generate(factory, eid, accepted, duplicate=change == "invalid")
+    with respx.mock(assert_all_mocked=True) as mock:
+        await run_self_job(eid, Jobs(factory), provider())
+        assert not mock.calls
     assert await active(factory, source) == old
     async with factory() as db:
         assert not await db.scalar(select(m.SelfPublicationV3.id).filter_by(edition_id=eid))
@@ -162,3 +172,27 @@ async def test_e29_09_07_race_on_restart(factory: Factory) -> None:
         assert pub.edition_id == winner
         assert [s["body"] for s in pub.result["sections"]] == [f"{candidates[winner]} {k}." for k in accepted.plan.keys]
         assert await AstrotypeV2Repository(db).claim_self_dispatch() is None
+
+
+async def test_e29_09_07_rollback_and_redelivery(factory: Factory) -> None:
+    source, old, accepted = await setup(factory)
+    eid = await admit(factory, source, uuid4())
+
+    def interrupt(*args: Any) -> None:
+        raise InterruptedError
+
+    # Fail after the publication INSERT, before the pointer INSERT can commit.
+    event.listen(m.SelfActiveV3, "before_insert", interrupt)
+    try:
+        with pytest.raises(InterruptedError):
+            await generate(factory, eid, accepted)
+    finally:
+        event.remove(m.SelfActiveV3, "before_insert", interrupt)
+    assert await active(factory, source) == old
+    async with factory() as db:
+        assert not await db.scalar(select(m.SelfPublicationV3.id).filter_by(edition_id=eid))
+        assert await db.scalar(select(m.SelfJobV3.stop_reason).filter_by(edition_id=eid)) == "publication_pending"
+    with respx.mock(assert_all_mocked=True) as mock:
+        await run_self_job(eid, Jobs(factory), provider())
+        assert not mock.calls
+    assert await active(factory, source) == eid

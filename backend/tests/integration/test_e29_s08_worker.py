@@ -711,13 +711,17 @@ async def test_e29_08_14_no_draft(
 
 async def assert_private(factory: Factory, eid: UUID, *markers: str) -> None:
     from fastapi import FastAPI
+    from sqlalchemy import update
 
     from app.dependencies import get_current_user, get_db
     from app.modules.astrotype_v2 import router as api
+    from app.modules.users.models import User
 
-    # S09 exposes progress to the owner, but the edition ID is never a job ID.
-    async with factory() as db:
+    # Verify the synthetic owner for reading only; admission remains private.
+    async with factory.begin() as db:
         uid, gid = (await db.execute(select(m.SelfJobV3.user_id, m.SelfJobV3.id).filter_by(edition_id=eid))).one()
+        await db.execute(update(User).where(User.id == uid).values(is_verified=True))
+    async with factory() as db:
         app = FastAPI()
         app.include_router(api.router)
         app.dependency_overrides[get_db] = lambda: db

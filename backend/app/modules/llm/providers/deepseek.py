@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 import httpx
@@ -57,6 +58,7 @@ class DeepSeekProvider:
         messages: list[dict[str, str]],
         schema: type[StructuredSchemaT],
         narrative_input: NarrativeInput | None = None,
+        decode: Callable[[object], StructuredSchemaT] | None = None,
     ) -> StructuredSchemaT:
         request_payload = {
             "model": self.model_name,
@@ -103,7 +105,11 @@ class DeepSeekProvider:
                 else:
                     response_payload = response.json()
                     tracking.response(response_payload)
-                    parsed = self._parse_response(response_payload, schema, narrative_input)
+                    parsed = (
+                        decode(response_payload)
+                        if decode
+                        else self._parse_response(response_payload, schema, narrative_input)
+                    )
                     tracking.accepted = True
                     return parsed
             await asyncio.sleep(min(2**attempt, 5))

@@ -18,7 +18,11 @@ from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.outline import SelfIdea, SelfOutline, plan_self
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
 from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_chapter
-from app.modules.astrotype_v2.segment_validation import SegmentValidationError, validate_segment_output_v2
+from app.modules.astrotype_v2.segment_validation import (
+    SegmentValidationError,
+    SelfRefusalError,
+    validate_segment_output_v2,
+)
 from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, SYNTHESIS_V3
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
@@ -266,6 +270,7 @@ def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
 
 
 class SelfChapter(_SelfResponse):
+    model_config = ConfigDict(str_strip_whitespace=False)
     version: Literal["self_chapter_v3"]
     key: str
     body: str = Field(min_length=1)
@@ -327,7 +332,37 @@ async def send_self(
     if isinstance(request.source, SelfPacket):
         response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
         return accept_self(request.source, response.model_dump())
-    chapter = await provider.send_messages(messages=messages, schema=SelfChapter)
-    if chapter.key != request.key:
-        raise ValueError("unexpected_self_chapter")
-    return chapter
+    return await provider.send_messages(
+        messages=messages, schema=SelfChapter, decode=lambda response: decode_self_chapter(response, request.key)
+    )
+
+
+def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:
+    choices = response.get("choices") if isinstance(response, dict) else None
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
+        raise SelfRefusalError("transport", "incomplete")
+    message = choice.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise SelfRefusalError("transport", "missing_content")
+    try:
+        data = json.loads(content)
+    except (ValueError, RecursionError):
+        data = None
+    if data is None:
+        raise SelfRefusalError("json", "invalid_json")
+    if not isinstance(data, dict):
+        raise SelfRefusalError("contract", "invalid_object")
+    if data.get("version") != "self_chapter_v3":
+        raise SelfRefusalError("contract", "wrong_version")
+    if expected is None or data.get("key") != expected:
+        raise SelfRefusalError("contract", "wrong_key")
+    body = data.get("body")
+    if not isinstance(body, str):
+        raise SelfRefusalError("contract", "body_type")
+    if not body.strip():
+        raise SelfRefusalError("contract", "empty_body")
+    if "\x00" in body or re.search(r"[\ud800-\udfff]", body):
+        raise SelfRefusalError("contract", "invalid_text")
+    return SelfChapter(version="self_chapter_v3", key=expected, body=body)

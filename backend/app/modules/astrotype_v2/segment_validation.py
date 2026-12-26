@@ -154,3 +154,13 @@ def _contains_generic_filler(body: str) -> bool:
 def _contains_excluded_terms(body: str) -> bool:
     lowered = body.lower()
     return any(fragment in lowered for fragment in ("socionics", "model a", "function strengths", "archetype"))
+
+
+class SelfRefusalError(ValueError):
+    """No provider payload in failure diagnostics. Retry eligibility is not authorization."""
+
+    def __init__(self, stage: str, code: str) -> None:
+        self.stage = stage
+        self.code = code
+        self.retryable = stage in {"transport", "json", "contract"}
+        super().__init__(f"{stage}:{code}")

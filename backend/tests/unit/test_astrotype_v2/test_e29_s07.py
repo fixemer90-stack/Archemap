@@ -168,3 +168,20 @@ async def test_e29_07_04_assumption(text: str) -> None:
 )
 async def test_e29_07_04_open(text: str) -> None:
     assert (await chapter(text)).body == text
+
+
+async def test_e29_07_05_voice() -> None:
+    short = "  Может быть, пауза для вас — способ подобрать точное слово, а не страх ошибиться.\n"
+    long = "\n\n".join(
+        f"Разговор {n}. Вы можете быстро заметить перемену тона и всё же не решать за другого, что она означает."
+        for n in range(150)
+    )
+    for body in (short, long):
+        output = await chapter(body)
+        assert output.body == body == json.loads(output.model_dump_json())["body"]
+    packet = si.self_packet(uuid4(), facts(), ())
+    request = ll.self_request(ll.accept_self(packet, synthesis(packet)), "closeness")
+    assert "Начни с узнаваемой ситуации" not in request.messages()[0]["content"]
+    legacy = ll.SelfRequest(request.source, request.key, "self_chapter_v3_initial")
+    assert "Начни с узнаваемой ситуации" in legacy.messages()[0]["content"]
+    assert legacy.messages()[1] == request.messages()[1]

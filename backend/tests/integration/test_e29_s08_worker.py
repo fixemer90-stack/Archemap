@@ -641,7 +641,8 @@ async def test_e29_08_14_local_correction(factory: Factory, caplog: pytest.LogCa
     assert (row.usage or {})["action"] == "repair"
     current = await saved(factory, eid)
     assert current.pop("desires")[2] == corrected and current == before
-    assert "DRAFT_ONLY" not in caplog.text + str(vars(row)) + repr(before)
+    await assert_private(factory, eid, "DRAFT_ONLY")
+    assert "DRAFT_ONLY" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -651,10 +652,13 @@ async def test_e29_08_14_local_correction(factory: Factory, caplog: pytest.LogCa
         ("Ваша Венера в Рыбах. [f1]", "internal_reference", "служебн", False),
         ("Ваша Луна в Рыбах.", "contradiction", "противоречие", False),
         ("Ваша Венера в Рыбах. Ваша Луна во Льве.", "contradiction", "Венера в Овне", False),
+        ("Ваша Венера в Рыбах. Венера в 5-м доме.", "contradiction", "Венера в Овне", False),
+        ("Ваша Венера в Рыбах. Ваш диагноз: мигрень.", "contradiction", "Венера в Овне", False),
+        ("Ваша Венера в Рыбах. Ваш адрес: test@example.invalid.", "contradiction", "Венера в Овне", False),
         ("Ваша Венера в Рыбах.", "contradiction", "Венера в Овне", True),
         ("Ваша Венера в Рыбах." + " Длинный текст." * 8000, "contradiction", "Венера в Овне", False),
     ],
-    ids=["event", "leak", "outside", "mixed", "restart", "capacity"],
+    ids=["event", "leak", "outside", "mixed", "house", "diagnosis", "email", "restart", "capacity"],
 )
 async def test_e29_08_14_no_draft(
     factory: Factory, caplog: pytest.LogCaptureFixture, bad: str, reason: str, advice: str, restart: bool
@@ -697,5 +701,30 @@ async def test_e29_08_14_no_draft(
         assert len(raw) == 3 and raw[2] == raw[0] and route.call_count == len(accepted.plan.keys) + 3
     current = await saved(factory, eid)
     assert current["desires"][2] == final
+    await assert_private(factory, eid, "REJECT_ONLY", "SECOND_ONLY")
     for marker in ("REJECT_ONLY", "SECOND_ONLY"):
         assert marker not in str(raw) + caplog.text + str(vars(first)) + str(vars(second)) + repr(current)
+
+
+async def assert_private(factory: Factory, eid: UUID, *markers: str) -> None:
+    from fastapi import FastAPI
+
+    from app.dependencies import get_current_user, get_db
+    from app.modules.astrotype_v2 import router as api
+
+    # S09 has not mounted a V3 reader. Existing status/progress routes must not expose V3 attempts.
+    async with factory() as db:
+        uid = await db.scalar(select(m.SelfEditionV3.user_id).where(m.SelfEditionV3.id == eid))
+        assert uid
+        app = FastAPI()
+        app.include_router(api.router)
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user] = lambda: uid
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for path in (f"generations/{eid}", f"{eid}/progress"):
+                response = await client.get(f"/astrotype-v2/reports/{path}")
+                assert response.status_code == 404
+                assert all(marker not in response.text for marker in markers)
+        for table in (m.SelfAttemptV3, m.SelfJobV3, m.SelfSynthesisV3, m.SelfChapterV3, m.SelfQuotaDebitV3):
+            rows = (await db.execute(select(table.__table__).where(table.edition_id == eid))).all()
+            assert rows and all(marker not in repr(tuple(row)) for row in rows for marker in markers)

@@ -299,6 +299,10 @@ def eligible_draft(body: str, fact_key: str) -> bool:
         return False
     for part in re.findall(r"[^.!?]+[.!?]*", text):
         sentence = " ".join(part.split())
+        for match in _PLACEMENT.finditer(sentence):
+            prop = "sign" if match["sign"] else "house"
+            if _PLANETS[match["planet"]] + "." + prop != fact_key:
+                return False
         if _ASSERTED.match(sentence) or _PRESUPPOSED.match(sentence):
             return False
     return True

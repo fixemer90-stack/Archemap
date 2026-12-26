@@ -247,7 +247,11 @@ class Jobs:
                 if previous.lease_token and previous.error_code and usage.get("action") == "repair":
                     draft = self._drafts.pop((eid, key, previous.lease_token), None)
                     repair = ll.ChapterRepair(previous.error_code, usage.get("local_ref"), draft)
-                    request = replace(request, repair=repair)
+                    candidate = replace(request, repair=repair)
+                    if draft and candidate.input_bytes > job.policy["input_bytes"]:
+                        candidate = replace(request, repair=replace(repair, draft=None))
+                    if candidate.input_bytes <= job.policy["input_bytes"]:
+                        request = candidate
             # Order new intents against shared 429 decisions, never against network I/O.
             await db.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('self_v3:deepseek:limit'))"))
             if {None, key} & await _deferred(db, job):

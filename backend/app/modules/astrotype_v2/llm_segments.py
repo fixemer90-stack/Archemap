@@ -22,10 +22,11 @@ from app.modules.astrotype_v2.segment_validation import (
     SegmentValidationError,
     SelfRefusalError,
     check_self_prose,
+    eligible_draft,
     placement_hint,
     validate_segment_output_v2,
 )
-from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, CHAPTER_V3_FREE, REPAIR_V3, SYNTHESIS_V3
+from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, CHAPTER_V3_FREE, REPAIR_ADVICE, REPAIR_V3, SYNTHESIS_V3
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 DEFAULT_SEGMENT_PROMPT_VERSION = "astrotype_v2_segment_v2_depth"
@@ -315,7 +316,7 @@ class SelfRequest:
                 facts = cast(list[dict[str, object]], payload["facts"])
                 local = next((f for f in facts if f["ref"] == self.repair.local_ref), None)
                 hint = placement_hint(local) or f"Проверь аспект по {local['ref']}. " if local else ""
-                prompt += "\n" + REPAIR_V3 + "\n" + hint + "Исправь противоречие расчёту."
+                prompt += "\n" + REPAIR_V3 + "\n" + hint + REPAIR_ADVICE[self.repair.code]
                 if self.repair.draft:
                     payload["draft"] = self.repair.draft
         else:
@@ -377,8 +378,13 @@ async def send_self(
             local = cast(list[dict[str, str]], self_chapter(request.source, chapter.key)["facts"])
             for row in local:
                 if row == {**fact, "ref": row["ref"]}:
-                    rejected(ChapterRepair(exc.code, row["ref"], chapter.body))
+                    draft = chapter.body if eligible_draft(chapter.body, exc.fact_key) else None
+                    rejected(ChapterRepair(exc.code, row["ref"], draft))
                     break
+            else:
+                rejected(ChapterRepair(exc.code))
+        elif rejected and exc.code in REPAIR_ADVICE:
+            rejected(ChapterRepair(exc.code))
         raise
     return chapter
 

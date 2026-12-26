@@ -287,3 +287,18 @@ def placement_hint(fact: dict[str, object]) -> str:
     if planet and fact.get("property") == "house":
         return f"{planet} в {fact['value']}-м доме. "
     return ""
+
+
+def eligible_draft(body: str, fact_key: str) -> bool:
+    """Extra caution for forwarding only; never use this to reject prose."""
+    text = body.casefold()
+    if _INTERNAL_REF.search(text) or re.search(r"@|://|\bf\d+\b|\b\w+\.(?:sign|house|aspect)\b", text):
+        return False
+    participants = fact_key.partition(".")[0].split(":")
+    if any(name in text and planet not in participants for name, planet in _PLANETS.items()):
+        return False
+    for part in re.findall(r"[^.!?]+[.!?]*", text):
+        sentence = " ".join(part.split())
+        if _ASSERTED.match(sentence) or _PRESUPPOSED.match(sentence):
+            return False
+    return True

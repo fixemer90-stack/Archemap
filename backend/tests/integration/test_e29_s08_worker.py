@@ -642,3 +642,60 @@ async def test_e29_08_14_local_correction(factory: Factory, caplog: pytest.LogCa
     current = await saved(factory, eid)
     assert current.pop("desires")[2] == corrected and current == before
     assert "DRAFT_ONLY" not in caplog.text + str(vars(row)) + repr(before)
+
+
+@pytest.mark.parametrize(
+    ("bad", "reason", "advice", "restart"),
+    [
+        ("Как после развода вы снова научились доверять?", "unsupported_personal_fact", "условный пример", False),
+        ("Ваша Венера в Рыбах. [f1]", "internal_reference", "служебн", False),
+        ("Ваша Луна в Рыбах.", "contradiction", "противоречие", False),
+        ("Ваша Венера в Рыбах. Ваша Луна во Льве.", "contradiction", "Венера в Овне", False),
+        ("Ваша Венера в Рыбах.", "contradiction", "Венера в Овне", True),
+        ("Ваша Венера в Рыбах." + " Длинный текст." * 8000, "contradiction", "Венера в Овне", False),
+    ],
+    ids=["event", "leak", "outside", "mixed", "restart", "capacity"],
+)
+async def test_e29_08_14_no_draft(
+    factory: Factory, caplog: pytest.LogCaptureFixture, bad: str, reason: str, advice: str, restart: bool
+) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory)
+    jobs = Jobs(factory)
+    raw: list[bytes] = []
+    final = "Вы пережили развод?"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        if key != "desires":
+            return reply(request, accepted, key, "Соседняя глава.")
+        raw.append(request.content)
+        return reply(
+            request, accepted, key, [bad + " REJECT_ONLY", "У вас депрессия. SECOND_ONLY", final][len(raw) - 1]
+        )
+
+    caplog.set_level("INFO")
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(eid, jobs, provider())
+        first = await failed(factory, eid, "desires")
+        assert first.error_code == reason and first.lease_token
+        if restart:
+            jobs = Jobs(factory)
+        await worker.run_self_job(eid, jobs, provider(), retry_after={"desires": first.lease_token})
+        assert len(raw) == 2
+        original, repair = (json.loads(body)["messages"] for body in raw)
+        assert original[1:] == repair[1:] and advice in repair[0]["content"]
+        assert "Луна" not in repair[0]["content"] and "[f1]" not in repair[0]["content"]
+        second = await failed(factory, eid, "desires")
+        assert second.error_code == "unsupported_personal_fact" and second.lease_token
+        assert (second.usage or {})["action"] == "regenerate" and "desires" not in await saved(factory, eid)
+        for row in (first, second, second):
+            assert row.lease_token
+            await worker.run_self_job(eid, jobs, provider(), retry_after={"desires": row.lease_token})
+        assert len(raw) == 3 and raw[2] == raw[0] and route.call_count == len(accepted.plan.keys) + 3
+    current = await saved(factory, eid)
+    assert current["desires"][2] == final
+    for marker in ("REJECT_ONLY", "SECOND_ONLY"):
+        assert marker not in str(raw) + caplog.text + str(vars(first)) + str(vars(second)) + repr(current)

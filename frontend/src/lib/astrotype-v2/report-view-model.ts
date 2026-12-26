@@ -140,6 +140,24 @@ export function buildV2ReportReaderViewModel(
   const assembled = asRecord(report.assembled_payload);
   const readerView = asRecord(assembled.reader_view);
   const narrative = asRecord(report.narrative_payload);
+  // report.version is the edition number, not the format of its chapters.
+  const format =
+    "narrative_version" in report ? report.narrative_version : undefined;
+  const hero = toHeroViewModel(asRecord(readerView.hero), payload.profile);
+  let sections: V2NarrativeSectionViewModel[] = [];
+  if (format === "self_v3") {
+    sections = recordArray(narrative.sections).map(({ key, title, body }) =>
+      toNarrativeSection({ section_id: key, title, body }),
+    );
+  } else if (
+    format === undefined &&
+    payload.contract_version === "astrotype_v2_report_api_v1"
+  ) {
+    sections = toNarrativeSections(narrative);
+  } else {
+    hero.intro =
+      "Эту версию отчёта пока нельзя открыть. Обновите страницу или попробуйте позже.";
+  }
   const calculationLayer = asRecord(payload.infographic?.calculation_layer);
 
   return {
@@ -147,8 +165,8 @@ export function buildV2ReportReaderViewModel(
     status: report.status,
     version: report.version,
     layoutOrder: toLayoutOrder(readerView.layout_order),
-    hero: toHeroViewModel(asRecord(readerView.hero), payload.profile),
-    sections: toNarrativeSections(narrative),
+    hero,
+    sections,
     calculationLayer: toCalculationLayer(calculationLayer),
     progress: payload.progress,
   };

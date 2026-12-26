@@ -175,7 +175,9 @@ class Jobs:
         # One worker session only. A new process can recover the advice, not the rejected text.
         self._drafts: dict[tuple[UUID, str, UUID], str] = {}
 
-    async def claim(self, eid: UUID, key: str, *, retry_after: UUID | None = None) -> UUID | None:
+    async def claim(
+        self, eid: UUID, key: str, *, retry_after: UUID | None = None, automatic: bool = False
+    ) -> UUID | None:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
             if not ed or (key and key not in ed.plan):
@@ -191,7 +193,18 @@ class Jobs:
             # A retry authorizes only the last confirmed rejection, never its successor.
             rejected = [a for a in same if a.status == "failed"]
             if rejected:
-                if retry_after is None or rejected[-1].lease_token != retry_after:
+                previous = rejected[-1]
+                decision = previous.usage or {}
+                if automatic:
+                    # Consume the persisted decision under the same lock as the successor claim.
+                    if (
+                        not key
+                        or not previous.intent_at
+                        or decision.get("action") not in {"repair", "regenerate", "defer"}
+                    ):
+                        return None
+                    retry_after = previous.lease_token
+                if retry_after is None or previous.lease_token != retry_after:
                     return None
             elif retry_after is not None:
                 return None
@@ -219,7 +232,9 @@ class Jobs:
                     number=len(same) + 1,
                     status="running",
                     lease_token=token,
-                    usage=None if key else {"scope": secrets.token_hex(8)},
+                    usage=({"predecessor": str(retry_after)} if retry_after else None)
+                    if key
+                    else {"scope": secrets.token_hex(8)},
                     lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
                 )
             )
@@ -282,6 +297,7 @@ class Jobs:
         repair: ll.ChapterRepair | None = None,
     ) -> bool:
         async with self.factory.begin() as db:
+            await db.execute(text("SET LOCAL synchronous_commit = on"))
             ed = await _lock(db, eid)
             if not ed:
                 return False

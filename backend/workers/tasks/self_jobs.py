@@ -1,4 +1,4 @@
-"""One explicitly requested Self V3 generation pass; never enqueue or retry here."""
+"""Drain Self V3 chapter work; an explicit retry map selects one low-level pass."""
 
 from __future__ import annotations
 
@@ -25,13 +25,17 @@ async def run_self_job(
     if provider.max_retries != 0 or provider.model_name != policy["model"]:
         raise ValueError("self_provider_policy")
 
+    sent = False
+
     async def execute(key: str) -> bool:
-        token = await jobs.claim(edition_id, key, retry_after=retries.get(key))
+        nonlocal sent
+        token = await jobs.claim(edition_id, key, retry_after=retries.get(key), automatic=retry_after is None)
         if token is None:
             return False
         request = await jobs.intent(edition_id, key, token)
         if request is None:
             return False
+        sent = True
         failures: list[ll.CapacityFailure] = []
         repairs: list[ll.ChapterRepair] = []
         try:
@@ -77,12 +81,20 @@ async def run_self_job(
             return
 
     # Do not consume a lease while waiting for a free provider slot.
-    pending = iter(dict.fromkeys(missing))
-
     async def consume() -> None:
         for key in pending:
             await execute(key)
 
-    async with asyncio.TaskGroup() as group:
-        for _ in range(min(policy["parallel"], len(missing))):
-            group.create_task(consume())
+    while missing:
+        pending = iter(dict.fromkeys(missing))
+        sent = False
+        async with asyncio.TaskGroup() as group:
+            for _ in range(min(policy["parallel"], len(missing))):
+                group.create_task(consume())
+        # Only a committed intent can earn another round. Contenders, unknown
+        # outcomes and exhausted reserves must not poll for capacity.
+        if retry_after is not None or not sent:
+            return
+        refreshed, missing = await jobs.prepare(edition_id)
+        if refreshed != policy or "" in missing:
+            return

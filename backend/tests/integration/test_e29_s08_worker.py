@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from itertools import pairwise
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -247,10 +248,12 @@ async def test_e29_08_12_local(factory: Factory, attempts: int, limit: int) -> N
 
     class SingleChapter(Jobs):
         # Simulate delivery of just one chapter before the rest of the plan.
-        async def claim(self, eid: UUID, key: str, *, retry_after: UUID | None = None) -> UUID | None:
+        async def claim(
+            self, eid: UUID, key: str, *, retry_after: UUID | None = None, automatic: bool = False
+        ) -> UUID | None:
             if key and key != "desires":
                 return None
-            return await super().claim(eid, key, retry_after=retry_after)
+            return await super().claim(eid, key, retry_after=retry_after, automatic=automatic)
 
     eid, accepted = await seed(factory, attempts=attempts, parallel=1)
     sent: list[str] = []
@@ -623,7 +626,7 @@ async def test_e29_08_14_local_correction(factory: Factory, caplog: pytest.LogCa
     caplog.set_level("INFO")
     with respx.mock(assert_all_mocked=True) as mock:
         route = mock.post(URL).mock(side_effect=respond)
-        await worker.run_self_job(eid, jobs, provider())
+        await worker.run_self_job(eid, jobs, provider(), retry_after={})
         before = await saved(factory, eid)
         assert "desires" not in before and all(before[k][2] == text for k, text in controls.items())
         row = await failed(factory, eid, "desires")
@@ -682,7 +685,7 @@ async def test_e29_08_14_no_draft(
     caplog.set_level("INFO")
     with respx.mock(assert_all_mocked=True) as mock:
         route = mock.post(URL).mock(side_effect=respond)
-        await worker.run_self_job(eid, jobs, provider())
+        await worker.run_self_job(eid, jobs, provider(), retry_after={})
         first = await failed(factory, eid, "desires")
         assert first.error_code == reason and first.lease_token
         if restart:
@@ -728,3 +731,102 @@ async def assert_private(factory: Factory, eid: UUID, *markers: str) -> None:
         for table in (m.SelfAttemptV3, m.SelfJobV3, m.SelfSynthesisV3, m.SelfChapterV3, m.SelfQuotaDebitV3):
             rows = (await db.execute(select(table.__table__).where(table.edition_id == eid))).all()
             assert rows and all(marker not in repr(tuple(row)) for row in rows for marker in markers)
+
+
+@pytest.mark.parametrize("outcome", ["second", "third", "exhausted", "lost"])
+async def test_e29_08_15_restart(factory: Factory, worker_url: str, outcome: str) -> None:
+    import sys
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, parallel=1)
+    code = """
+import asyncio, json, os, sys
+from uuid import UUID
+import httpx, respx
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from app.modules.astrotype_v2.self_jobs import Jobs
+from tests.integration.test_e29_s08_worker import URL, provider, worker, key_of, reply, facts, si, ll, synthesis
+
+class Crash(Jobs):
+    async def prepare(self, *args, **kwargs):
+        policy, keys = await super().prepare(*args, **kwargs)
+        return policy, tuple(sorted(keys, key=lambda key: key == 'desires'))
+
+    async def fail(self, *args, **kwargs):
+        if await super().fail(*args, **kwargs):
+            os._exit(73)
+
+async def start():
+    url, eid, outcome = sys.stdin.readline().split()
+    packet = si.self_packet(UUID(eid), facts(), ("Moon.house",))
+    accepted = ll.accept_self(packet, synthesis(packet))
+    def respond(request):
+        key = key_of(request)
+        print('SEND', json.dumps([key, request.content.decode() if key == 'desires' else '']), flush=True)
+        if key == 'desires' and outcome == 'lost':
+            raise httpx.ReadTimeout('lost')
+        return reply(request, accepted, key, 'Ваша Венера в Рыбах. DRAFT' if key == 'desires' else 'Да.')
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(UUID(eid), Crash(async_sessionmaker(create_async_engine(url))), provider())
+asyncio.run(start())
+"""
+    child = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+    )
+    output, _ = await child.communicate(f"{worker_url} {eid} {outcome}\n".encode())
+    assert child.returncode == 73
+    sends = [json.loads(line[5:]) for line in output.splitlines() if line.startswith(b"SEND ")]
+    assert sorted(key for key, _ in sends) == sorted(["", *accepted.plan.keys])
+    before = await saved(factory, eid)
+    assert set(before) == {"", *accepted.plan.keys} - {"desires"}
+    first = await failed(factory, eid, "desires")
+    assert first.lease_token and first.usage
+    actual: list[bytes] = []
+    body = " Вы выбираете. "
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        assert key_of(request) == "desires"
+        actual.append(request.content)
+        await asyncio.sleep(0)
+        ok = outcome == "second" or (outcome == "third" and len(actual) == 2)
+        return reply(request, accepted, "desires", body if ok else "У вас депрессия.")
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        await asyncio.gather(*(worker.run_self_job(eid, Jobs(factory), provider()) for _ in range(2)))
+        assert len(actual) == {"second": 1, "third": 2, "exhausted": 2, "lost": 0}[outcome]
+        if actual:
+            assert actual[0] != sends[-1][1].encode() and b"DRAFT" not in actual[0]
+            assert "Венера в Овне" in json.loads(actual[0])["messages"][0]["content"]
+        if len(actual) == 2:
+            assert actual[1] == sends[-1][1].encode()
+        count = len(actual)
+        await worker.run_self_job(eid, Jobs(factory), provider(), retry_after={"desires": first.lease_token})
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        assert len(actual) == count
+    after = await saved(factory, eid)
+    if outcome in {"second", "third"}:
+        assert after.pop("desires")[2] == body
+    assert after == before
+    async with factory() as db:
+        debit = m.SelfQuotaDebitV3
+        assert (await db.scalars(select(debit.edition_id).where(debit.user_id == first.user_id))).all() == [eid]
+        attempt = m.SelfAttemptV3
+        rows = list(
+            await db.scalars(
+                select(attempt)
+                .where(attempt.edition_id == eid, attempt.intent_at.is_not(None))
+                .order_by(attempt.number)
+            )
+        )
+        assert len(rows) == len(sends) + count
+        chain = [row for row in rows if row.chapter_key == "desires"]
+        assert chain[0].usage == first.usage
+        for prev, current in pairwise(chain):
+            assert (current.usage or {}).get("predecessor") == str(prev.lease_token)
+        if outcome == "lost":
+            assert first.status == "unknown" and first.error_code == "outcome_unknown"
+        if outcome == "exhausted":
+            assert (chain[-1].usage or {}).get("stop_reason") == "attempts_exhausted"

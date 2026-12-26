@@ -294,7 +294,7 @@ class AstrotypeV2Repository:
     async def get_latest_report_for_profile(
         self, *, profile_id: uuid.UUID, user_id: uuid.UUID
     ) -> models.NatalReport | None:
-        """Return active report, with legacy latest-report fallback."""
+        """Prefer the active publication, then a completed V2, then legacy progress."""
         active_report = await self.get_active_report_for_profile(profile_id=profile_id, user_id=user_id)
         if active_report is not None:
             return active_report
@@ -305,7 +305,11 @@ class AstrotypeV2Repository:
                 models.NatalChart.profile_id == profile_id,
                 models.NatalChart.user_id == user_id,
             )
-            .order_by(models.NatalReport.version.desc(), models.NatalReport.created_at.desc())
+            .order_by(
+                models.NatalReport.status.in_(("complete", "ready")).desc(),
+                models.NatalReport.version.desc(),
+                models.NatalReport.created_at.desc(),
+            )
             .limit(1)
         )
         return result.scalar_one_or_none()
@@ -373,10 +377,12 @@ class AstrotypeV2Repository:
         plan: list[str],
     ) -> uuid.UUID:
         """Serialize creation per owned profile. No insert into either visible report path."""
+        # FK checks for freshly flushed snapshots already hold KEY SHARE on this row.
+        # NO KEY UPDATE serializes creators without deadlocking their FK locks.
         profile = await self.session.scalar(
             select(PersonProfile.id)
             .where(PersonProfile.id == profile_id, PersonProfile.user_id == user_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         if profile is None:
             raise ValueError("profile_owner_mismatch")
@@ -424,7 +430,7 @@ class AstrotypeV2Repository:
         if active is not None:
             return active
         old = await self.get_latest_report_for_profile(user_id=user_id, profile_id=profile_id)
-        if old is None:
+        if old is None or old.status not in {"complete", "ready"}:
             return None
         visible: uuid.UUID | None = await self.session.scalar(
             select(models.NatalReport.id)

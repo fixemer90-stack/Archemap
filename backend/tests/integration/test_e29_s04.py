@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -76,9 +76,8 @@ def edition(source: m.SelfSnapshotV3, version: int = 1) -> m.SelfEditionV3:
     )
 
 
-@pytest.mark.usefixtures("_setup_database")
-async def test_e29_04_01_identity(db_session: AsyncSession) -> None:
-    db = db_session
+async def test_e29_04_01_identity(edition_db: AsyncSession) -> None:
+    db = edition_db
     one, two = await owner(db), await owner(db)
     first, second, foreign = snapshot(one), snapshot(one), snapshot(two)
     db.add_all([first, second, foreign])
@@ -130,9 +129,8 @@ def chapter(a: m.SelfAttemptV3) -> m.SelfChapterV3:
     )
 
 
-@pytest.mark.usefixtures("_setup_database")
-async def test_e29_04_02_attempts(db_session: AsyncSession) -> None:
-    db = db_session
+async def test_e29_04_02_attempts(edition_db: AsyncSession) -> None:
+    db = edition_db
     source = snapshot(await owner(db))
     db.add(source)
     await db.flush()
@@ -202,6 +200,29 @@ def migrate(env: dict[str, str], target: str = HEAD, *, down: bool = False, fail
     return command(env, sys.executable, "-m", "alembic", "downgrade" if down else "upgrade", target, fail=fail)
 
 
+@pytest.fixture(scope="module")
+def edition_template(private_pg: dict[str, str]) -> dict[str, str]:
+    env = fresh(private_pg, "edition_template")
+    migrate(env)
+    return private_pg
+
+
+@pytest.fixture
+async def edition_db(edition_template: dict[str, str]) -> AsyncIterator[AsyncSession]:
+    name = "edition_" + uuid4().hex
+    command(edition_template, "createdb", "-T", "edition_template", name)
+    engine = create_async_engine(f"postgresql+asyncpg://e29@/{name}?host={edition_template['PGHOST']}")
+    try:
+        async with AsyncSession(engine) as db:
+            identity = await db.execute(
+                text("SELECT current_database(),inet_server_addr(),version_num FROM alembic_version")
+            )
+            assert identity.one() == (name, None, HEAD)
+            yield db
+    finally:
+        await engine.dispose()
+
+
 async def legacy(db: AsyncSession, pair: tuple[UUID, UUID], active: bool) -> UUID:
     chart = m.NatalChart(
         id=uuid4(),
@@ -217,7 +238,11 @@ async def legacy(db: AsyncSession, pair: tuple[UUID, UUID], active: bool) -> UUI
     db.add(chart)
     await db.flush()
     report = m.NatalReport(
-        id=uuid4(), chart_id=chart.id, status="ready", version=1, narrative_payload={"sections": [{"body": "original"}]}
+        id=uuid4(),
+        chart_id=chart.id,
+        status="complete",
+        version=1,
+        narrative_payload={"sections": [{"body": "original"}]},
     )
     db.add(report)
     await db.flush()
@@ -237,6 +262,17 @@ async def inventory(db: AsyncSession) -> dict[str, tuple[int, str]]:
         count, digest = (await db.execute(text(sql))).one()
         result[table] = (count, digest)
     return result
+
+
+async def constraints(db: AsyncSession) -> set[tuple[str, str, str]]:
+    result = await db.execute(
+        text("""
+        SELECT t.relname, c.conname, pg_get_constraintdef(c.oid)
+        FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
+        WHERE t.relnamespace='public'::regnamespace
+    """)
+    )
+    return {(table, name, definition) for table, name, definition in result if table not in TABLES}
 
 
 async def verify_schema(env: dict[str, str], expected: str) -> None:
@@ -260,11 +296,14 @@ async def test_e29_04_03_upgrade(private_pg: dict[str, str]) -> None:
         rid = await legacy(db, (uid, pid), True)
         await db.commit()
         before = await inventory(db)
+        original_constraints = await constraints(db)
+        assert any(table == "person_profiles" for table, _, _ in original_constraints)
     await engine.dispose()
     dump = old["PGHOST"] + "/old.dump"
     command(old, "pg_dump", "-Fc", "-f", dump, "old")
     restored = fresh(private_pg, "restored")
     command(restored, "pg_restore", "-e", "-d", "restored", dump)
+    restored_constraints: set[tuple[str, str, str]] = set()
     for rev in (BASE, HEAD):
         if rev == HEAD:
             migrate(restored)
@@ -272,6 +311,13 @@ async def test_e29_04_03_upgrade(private_pg: dict[str, str]) -> None:
         engine = create_async_engine(restored["DATABASE_URL"])
         async with AsyncSession(engine) as db:
             assert await inventory(db) == before
+            if rev == BASE:
+                # pg_restore can reparse CHECK expressions with explicit casts. Compare
+                # exact definitions across the migration on the same restored cluster.
+                restored_constraints = await constraints(db)
+                assert {c[:2] for c in restored_constraints} == {c[:2] for c in original_constraints}
+            else:
+                assert await constraints(db) == restored_constraints
             user = await db.get(User, uid)
             assert user and user.account_tier == "plus"
             report = await AstrotypeV2Repository(db).get_latest_report_for_profile(user_id=uid, profile_id=pid)
@@ -302,17 +348,16 @@ async def test_e29_04_04_guard(private_pg: dict[str, str]) -> None:
     await engine.dispose()
 
 
-@pytest.mark.usefixtures("_setup_database")
 @pytest.mark.parametrize("mode", ["no_report", "fallback", "active"])
-async def test_e29_04_05_parallel(db_session: AsyncSession, mode: str) -> None:
-    sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+async def test_e29_04_05_parallel(edition_db: AsyncSession, mode: str) -> None:
+    sessions = async_sessionmaker(edition_db.bind, expire_on_commit=False)
     async with sessions() as writer:
         pair = await owner(writer)
         uid, pid = pair
         old = None if mode == "no_report" else await legacy(writer, pair, mode == "active")
-        if mode == "active":
+        if old is not None:
             chart_id = await writer.scalar(select(m.NatalReport.chart_id).where(m.NatalReport.id == old))
-            writer.add(m.NatalReport(id=uuid4(), chart_id=chart_id, status="failed", version=2))
+            writer.add(m.NatalReport(id=uuid4(), chart_id=chart_id, status="narrative_failed", version=2))
         source = snapshot(pair)
         writer.add(source)
         await writer.commit()
@@ -361,6 +406,35 @@ async def test_e29_04_05_parallel(db_session: AsyncSession, mode: str) -> None:
                 plan_version="v1",
                 plan=["core", "mind"],
             )
+
+
+async def test_e29_04_05_concurrent_snapshots(edition_db: AsyncSession) -> None:
+    sessions = async_sessionmaker(edition_db.bind, expire_on_commit=False)
+    pair = await owner(edition_db)
+    await edition_db.commit()
+    barrier = asyncio.Barrier(2)
+
+    async def create() -> UUID:
+        async with sessions() as db:
+            source = snapshot(pair)
+            db.add(source)
+            await db.flush()
+            await barrier.wait()
+            rid = await AstrotypeV2Repository(db).create_self_candidate(
+                user_id=pair[0],
+                profile_id=pair[1],
+                snapshot_id=source.id,
+                request_id=uuid4(),
+                plan_version="v1",
+                plan=["core"],
+            )
+            await db.commit()
+            return rid
+
+    ids = await asyncio.wait_for(asyncio.gather(create(), create()), timeout=20)
+    assert len(set(ids)) == 2
+    versions = await edition_db.scalars(select(m.SelfEditionV3.version).where(m.SelfEditionV3.id.in_(ids)))
+    assert sorted(versions) == [1, 2]
 
 
 async def test_e29_04_06_snapshot(private_pg: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:

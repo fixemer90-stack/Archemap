@@ -206,9 +206,11 @@ def _rearm(
         for key in keys:
             previous = latest.get(key)
             if previous is None:
-                # Ordinary first attempts belong to the current pass. If a scope
-                # barrier blocks that pass they too need a scheduled delivery.
-                if None not in delays and key not in delays:
+                # The initial synthesis already has a delivery. After synthesis,
+                # untouched chapters are independent work even when no retry can
+                # spend the remaining reserve. A live consumer already has a
+                # lease-expiry wake; don't republish on every parallel claim.
+                if (not key or running) and None not in delays and key not in delays:
                     continue
                 due = now
             else:

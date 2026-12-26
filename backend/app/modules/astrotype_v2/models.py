@@ -446,3 +446,87 @@ class SelfEditionV3(_SelfOwner, BaseModel):
             plan=list(plan),
             narrative_version="self_v3",
         )
+
+
+class _SelfChild(_SelfOwner):
+    edition_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+
+
+def _edition_fk() -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["edition_id", "profile_id", "user_id"],
+        ["self_v3_editions.id", "self_v3_editions.profile_id", "self_v3_editions.user_id"],
+        ondelete="CASCADE",
+    )
+
+
+class SelfAttemptV3(_SelfChild, BaseModel):
+    __tablename__ = "self_v3_attempts"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id", "stage", "chapter_key", "number", name="uq_e29_attempt_number"),
+        UniqueConstraint(
+            "id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "status", name="uq_e29_attempt_scope"
+        ),
+        CheckConstraint(
+            "number>0 AND ((stage='chapter' AND btrim(chapter_key)<>'') OR (stage='synthesis' AND chapter_key=''))"
+        ),
+        CheckConstraint("status IN ('pending','running','succeeded','failed','unknown','cancelled')"),
+    )
+    stage: Mapped[str] = mapped_column(String(32))
+    chapter_key: Mapped[str] = mapped_column(String(80))
+    number: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32))
+    lease_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    intent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class SelfChapterV3(_SelfChild, BaseModel):
+    """One accepted body, tied to an actual successful attempt of this chapter."""
+
+    __tablename__ = "self_v3_chapters"
+    __table_args__ = (
+        UniqueConstraint("edition_id", "chapter_key"),
+        ForeignKeyConstraint(
+            ["attempt_id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "attempt_status"],
+            [
+                f"self_v3_attempts.{k}"
+                for k in ("id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "status")
+            ],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("stage='chapter' AND attempt_status='succeeded' AND btrim(body)<>''"),
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    stage: Mapped[str] = mapped_column(String(32))
+    attempt_status: Mapped[str] = mapped_column(String(32), default="succeeded")
+    chapter_key: Mapped[str] = mapped_column(String(80))
+    body: Mapped[str] = mapped_column(Text)
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class SelfPublicationV3(_SelfChild, BaseModel):
+    """Only S09 can publish a completed edition. Never use creation time for visibility."""
+
+    __tablename__ = "self_v3_publications"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id"),
+        UniqueConstraint("edition_id", "profile_id", "user_id"),
+    )
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class SelfActiveV3(_SelfChild, BaseModel):
+    __tablename__ = "self_v3_active"
+    __table_args__ = (
+        UniqueConstraint("profile_id"),
+        ForeignKeyConstraint(
+            ["edition_id", "profile_id", "user_id"],
+            ["self_v3_publications.edition_id", "self_v3_publications.profile_id", "self_v3_publications.user_id"],
+            ondelete="CASCADE",
+        ),
+    )

@@ -90,3 +90,55 @@ async def test_e29_04_01_identity(db_session: AsyncSession) -> None:
         async with db.begin_nested():
             db.add(snapshot((two[0], one[1])))
             await db.flush()
+
+
+def attempt(e: m.SelfEditionV3, number: int) -> m.SelfAttemptV3:
+    return m.SelfAttemptV3(
+        id=uuid4(),
+        edition_id=e.id,
+        user_id=e.user_id,
+        profile_id=e.profile_id,
+        stage="chapter",
+        chapter_key="core",
+        number=number,
+        status="succeeded",
+    )
+
+
+def chapter(a: m.SelfAttemptV3) -> m.SelfChapterV3:
+    return m.SelfChapterV3(
+        id=uuid4(),
+        edition_id=a.edition_id,
+        profile_id=a.profile_id,
+        user_id=a.user_id,
+        attempt_id=a.id,
+        chapter_key=a.chapter_key,
+        stage="chapter",
+        body="Synthetic",
+        provenance={"prompt": "fixture"},
+    )
+
+
+@pytest.mark.usefixtures("_setup_database")
+async def test_e29_04_02_attempts(db_session: AsyncSession) -> None:
+    db = db_session
+    source = snapshot(await owner(db))
+    db.add(source)
+    await db.flush()
+    e = edition(source)
+    db.add(e)
+    await db.flush()
+    first, second = attempt(e, 1), attempt(e, 2)
+    db.add_all([first, second])
+    await db.flush()
+    db.add(chapter(first))
+    await db.flush()
+    foreign = attempt(e, 3)
+    foreign.user_id = uuid4()
+    swapped = chapter(second)
+    swapped.chapter_key = "mind"
+    for invalid in (attempt(e, 1), chapter(second), foreign, swapped):
+        with pytest.raises(IntegrityError):
+            async with db.begin_nested():
+                db.add(invalid)
+                await db.flush()

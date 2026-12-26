@@ -19,6 +19,7 @@ from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.schemas import NatalReportSectionV2, NatalReportV2, ReportSegmentOutputV2
 from app.modules.astrotype_v2.segment_errors import public_error_code
+from app.modules.astrotype_v2.segment_validation import SelfRefusalError, check_self_prose
 
 REPORT_CONTRACT_VERSION = "natal_report_v2"
 
@@ -510,6 +511,21 @@ def validate_self_chapters(
             raise ValueError("self_chapter_empty")
 
 
+def _check_self_facts(accepted: AcceptedSelf, chapters: Sequence[models.SelfChapterV3]) -> None:
+    previous: set[tuple[str, str]] = set()
+    for row in chapters:
+        signs: set[tuple[str, str]] = set()
+        try:
+            check_self_prose(row.body, accepted.packet.rows, asserted_signs=signs)
+        except SelfRefusalError as error:
+            raise ValueError("self_fact_conflict" if error.stage == "fact" else "self_chapter_invalid") from None
+        # A single unsupported placement stays nonblocking. Only compare explicit
+        # assertions from different chapters, never psychological interpretations.
+        if any(planet == other and sign != prior for planet, sign in signs for other, prior in previous):
+            raise ValueError("self_fact_conflict")
+        previous.update(signs)
+
+
 def assemble_self_v3(
     edition: models.SelfEditionV3,
     job: models.SelfJobV3,
@@ -518,6 +534,7 @@ def assemble_self_v3(
 ) -> dict[str, list[dict[str, str]]]:
     """Return only the public narrative payload, in frozen outline order."""
     validate_self_chapters(edition, job, accepted, chapters)
+    _check_self_facts(accepted, chapters)
     bodies = {row.chapter_key: row.body for row in chapters}
     return {
         "sections": [

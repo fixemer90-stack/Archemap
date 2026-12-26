@@ -245,7 +245,10 @@ _PRESUPPOSED = re.compile(
 )
 
 
-def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+def check_self_prose(
+    body: str, rows: tuple[tuple[str, str], ...], *, asserted_signs: set[tuple[str, str]] | None = None
+) -> tuple[str, ...]:
+    """Optionally collect only direct positive sign statements for cross-chapter comparison."""
     if _INTERNAL_REF.search(body) or any(key in body for key, _ in rows):
         raise SelfRefusalError("privacy", "internal_reference")
     facts = {key: json.loads(raw) for key, raw in rows}
@@ -269,6 +272,8 @@ def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str,
                 continue
             prop = "sign" if match["sign"] else "house"
             source = _PLANETS[match["planet"]] + "." + prop
+            if asserted_signs is not None and match["sign"] and not match["neg"]:
+                asserted_signs.add((source, _SIGNS[match["sign"]]))
             fact = facts.get(source)
             if not fact:
                 uncertain = True

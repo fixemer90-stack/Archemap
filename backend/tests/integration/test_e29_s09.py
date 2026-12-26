@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Self V3 prepublication checks on the migrated S08 socket-only cluster."""
 
 import json
@@ -116,3 +117,19 @@ async def test_e29_09_03_order(candidate: Candidate, factory: Factory) -> None:
         with pytest.raises(ValueError, match="self_assembly_unavailable"):
             await assembly.load_self_payload_v3(db, user_id=job.id, profile_id=ed.profile_id, edition_id=ed.id)
     assert assembly.assemble_self_v3(*candidate) == payload
+
+
+def test_e29_09_04_contradiction(candidate: Candidate) -> None:
+    rows = candidate[-1]
+    first, second = rows[:2]
+    for planet in ("Венера", "Меркурий"):
+        first.body = f"В вашей карте {planet} в Овне."
+        second.body = f"У вас {planet} в Рыбах."
+        with pytest.raises(ValueError, match=r"^self_fact_conflict$"):
+            assembly.assemble_self_v3(*candidate)
+        second.body = f"У партнёра {planet} в Рыбах. {planet} не в Рыбах."
+        assert assembly.assemble_self_v3(*candidate)["sections"][-2]["body"] == second.body
+    first.body = "Вы быстро решаетесь на пробу."
+    second.body = "Перед обязательством вы можете долго сомневаться."
+    sections = assembly.assemble_self_v3(*candidate)["sections"]
+    assert [s["body"] for s in sections[-2:]] == [second.body, first.body]

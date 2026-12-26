@@ -123,7 +123,9 @@ async def capture_wire(accepted: ll.AcceptedSelf, key: str | None) -> list[dict[
     response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}]}
     with respx.mock(assert_all_mocked=True) as mock:
         route = mock.post("https://api.deepseek.com/chat/completions").respond(200, json=response)
-        result = await ll.send_self(provider, request)
+        failures: list[ll.CapacityFailure] = []
+        result = await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=failures.append)
+        assert not failures
         assert route.call_count == 1
         messages: list[dict[str, str]] = json.loads(route.calls[0].request.content)["messages"]
     assert messages == expected and [x["role"] for x in messages] == ["system", "user"]
@@ -143,3 +145,19 @@ async def test_e29_06_05_wire() -> None:
     accepted = ll.accept_self(packet, synthesis(packet))
     for key in (None, "perception", "closeness"):
         await capture_wire(accepted, key)
+
+
+async def test_e29_06_06_capacity() -> None:
+    packet = si.self_packet(uuid4(), facts(), ())
+    accepted = ll.accept_self(packet, synthesis(packet, "counter-at-tail"))
+    request = ll.self_request(accepted, "perception")
+    before = request.messages()
+    assert "counter-at-tail" in str(before) and "Sun" in str(before)
+    provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
+    failures: list[ll.CapacityFailure] = []
+    with respx.mock(assert_all_mocked=True) as mock:
+        with pytest.raises(ValueError, match="self_context_exceeded"):
+            await ll.send_self(provider, request, limit_bytes=request.input_bytes - 1, record=failures.append)
+        assert mock.calls.call_count == 0
+    assert failures == [ll.CapacityFailure(request.input_bytes, request.input_bytes - 1)]
+    assert failures[0].decision == "rebuild_input" and before == request.messages()

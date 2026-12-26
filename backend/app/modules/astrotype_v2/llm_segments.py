@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
@@ -264,6 +265,10 @@ class SelfRequest:
     source: SelfPacket | AcceptedSelf
     key: str | None
 
+    @property
+    def input_bytes(self) -> int:
+        return _input_bytes(self.messages())
+
     def messages(self) -> list[dict[str, str]]:
         if isinstance(self.source, SelfPacket) and self.key is None:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
@@ -286,8 +291,28 @@ def self_request(source: SelfPacket | AcceptedSelf, key: str | None = None) -> S
     return SelfRequest(source, key)
 
 
-async def send_self(provider: DeepSeekProvider, request: SelfRequest) -> AcceptedSelf | SelfChapter:
+@dataclass(frozen=True, slots=True)
+class CapacityFailure:
+    actual_bytes: int
+    limit_bytes: int
+    reason: str = "self_context_exceeded"
+    decision: str = "rebuild_input"
+
+
+def _input_bytes(messages: list[dict[str, str]]) -> int:
+    return len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+async def send_self(
+    provider: DeepSeekProvider, request: SelfRequest, *, limit_bytes: int, record: Callable[[CapacityFailure], None]
+) -> AcceptedSelf | SelfChapter:
+    """The caller sets the input budget after reserving output and provider overhead."""
     messages = request.messages()
+    size = _input_bytes(messages)
+    if type(limit_bytes) is not int or size > limit_bytes:
+        failure = CapacityFailure(size, limit_bytes)
+        record(failure)
+        raise ValueError(failure.reason)
     if isinstance(request.source, SelfPacket):
         response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
         return accept_self(request.source, response.model_dump())

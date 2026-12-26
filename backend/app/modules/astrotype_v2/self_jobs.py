@@ -174,24 +174,58 @@ async def _deferred(db: AsyncSession, job: Job) -> dict[str | None, datetime]:
     return delays
 
 
-def _schedule(job: Job, due: datetime) -> None:
-    """Park the existing outbox until its next eligible dispatch, fencing any late ack.
+# Dispatcher leases are always UUID4. A nil token is a timer, never a receipt.
+_PARKED = UUID(int=0)
 
-    This is a dispatch lease, not an execution claim. The ordinary dispatcher
-    reclaims it on expiry; an early duplicate still checks all scope barriers.
+
+def _rearm(ed: Edition, job: Job, history: list[Attempt], delays: dict[str | None, datetime], now: datetime) -> None:
+    """Project all outstanding decisions onto one timer under the edition and job locks.
+
+    The shared barrier applies to every eligible key. Local barriers compete by
+    earliest due time, including elapsed decisions absent from the barrier query.
+    A claim replaces its decision until lease expiry; an unknown outcome never
+    releases capacity or authorizes another send.
     """
-    if not job.stop_reason:
+    if job.stop_reason:
+        return
+    latest = {a.chapter_key: a for a in history if a.status != "cancelled"}
+    running = [a for a in latest.values() if a.status == "running"]
+    wakes = [a.lease_until for a in running if a.lease_until is not None]
+    occupied = len(running) + sum(a.status == "unknown" for a in latest.values())
+    if occupied < job.policy["parallel"]:
+        synthesis = latest.get("")
+        keys = ed.plan if synthesis and synthesis.status == "succeeded" else [""]
+        for key in keys:
+            previous = latest.get(key)
+            if previous is None:
+                # Ordinary first attempts belong to the current pass. If a scope
+                # barrier blocks that pass they too need a scheduled delivery.
+                if None not in delays and key not in delays:
+                    continue
+                due = now
+            else:
+                decision = previous.usage or {}
+                if (
+                    previous.status != "failed"
+                    or not previous.intent_at
+                    or not previous.lease_token
+                    or decision.get("action") not in {"repair", "regenerate", "defer"}
+                    or (not key and decision.get("action") != "defer")
+                    or _attempts_spent(history, key, job.policy["attempts"])
+                    or _reserved(ed, job, history, key)
+                ):
+                    continue
+                due = datetime.fromisoformat(decision["not_before"])
+            wakes.append(max(due, delays.get(key, due), delays.get(None, due)))
+    if wakes:
         job.dispatched_at = None
-        job.dispatch_token = uuid4()
-        job.dispatch_until = min(due, job.deadline)
-
-
-async def _waiting(db: AsyncSession, job: Job, key: str) -> bool:
-    delays = await _deferred(db, job)
-    if None not in delays and key not in delays:
-        return False
-    _schedule(job, delays[None] if None in delays else min(delays.values()))
-    return True
+        job.dispatch_token = _PARKED
+        job.dispatch_until = min(job.deadline, min(wakes))
+    elif job.dispatch_token == _PARKED:
+        # Never settle a real publisher's lease on its behalf.
+        job.dispatch_token = None
+        job.dispatch_until = None
+        job.dispatched_at = now
 
 
 class Jobs:
@@ -236,7 +270,9 @@ class Jobs:
             now = await _now(db)
             if _blocked(job, history, key, now) or _reserved(ed, job, history, key):
                 return None
-            if await _waiting(db, job, key):
+            delays = await _deferred(db, job)
+            if None in delays or key in delays:
+                _rearm(ed, job, history, delays, now)
                 return None
             if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
                 return None
@@ -249,21 +285,21 @@ class Jobs:
             usage = {} if key else {"scope": secrets.token_hex(8)}
             if retry_after:
                 usage["predecessor"] = str(retry_after)
-            db.add(
-                Attempt(
-                    id=uuid4(),
-                    edition_id=eid,
-                    user_id=ed.user_id,
-                    profile_id=ed.profile_id,
-                    stage="chapter" if key else "synthesis",
-                    chapter_key=key,
-                    number=len(same) + 1,
-                    status="running",
-                    lease_token=token,
-                    usage=usage or None,
-                    lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
-                )
+            claim = Attempt(
+                id=uuid4(),
+                edition_id=eid,
+                user_id=ed.user_id,
+                profile_id=ed.profile_id,
+                stage="chapter" if key else "synthesis",
+                chapter_key=key,
+                number=len(same) + 1,
+                status="running",
+                lease_token=token,
+                usage=usage or None,
+                lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
             )
+            db.add(claim)
+            _rearm(ed, job, [*history, claim], delays, now)
             return token
 
     async def intent(self, eid: UUID, key: str, token: UUID) -> ll.SelfRequest | None:
@@ -295,8 +331,10 @@ class Jobs:
                         request = candidate
             # Order new intents against shared 429 decisions, never against network I/O.
             await db.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('self_v3:deepseek:limit'))"))
-            if await _waiting(db, job, key):
+            delays = await _deferred(db, job)
+            if None in delays or key in delays:
                 row.status = "cancelled"
+                _rearm(ed, job, history, delays, await _now(db))
                 return None
             now = await _now(db)
             if not job.stop_reason and request.input_bytes > job.policy["input_bytes"]:
@@ -363,12 +401,9 @@ class Jobs:
             if action == "regenerate":
                 row.usage["not_before"] = now.isoformat()
             _record_failure_limits(job, history, row, now)
-            if action == "defer" and (not row.usage.get("stop_reason") or row.usage["limit_scope"] != "chapter"):
-                # Commit the wake even if the worker dies before the next prepare.
-                await db.flush()
-                if not await _waiting(db, job, key):
-                    # Retry-After: 0 or a barrier that elapsed during persistence.
-                    _schedule(job, now)
+            # Failure and the next delivery must survive the same crash.
+            await db.flush()
+            _rearm(ed, job, history, await _deferred(db, job), now)
             keep = row.usage["action"] == "repair" and not job.stop_reason and not row.usage.get("stop_reason")
         if keep and repair and repair.draft:
             self._drafts[eid, key, token] = repair.draft
@@ -384,6 +419,7 @@ class Jobs:
                 return False
             row.status = "succeeded"
             await db.flush()
+            job = await _job(db, eid)
             if isinstance(result, ll.AcceptedSelf):
                 if key or result.packet != (await _request(db, ed, key)).source:
                     raise ValueError("wrong_self_source")
@@ -393,7 +429,6 @@ class Jobs:
             else:
                 if not key or result.key != key:
                     raise ValueError("wrong_self_chapter")
-                job = await _job(db, eid)
                 db.add(
                     SelfChapterV3(
                         user_id=ed.user_id,
@@ -412,6 +447,7 @@ class Jobs:
                     )
                 )
             await db.flush()
+            _rearm(ed, job, await _history(db, eid), await _deferred(db, job), await _now(db))
             if not row.lease_until or row.lease_until <= await _now(db):
                 await db.rollback()
                 return False
@@ -443,15 +479,10 @@ class Jobs:
             keys = accepted.plan.keys if accepted else ("",)
             now = await _now(db)
             eligible = [k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now)]
-            if not eligible:
-                return policy, ()
             delayed = await _deferred(db, job)
-            if None in delayed:
-                _schedule(job, delayed[None])
+            _rearm(ed, job, history, delayed, now)
+            if not eligible or None in delayed:
                 return policy, ()
-            waits = [delayed[k] for k in eligible if k in delayed]
-            if waits:
-                _schedule(job, min(waits))
             missing = [k for k in eligible if k not in delayed]
             started = {a.chapter_key for a in history if a.intent_at is not None}
             return policy, tuple(sorted(missing, key=started.__contains__))

@@ -187,3 +187,47 @@ async def test_e29_09_09_retry(client: httpx.AsyncClient, sessions: Sessions, ca
                 == eid
             )
             assert await db.scalar(select(func.count()).select_from(m.SelfQuotaDebitV3)) == 2
+
+
+@pytest.mark.parametrize("calls", [12, 11])
+async def test_e29_09_09_early_halt(client: httpx.AsyncClient, sessions: Sessions, calls: int) -> None:
+    source, _, accepted = await setup(sessions)
+    eid = await admit(sessions, source, uuid4(), calls=calls)
+    job = await login(client, sessions, eid)
+    path = f"{BASE}/{eid}"
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        if key == "core" and sent.count(key) == 1:
+            return httpx.Response(403)
+        return reply(request, accepted, key, f"Synthetic {key}.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        await run_self_job(eid, Jobs(sessions), provider())
+        assert "core" in sent and "action" not in sent
+        before = list(sent)
+        async with sessions.begin() as db:
+            await db.execute(
+                update(m.SelfJobV3).where(m.SelfJobV3.stop_reason == "provider_auth").values(stop_reason=None)
+            )
+        progress = (await client.get(path + "/progress")).json()
+        assert progress["can_retry"] and progress["status"] in {"partial", "narrative_failed"}
+        await run_self_job(eid, Jobs(sessions), provider())
+        assert sent == before
+        response = await client.post(
+            path + "/regenerate",
+            json={"scope": "failed_only", "generation_id": str(job.id)},
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 202
+        await run_self_job(eid, Jobs(sessions), provider())
+        assert sent.count("") == 1 and sent.count("core") == calls - 10
+        assert all(sent.count(k) == 1 for k in accepted.plan.keys if k != "core")
+        progress = (await client.get(path + "/progress")).json()
+        assert progress["status"] == ("complete" if calls == 12 else "partial")
+        assert not progress["can_retry"]
+        async with sessions() as db:
+            assert await db.scalar(select(func.count()).select_from(m.SelfQuotaDebitV3)) == 1

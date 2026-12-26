@@ -291,6 +291,12 @@ async def _manual_access(db: AsyncSession, eid: UUID) -> bool | None:
     return (await ReportAccessPolicy(EntitlementsService(db)).check(uid, BASIC_REPORT_TYPE)).allowed
 
 
+def awaiting_clearance(history: list[Attempt]) -> bool:
+    # Clearing the server halt is not a reader command. A duplicate delivery
+    # must not start siblings until accept_retry has persisted a receipt.
+    return any(a.error_code == "provider_auth" and (a.usage or {}).get("action") == "halt" for a in history)
+
+
 async def resumable_chapters(
     db: AsyncSession, ed: Edition, job: Job, history: list[Attempt], missing: set[str]
 ) -> list[Attempt]:
@@ -308,9 +314,12 @@ async def resumable_chapters(
         if key not in missing or exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"]):
             continue
         row = latest.get(key)
+        if row is None:
+            # Never started: no predecessor to rewrite. The normal worker
+            # will prioritize these keys once the halted attempt is released.
+            continue
         if (
-            not row
-            or row.status != "failed"
+            row.status != "failed"
             or not row.intent_at
             or not row.lease_token
             or row.error_code != "provider_auth"
@@ -352,6 +361,8 @@ class Jobs:
             history = await _history(db, eid)
             job = await _job(db, eid)
             _recover(job, history, await _now(db))
+            if awaiting_clearance(history):
+                return None
             same = [a for a in history if a.chapter_key == key]
             if any(a.status not in ("failed", "cancelled") for a in same):
                 return None
@@ -597,7 +608,7 @@ class Jobs:
                 raise ValueError("incompatible_self_retry")
             history = await _history(db, eid)
             _recover(job, history, await _now(db))
-            if job.stop_reason:
+            if job.stop_reason or awaiting_clearance(history):
                 return policy, ()
             accepted = await AstrotypeV2Repository(db).load_self_synthesis(
                 user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid

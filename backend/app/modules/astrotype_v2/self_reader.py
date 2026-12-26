@@ -16,7 +16,7 @@ from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.outline import SelfOutline, restore_self_outline
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.astrotype_v2.segment_validation import check_self_prose
-from app.modules.astrotype_v2.self_jobs import exhaustion, resumable_chapters
+from app.modules.astrotype_v2.self_jobs import awaiting_clearance, exhaustion, resumable_chapters
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,12 @@ class Reading:
         policy = self.job.policy
         if active:
             return "narrative_generating"
-        if not self.job.stop_reason and now < self.job.deadline and occupied < policy["parallel"]:
+        if (
+            not self.job.stop_reason
+            and not awaiting_clearance(self.history)
+            and now < self.job.deadline
+            and occupied < policy["parallel"]
+        ):
             for key in self.missing if self.plan else [""]:
                 if exhaustion(self.history, key, calls=policy["calls"], attempts=policy["attempts"]):
                     continue

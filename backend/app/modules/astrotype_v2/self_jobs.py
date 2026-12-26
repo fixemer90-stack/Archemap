@@ -149,15 +149,16 @@ def _due(now: datetime, header: str | None, previous: int) -> datetime:
     return now + timedelta(seconds=5 * 2 ** min(previous, 6))
 
 
-async def _deferred(db: AsyncSession, job: Job) -> set[str | None]:
+async def _deferred(db: AsyncSession, job: Job) -> dict[str | None, datetime]:
     """None blocks every key. DeepSeek is the only V3 transport; unknown scopes are shared."""
     scope = Attempt.usage["limit_scope"].astext
+    until = cast(Attempt.usage["not_before"].astext, DateTime(timezone=True))
     rows = await db.execute(
-        select(scope, Attempt.chapter_key)
+        select(scope, Attempt.chapter_key, until)
         .join(Job, Job.edition_id == Attempt.edition_id)
         .where(
             Attempt.error_code == "rate_limited",
-            cast(Attempt.usage["not_before"].astext, DateTime(timezone=True)) > func.clock_timestamp(),
+            until > func.clock_timestamp(),
             or_(
                 Attempt.edition_id == job.edition_id,
                 scope == "provider",
@@ -166,7 +167,31 @@ async def _deferred(db: AsyncSession, job: Job) -> set[str | None]:
         )
         .distinct()
     )
-    return {key if kind == "chapter" else None for kind, key in rows}
+    delays: dict[str | None, datetime] = {}
+    for kind, key, due in rows:
+        limit = key if kind == "chapter" else None
+        delays[limit] = max(delays.get(limit, due), due)
+    return delays
+
+
+def _schedule(job: Job, due: datetime) -> None:
+    """Park the existing outbox until its next eligible dispatch, fencing any late ack.
+
+    This is a dispatch lease, not an execution claim. The ordinary dispatcher
+    reclaims it on expiry; an early duplicate still checks all scope barriers.
+    """
+    if not job.stop_reason:
+        job.dispatched_at = None
+        job.dispatch_token = uuid4()
+        job.dispatch_until = min(due, job.deadline)
+
+
+async def _waiting(db: AsyncSession, job: Job, key: str) -> bool:
+    delays = await _deferred(db, job)
+    if None not in delays and key not in delays:
+        return False
+    _schedule(job, delays[None] if None in delays else min(delays.values()))
+    return True
 
 
 class Jobs:
@@ -198,7 +223,7 @@ class Jobs:
                 if automatic:
                     # Consume the persisted decision under the same lock as the successor claim.
                     if (
-                        not key
+                        (not key and decision.get("action") != "defer")
                         or not previous.intent_at
                         or decision.get("action") not in {"repair", "regenerate", "defer"}
                     ):
@@ -211,7 +236,7 @@ class Jobs:
             now = await _now(db)
             if _blocked(job, history, key, now) or _reserved(ed, job, history, key):
                 return None
-            if {None, key} & await _deferred(db, job):
+            if await _waiting(db, job, key):
                 return None
             if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
                 return None
@@ -269,7 +294,7 @@ class Jobs:
                         request = candidate
             # Order new intents against shared 429 decisions, never against network I/O.
             await db.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('self_v3:deepseek:limit'))"))
-            if {None, key} & await _deferred(db, job):
+            if await _waiting(db, job, key):
                 row.status = "cancelled"
                 return None
             now = await _now(db)
@@ -337,6 +362,10 @@ class Jobs:
             if action == "regenerate":
                 row.usage["not_before"] = now.isoformat()
             _record_failure_limits(job, history, row, now)
+            if action == "defer" and (not row.usage.get("stop_reason") or row.usage["limit_scope"] != "chapter"):
+                # Commit the wake even if the worker dies before the next prepare.
+                await db.flush()
+                await _waiting(db, job, key)
             keep = row.usage["action"] == "repair" and not job.stop_reason and not row.usage.get("stop_reason")
         if keep and repair and repair.draft:
             self._drafts[eid, key, token] = repair.draft
@@ -415,7 +444,11 @@ class Jobs:
                 return policy, ()
             delayed = await _deferred(db, job)
             if None in delayed:
+                _schedule(job, delayed[None])
                 return policy, ()
+            waits = [delayed[k] for k in eligible if k in delayed]
+            if waits:
+                _schedule(job, min(waits))
             missing = [k for k in eligible if k not in delayed]
             started = {a.chapter_key for a in history if a.intent_at is not None}
             return policy, tuple(sorted(missing, key=started.__contains__))

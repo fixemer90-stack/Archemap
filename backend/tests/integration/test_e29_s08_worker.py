@@ -830,3 +830,82 @@ asyncio.run(start())
             assert first.status == "unknown" and first.error_code == "outcome_unknown"
         if outcome == "exhausted":
             assert (chain[-1].usage or {}).get("stop_reason") == "attempts_exhausted"
+
+
+@pytest.fixture(scope="module")
+def wake_url(private_pg: dict[str, str]) -> str:
+    env = fresh(private_pg, "wake")
+    migrate(env, "head")
+    return env["DATABASE_URL"]
+
+
+@pytest.mark.parametrize("scope", ["chapter", "job", "model", "provider", "deadline", "synthesis"])
+async def test_e29_08_15_scheduled_dispatch(wake_url: str, scope: str) -> None:
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    engine = create_async_engine(wake_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    eid, accepted = await seed(factory, parallel=1, seconds=60)
+    target = "" if scope == "synthesis" else "core"
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        if key == target and sent.count(target) == 1:
+            return httpx.Response(
+                429,
+                headers={
+                    "Retry-After": "120" if scope == "deadline" else "45",
+                    "X-RateLimit-Scope": scope if scope not in {"deadline", "synthesis"} else "job",
+                },
+            )
+        return reply(request, accepted, key, "Да.")
+
+    async def dispatch() -> UUID | None:
+        async def deliver(key: UUID) -> None:
+            await worker.run_self_job(key, Jobs(factory), provider())
+
+        async with factory() as db:
+            return await AstrotypeV2Repository(db).dispatch_self_job(deliver)
+
+    try:
+        with respx.mock(assert_all_mocked=True) as mock:
+            mock.post(URL).mock(side_effect=respond)
+            # Worker runs before the initial publish ack. A late ack must not erase the timer.
+            assert await dispatch() == eid
+            row = await failed(factory, eid, target)
+            assert row.usage and row.lease_token
+            due = datetime.fromisoformat(row.usage["not_before"])
+            job = m.SelfJobV3
+            async with factory() as db:
+                current = (await db.scalars(select(job).where(job.edition_id == eid))).one()
+                assert current.dispatched_at is None and current.dispatch_until == min(due, current.deadline)
+                attempt = m.SelfAttemptV3
+                assert not await db.scalar(
+                    select(attempt.id).where(attempt.edition_id == eid, attempt.status == "running")
+                )
+            assert await dispatch() is None
+            await worker.run_self_job(eid, Jobs(factory), provider())
+            assert sent == (["", *accepted.plan.keys] if scope == "chapter" else ["", "core"] if target else [""])
+            # Advance both the synthetic clock barrier and the outbox timer, without sleeping.
+            if scope != "deadline":
+                await expire_delay(factory, eid, target)
+            async with factory.begin() as db:
+                stmt = update(job).where(job.edition_id == eid).values(dispatch_until=func.clock_timestamp())
+                if scope == "deadline":
+                    stmt = stmt.values(deadline=func.clock_timestamp())
+                await db.execute(stmt)
+            assert await dispatch() == eid
+            assert await dispatch() is None
+            if scope == "deadline":
+                assert sent == ["", "core"]
+                async with factory() as db:
+                    assert await db.scalar(select(job.stop_reason).where(job.edition_id == eid)) == "deadline_exhausted"
+            else:
+                assert sorted(sent) == sorted(["", target, *accepted.plan.keys])
+                assert set(await saved(factory, eid)) == {"", *accepted.plan.keys}
+    finally:
+        await engine.dispose()

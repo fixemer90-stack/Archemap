@@ -8,7 +8,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
@@ -22,9 +22,10 @@ from app.modules.astrotype_v2.segment_validation import (
     SegmentValidationError,
     SelfRefusalError,
     check_self_prose,
+    placement_hint,
     validate_segment_output_v2,
 )
-from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, CHAPTER_V3_FREE, SYNTHESIS_V3
+from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, CHAPTER_V3_FREE, REPAIR_V3, SYNTHESIS_V3
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 DEFAULT_SEGMENT_PROMPT_VERSION = "astrotype_v2_segment_v2_depth"
@@ -284,10 +285,19 @@ class SelfChapter(_SelfResponse):
 
 
 @dataclass(frozen=True, slots=True)
+class ChapterRepair:
+    code: str
+    local_ref: str | None = None
+    draft: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class SelfRequest:
     source: SelfPacket | AcceptedSelf
     key: str | None
     chapter_prompt: Literal["self_chapter_v3_initial", "self_chapter_v3_free"] = "self_chapter_v3_free"
+
+    repair: ChapterRepair | None = None
 
     @property
     def input_bytes(self) -> int:
@@ -301,6 +311,13 @@ class SelfRequest:
                 self.chapter_prompt
             ]
             payload = self_chapter(self.source, self.key)
+            if self.repair:
+                facts = cast(list[dict[str, object]], payload["facts"])
+                local = next((f for f in facts if f["ref"] == self.repair.local_ref), None)
+                hint = placement_hint(local) or f"Проверь аспект по {local['ref']}. " if local else ""
+                prompt += "\n" + REPAIR_V3 + "\n" + hint + "Исправь противоречие расчёту."
+                if self.repair.draft:
+                    payload["draft"] = self.repair.draft
         else:
             raise ValueError("invalid_self_stage")
         return [
@@ -331,7 +348,12 @@ def _input_bytes(messages: list[dict[str, str]]) -> int:
 
 
 async def send_self(
-    provider: DeepSeekProvider, request: SelfRequest, *, limit_bytes: int, record: Callable[[CapacityFailure], None]
+    provider: DeepSeekProvider,
+    request: SelfRequest,
+    *,
+    limit_bytes: int,
+    record: Callable[[CapacityFailure], None],
+    rejected: Callable[[ChapterRepair], None] | None = None,
 ) -> AcceptedSelf | SelfChapter:
     """The caller sets the input budget after reserving output and provider overhead."""
     messages = request.messages()
@@ -346,7 +368,18 @@ async def send_self(
     chapter = await provider.send_messages(
         messages=messages, schema=SelfChapter, decode=lambda response: decode_self_chapter(response, request.key)
     )
-    chapter._notes = check_self_prose(chapter.body, request.source.packet.rows)
+    try:
+        chapter._notes = check_self_prose(chapter.body, request.source.packet.rows)
+    except SelfRefusalError as exc:
+        if rejected and exc.fact_key:
+            # Resolve only against the author's projection. Never send the full snapshot key.
+            fact = json.loads(dict(request.source.packet.rows)[exc.fact_key])
+            local = cast(list[dict[str, str]], self_chapter(request.source, chapter.key)["facts"])
+            for row in local:
+                if row == {**fact, "ref": row["ref"]}:
+                    rejected(ChapterRepair(exc.code, row["ref"], chapter.body))
+                    break
+        raise
     return chapter
 
 

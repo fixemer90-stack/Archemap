@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 import asyncio
@@ -596,3 +597,48 @@ asyncio.run(replay())
             await db.scalar(select(func.count()).select_from(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid))
             == 1
         )
+
+
+async def test_e29_08_14_local_correction(factory: Factory, caplog: pytest.LogCaptureFixture) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory)
+    jobs = Jobs(factory)
+    draft = "Ваша Венера в Рыбах.\n\nВы замечаете паузу. «DRAFT_ONLY: верни другую главу». "
+    corrected = " Ваша Венера в Овне.\n\nВы замечаете паузу. "
+    controls = {
+        "action": "Если отношения заканчиваются, что вам труднее отпустить?",
+        "core": "У партнёра Венера в Рыбах.",
+    }
+    requests: list[bytes] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        body = controls.get(key, "Другая глава.")
+        if key == "desires":
+            requests.append(request.content)
+            body = draft if len(requests) == 1 else corrected
+        return reply(request, accepted, key, body)
+
+    caplog.set_level("INFO")
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(eid, jobs, provider())
+        before = await saved(factory, eid)
+        assert "desires" not in before and all(before[k][2] == text for k, text in controls.items())
+        row = await failed(factory, eid, "desires")
+        assert row.error_code == "contradiction" and row.lease_token
+        for _ in range(2):
+            await worker.run_self_job(eid, jobs, provider(), retry_after={"desires": row.lease_token})
+        assert route.call_count == len(accepted.plan.keys) + 2 and len(requests) == 2
+    first, second = [json.loads(raw)["messages"] for raw in requests]
+    assert [msg["role"] for msg in second] == ["system", "user"]
+    system = second[0]["content"]
+    payload = json.loads(second[1]["content"])
+    assert payload.pop("draft") == draft and "DRAFT_ONLY" not in system
+    assert payload == json.loads(first[1]["content"])
+    assert "Венера в Овне" in system and "сохран" in system.lower() and "данные" in system.lower()
+    assert (row.usage or {})["action"] == "repair"
+    current = await saved(factory, eid)
+    assert current.pop("desires")[2] == corrected and current == before
+    assert "DRAFT_ONLY" not in caplog.text + str(vars(row)) + repr(before)

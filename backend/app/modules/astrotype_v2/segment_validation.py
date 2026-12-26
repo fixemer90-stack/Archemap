@@ -161,7 +161,8 @@ def _contains_excluded_terms(body: str) -> bool:
 class SelfRefusalError(ValueError):
     """No provider payload in failure diagnostics. Retry eligibility is not authorization."""
 
-    def __init__(self, stage: str, code: str) -> None:
+    def __init__(self, stage: str, code: str, *, fact_key: str | None = None) -> None:
+        self.fact_key = fact_key
         self.stage = stage
         self.code = code
         self.retryable = stage in {"transport", "json", "contract"}
@@ -261,17 +262,28 @@ def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str,
             if source not in facts:
                 uncertain = True
             elif (facts[source]["aspect"] == _ASPECTS[kind]) == bool(negative):
-                raise SelfRefusalError("fact", "contradiction")
+                raise SelfRefusalError("fact", "contradiction", fact_key=source)
         for match in _PLACEMENT.finditer(sentence):
             if not _DIRECT.fullmatch(sentence[: match.start()]) or sentence[match.end() :] not in ("", ".", "!"):
                 uncertain = True
                 continue
             prop = "sign" if match["sign"] else "house"
-            fact = facts.get(_PLANETS[match["planet"]] + "." + prop)
+            source = _PLANETS[match["planet"]] + "." + prop
+            fact = facts.get(source)
             if not fact:
                 uncertain = True
                 continue
             stated = _SIGNS[match["sign"]] if match["sign"] else int(match["house"])
             if (fact["value"] == stated) == bool(match["neg"]):
-                raise SelfRefusalError("fact", "contradiction")
+                raise SelfRefusalError("fact", "contradiction", fact_key=source)
     return ("uncertain_attribution",) if uncertain else ()
+
+
+def placement_hint(fact: dict[str, object]) -> str:
+    planet = next((name.title() for name, value in _PLANETS.items() if value == fact.get("body")), None)
+    if planet and fact.get("property") == "sign":
+        sign = next(name.title() for name, value in _SIGNS.items() if value == fact["value"])
+        return f"{planet} в {sign}. "
+    if planet and fact.get("property") == "house":
+        return f"{planet} в {fact['value']}-м доме. "
+    return ""

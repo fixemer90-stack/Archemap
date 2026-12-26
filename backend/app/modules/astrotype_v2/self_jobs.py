@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -171,6 +172,8 @@ async def _deferred(db: AsyncSession, job: Job) -> set[str | None]:
 class Jobs:
     def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self.factory = factory
+        # One worker session only. A new process can recover the advice, not the rejected text.
+        self._drafts: dict[tuple[UUID, str, UUID], str] = {}
 
     async def claim(self, eid: UUID, key: str, *, retry_after: UUID | None = None) -> UUID | None:
         async with self.factory.begin() as db:
@@ -237,6 +240,14 @@ class Jobs:
                 return None
             job = await _job(db, eid)
             history = await _history(db, eid)
+            prior = [a for a in history if a.chapter_key == key and a.intent_at is not None]
+            if key and len(prior) == 1:
+                previous = prior[0]
+                usage = previous.usage or {}
+                if previous.lease_token and previous.error_code and usage.get("action") == "repair":
+                    draft = self._drafts.pop((eid, key, previous.lease_token), None)
+                    repair = ll.ChapterRepair(previous.error_code, usage.get("local_ref"), draft)
+                    request = replace(request, repair=repair)
             # Order new intents against shared 429 decisions, never against network I/O.
             await db.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('self_v3:deepseek:limit'))"))
             if {None, key} & await _deferred(db, job):
@@ -264,6 +275,7 @@ class Jobs:
         code: str,
         retry_header: str | None = None,
         limit_scope: str | None = None,
+        repair: ll.ChapterRepair | None = None,
     ) -> bool:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
@@ -294,10 +306,21 @@ class Jobs:
             else:
                 action = "regenerate"
             row.usage = {**(row.usage or {}), "action": action}
+            if (
+                action == "regenerate"
+                and key
+                and repair
+                and repair.code == code
+                and sum(a.chapter_key == key and a.intent_at is not None for a in history) == 1
+            ):
+                row.usage.update(action="repair", local_ref=repair.local_ref)
             if action == "regenerate":
                 row.usage["not_before"] = now.isoformat()
             _record_failure_limits(job, history, row, now)
-            return True
+            keep = row.usage["action"] == "repair" and not job.stop_reason and not row.usage.get("stop_reason")
+        if keep and repair and repair.draft:
+            self._drafts[eid, key, token] = repair.draft
+        return True
 
     async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
         async with self.factory.begin() as db:

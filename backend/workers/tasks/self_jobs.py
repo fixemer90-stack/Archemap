@@ -33,10 +33,16 @@ async def run_self_job(
         if request is None:
             return False
         failures: list[ll.CapacityFailure] = []
+        repairs: list[ll.ChapterRepair] = []
         try:
-            result = await ll.send_self(provider, request, limit_bytes=policy["input_bytes"], record=failures.append)
+            result = await ll.send_self(
+                provider, request, limit_bytes=policy["input_bytes"], record=failures.append, rejected=repairs.append
+            )
         except (SelfRefusalError, LLMInvalidResponseError) as exc:
-            await jobs.fail(edition_id, key, token, unknown=False, code=exc.code)
+            if repairs:
+                await jobs.fail(edition_id, key, token, unknown=False, code=exc.code, repair=repairs[0])
+            else:
+                await jobs.fail(edition_id, key, token, unknown=False, code=exc.code)
         except ValueError:
             code = failures[0].reason if failures else "invalid_self_result"
             await jobs.fail(edition_id, key, token, unknown=False, code=code)

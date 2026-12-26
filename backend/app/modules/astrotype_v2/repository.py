@@ -342,3 +342,80 @@ class AstrotypeV2Repository:
             .limit(1)
         )
         return result.scalar_one_or_none()
+
+    async def create_self_candidate(
+        self,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        snapshot_id: uuid.UUID,
+        request_id: uuid.UUID,
+        plan_version: str,
+        plan: list[str],
+    ) -> uuid.UUID:
+        """Serialize creation per owned profile. No insert into either visible report path."""
+        profile = await self.session.scalar(
+            select(PersonProfile.id)
+            .where(PersonProfile.id == profile_id, PersonProfile.user_id == user_id)
+            .with_for_update()
+        )
+        if profile is None:
+            raise ValueError("profile_owner_mismatch")
+        edition = models.SelfEditionV3
+        existing = (
+            await self.session.execute(
+                select(edition.id, edition.snapshot_id, edition.plan_version, edition.plan).where(
+                    edition.profile_id == profile_id, edition.user_id == user_id, edition.request_id == request_id
+                )
+            )
+        ).one_or_none()
+        if existing is not None:
+            if (existing.snapshot_id, existing.plan_version, existing.plan) != (snapshot_id, plan_version, plan):
+                raise ValueError("request_conflict")
+            return cast(uuid.UUID, existing.id)
+        snapshot = models.SelfSnapshotV3
+        source = await self.session.scalar(
+            select(snapshot)
+            .where(snapshot.id == snapshot_id, snapshot.user_id == user_id, snapshot.profile_id == profile_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if source is None:
+            raise ValueError("snapshot_owner_mismatch")
+        latest = await self.session.scalar(select(func.max(edition.version)).where(edition.profile_id == profile_id))
+        row = edition.from_snapshot(
+            source,
+            user_id=user_id,
+            profile_id=profile_id,
+            request_id=request_id,
+            version=(latest or 0) + 1,
+            plan_version=plan_version,
+            plan=plan,
+        )
+        self.session.add(row)
+        await self.session.flush()
+        return row.id
+
+    async def get_self_publication(self, *, user_id: uuid.UUID, profile_id: uuid.UUID) -> uuid.UUID | None:
+        """Resolve an explicit V3 publication or the previous V2 choice; never a V3 candidate."""
+        pointer = models.SelfActiveV3
+        active = await self.session.scalar(
+            select(pointer.edition_id).where(pointer.user_id == user_id, pointer.profile_id == profile_id)
+        )
+        if active is not None:
+            return active
+        old = await self.get_latest_report_for_profile(user_id=user_id, profile_id=profile_id)
+        if old is None:
+            return None
+        visible: uuid.UUID | None = await self.session.scalar(
+            select(models.NatalReport.id)
+            .join(models.NatalChart)
+            .join(PersonProfile, PersonProfile.id == models.NatalChart.profile_id)
+            .where(
+                models.NatalReport.id == old.id,
+                models.NatalChart.user_id == user_id,
+                PersonProfile.user_id == user_id,
+                PersonProfile.id == profile_id,
+            )
+        )
+        return visible

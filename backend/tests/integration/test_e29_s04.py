@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -13,9 +14,9 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
@@ -298,3 +299,64 @@ async def test_e29_04_04_guard(private_pg: dict[str, str]) -> None:
         saved = await db.get(m.SelfSnapshotV3, row.id)
         assert saved and saved.facts == row.facts and saved.limitations == row.limitations
     await engine.dispose()
+
+
+@pytest.mark.usefixtures("_setup_database")
+@pytest.mark.parametrize("mode", ["no_report", "fallback", "active"])
+async def test_e29_04_05_parallel(db_session: AsyncSession, mode: str) -> None:
+    sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+    async with sessions() as writer:
+        pair = await owner(writer)
+        uid, pid = pair
+        old = None if mode == "no_report" else await legacy(writer, pair, mode == "active")
+        if mode == "active":
+            chart_id = await writer.scalar(select(m.NatalReport.chart_id).where(m.NatalReport.id == old))
+            writer.add(m.NatalReport(id=uuid4(), chart_id=chart_id, status="failed", version=2))
+        source = snapshot(pair)
+        writer.add(source)
+        await writer.commit()
+    request = uuid4()
+    barrier = asyncio.Barrier(2)
+
+    async def create() -> UUID:
+        async with sessions() as session:
+            await barrier.wait()
+            result = await AstrotypeV2Repository(session).create_self_candidate(
+                user_id=uid,
+                profile_id=pid,
+                snapshot_id=source.id,
+                request_id=request,
+                plan_version="v1",
+                plan=["core", "mind"],
+            )
+            await session.commit()
+            return result
+
+    first, second = await asyncio.wait_for(asyncio.gather(create(), create()), timeout=15)
+    assert first == second
+    async with sessions() as session:
+        e = await session.get(m.SelfEditionV3, first)
+        assert e and e.version == 1
+        assert await session.scalar(select(func.count()).select_from(m.SelfEditionV3)) == 1
+        failed = attempt(e, 1)
+        failed.status = "failed"
+        session.add(failed)
+        await session.commit()
+    async with sessions() as reader:
+        repo = AstrotypeV2Repository(reader)
+        report = await repo.get_latest_report_for_profile(user_id=uid, profile_id=pid)
+        assert (report.id if report else None) == old
+        assert await repo.get_self_publication(user_id=uid, profile_id=pid) == old
+        with pytest.raises(ValueError, match="request_conflict"):
+            await repo.create_self_candidate(
+                user_id=uid, profile_id=pid, snapshot_id=source.id, request_id=request, plan_version="v2", plan=["core"]
+            )
+        with pytest.raises(ValueError, match="owner"):
+            await repo.create_self_candidate(
+                user_id=uuid4(),
+                profile_id=pid,
+                snapshot_id=source.id,
+                request_id=request,
+                plan_version="v1",
+                plan=["core", "mind"],
+            )

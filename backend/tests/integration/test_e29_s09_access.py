@@ -1,0 +1,159 @@
+"""Mounted Self routes, real JWT and socket-only migrated PostgreSQL."""
+
+import re
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.v1 import api_router
+from app.core.security import create_access_token
+from app.dependencies import get_db
+from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE, REPORT_ROUTE_ACCESS_CONTRACT, ReportRouteAccessContract
+from app.modules.authorization.report_access import ReportAccessDecision, ReportAccessPolicy
+from app.modules.users.models import User
+from tests.integration.test_e29_s04 import owner
+from tests.integration.test_e29_s08 import (
+    Sessions,
+)
+from tests.integration.test_e29_s08 import (
+    jobs_template as jobs_template,
+)
+from tests.integration.test_e29_s08 import (
+    private_pg as private_pg,
+)
+from tests.integration.test_e29_s08 import (
+    sessions as sessions,
+)
+
+
+@pytest.fixture
+async def client(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncClient]:
+    app = FastAPI()
+    app.include_router(api_router, prefix="/api/v1")
+
+    async def database() -> AsyncIterator[AsyncSession]:
+        async with sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = database
+    monkeypatch.setattr("app.dependencies.is_token_blacklisted", AsyncMock(return_value=False))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+async def legacy(sessions: Sessions) -> tuple[UUID, UUID, UUID, UUID]:
+    async with sessions.begin() as db:
+        uid, pid = await owner(db)
+        await db.execute(update(User).where(User.id == uid).values(is_verified=True, account_tier="free"))
+        chart = m.NatalChart(
+            user_id=uid,
+            profile_id=pid,
+            engine_version="fixture",
+            input_hash=uuid4().hex,
+            birth_datetime_utc=datetime.now(UTC),
+            timezone="UTC",
+            latitude=1,
+            longitude=1,
+        )
+        db.add(chart)
+        await db.flush()
+        gid = uuid4()
+        report = m.NatalReport(
+            chart_id=chart.id, generation_id=gid, status="complete", narrative_payload={"private": "secret"}
+        )
+        db.add_all([report, m.NatalInfographicData(chart_id=chart.id)])
+        await db.flush()
+        db.add(m.NatalReportGeneration(user_id=uid, profile_id=pid, generation_id=gid, report_id=report.id))
+        return uid, pid, report.id, gid
+
+
+@pytest.fixture
+async def sql(sessions: Sessions) -> AsyncIterator[list[str]]:
+    statements: list[str] = []
+
+    def record(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        statements.append(statement)
+
+    engine = sessions.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+def metadata_only(sql: list[str]) -> None:
+    for statement in sql:
+        assert statement.startswith("SELECT")
+        columns = re.findall(r"(?:astrotype_v2_\w+|self_v3_\w+|person_profiles)\.(\w+|\*)", statement)
+        assert set(columns) <= {
+            "id",
+            "chart_id",
+            "profile_id",
+            "user_id",
+            "generation_id",
+            "report_id",
+            "edition_id",
+        }, statement
+
+
+@pytest.mark.parametrize("route", REPORT_ROUTE_ACCESS_CONTRACT, ids=lambda route: route.path)
+async def test_e29_09_06_access(
+    route: ReportRouteAccessContract,
+    client: AsyncClient,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    sql: list[str],
+) -> None:
+    uid, pid, rid, gid = await legacy(sessions)
+    other, _, _, _ = await legacy(sessions)
+    send = Mock()
+    pdf = Mock(return_value=b"%PDF-test")
+    monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.delay", send)
+    monkeypatch.setattr("app.modules.astrotype_v2.router.generate_v2_report_pdf", pdf)
+    token = create_access_token(str(uid))[0]
+
+    async def request(jwt: str | None, *, missing: bool = False, denied: bool = True) -> tuple[int, bytes]:
+        sql.clear()
+        path = "/api" + route.path.format(
+            report_id=uuid4() if missing else rid, generation_id=uuid4() if missing else gid
+        )
+        response = await client.request(
+            route.method,
+            path,
+            headers={"Authorization": f"Bearer {jwt}"} if jwt else {},
+            json={"profile_id": str(uuid4() if missing else pid)} if route.operation == "create" else None,
+        )
+        if denied:
+            metadata_only(sql)
+            send.assert_not_called()
+            pdf.assert_not_called()
+        return response.status_code, response.content
+
+    assert (await request(None))[0] == 401
+    foreign = await request(create_access_token(str(other))[0])
+    assert foreign[0] == 404 and foreign == await request(token, missing=True)
+    with monkeypatch.context() as patch:
+        check = AsyncMock(return_value=ReportAccessDecision(False, BASIC_REPORT_TYPE, "locked"))
+        patch.setattr(ReportAccessPolicy, "check", check)
+        assert await request(token, missing=True) == foreign
+        check.assert_not_awaited()
+        assert (await request(token))[0] == 403
+        check.assert_awaited_once_with(uid, BASIC_REPORT_TYPE)
+    status, _ = await request(token, denied=False)
+    assert status == (202 if route.operation == "regenerate" else 200)
+    assert send.call_count == int(route.operation == "regenerate")
+    assert pdf.call_count == int(route.operation == "export")
+    send.reset_mock()
+    pdf.reset_mock()
+    async with sessions.begin() as db:
+        await db.execute(update(User).where(User.id == uid).values(is_verified=False))
+    assert (await request(token))[0] == 403

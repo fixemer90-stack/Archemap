@@ -95,6 +95,15 @@ async def get_v2_generation_status(
 ) -> dict[str, Any]:
     """Return persisted status for an accepted generation id."""
 
+    job = models.NatalReportGeneration
+    owned = await db.scalar(
+        select(job.generation_id)
+        .join(PersonProfile, PersonProfile.id == job.profile_id)
+        .where(job.generation_id == generation_id, job.user_id == current_user, PersonProfile.user_id == current_user)
+        .with_for_update(read=True)
+    )
+    if owned is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
     await _require_basic_report_access(db=db, user_id=current_user)
     repository = AstrotypeV2Repository(db)
     generation = await repository.get_generation_for_user(generation_id=generation_id, user_id=current_user)

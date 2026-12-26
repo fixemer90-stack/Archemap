@@ -91,3 +91,19 @@ def test_e29_06_02_references() -> None:
     valid["hypotheses"][2]["counterpoints"] = [next(iter(other.refs))]
     with pytest.raises(ValueError):
         ll.accept_self(p, valid)
+
+
+def test_e29_06_04_scope() -> None:
+    def make(retro: bool, key: str) -> dict[str, object]:
+        packet = si.self_packet(uuid4(), facts(retro), ())
+        return si.self_chapter(ll.accept_self(packet, synthesis(packet, "new limit" if retro else "old limit")), key)
+
+    before, after = make(False, "perception"), make(True, "perception")
+    assert "old limit" in json.dumps(before) and "new limit" in json.dumps(after)
+    assert "retrograde" in json.dumps(after) and "Sun" in json.dumps(after)
+    assert "Venus" not in json.dumps(after)
+    other = make(True, "closeness")
+    assert other == make(False, "closeness") and "new limit" not in json.dumps(other)
+    assert "Mercury" not in json.dumps(other) and "hypothesis cue" not in json.dumps(other)
+    with pytest.raises(ValueError):
+        make(True, "wrong")

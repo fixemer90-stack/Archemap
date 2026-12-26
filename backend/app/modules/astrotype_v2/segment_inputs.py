@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.modules.astrotype_v2.llm_segments import AcceptedSelf
+
 import json
 import re
 import secrets
@@ -268,3 +273,43 @@ _GROUPS = {
     "modality": set(SIGN_MODALITIES.values()),
     "house": {str(x) for x in range(1, 13)},
 }
+
+
+def self_chapter(accepted: AcceptedSelf, key: str) -> dict[str, object]:
+    """Use chapter-local numbering so changes elsewhere cannot shift the author's input."""
+    from app.modules.astrotype_v2.llm_segments import SelfSynthesis
+
+    if key not in accepted.plan.keys:
+        raise ValueError("unknown_self_chapter")
+    chapter = accepted.plan.chapters[accepted.plan.keys.index(key)]
+    result = SelfSynthesis.model_validate_json(accepted.synthesis_json)
+    hints = {item.idea: item for item in result.hypotheses + result.conflicts}
+    facts = dict(accepted.packet.rows)
+    refs = accepted.packet.refs
+    used: dict[str, str] = {}
+    materials = []
+    for idea in chapter.ideas:
+        hint = hints[idea.conclusion]
+        if hint.role != idea.role:
+            raise ValueError("inconsistent_self_role")
+        for ref in hint.supports + hint.counterpoints:
+            used.setdefault(ref, f"f{len(used) + 1}")
+        materials.append(
+            {
+                "suggestion": hint.idea,
+                "limits": hint.limits,
+                "supports": [used[x] for x in hint.supports],
+                "counterpoints": [used[x] for x in hint.counterpoints],
+            }
+        )
+    local = [{"ref": label, **json.loads(facts[refs[ref]])} for ref, label in used.items()]
+    bodies = {name for row in local for name in (row.get("participants") or [row.get("body")])}
+    return {
+        "version": "self_author_input_v3",
+        "key": key,
+        "title": chapter.topic.title,
+        "question": chapter.topic.question,
+        "facts": local,
+        "materials": materials,
+        "limits": [{"body": body, "unavailable": field} for body, field in accepted.packet.limits if body in bodies],
+    }

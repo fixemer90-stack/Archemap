@@ -1,5 +1,7 @@
 """Self V3 prepublication checks on the migrated S08 socket-only cluster."""
 
+import json
+
 import pytest
 from sqlalchemy import select
 
@@ -30,7 +32,7 @@ async def candidate(factory: Factory) -> Candidate:
         if isinstance(req.source, SelfPacket):
             result: ll.AcceptedSelf | ll.SelfChapter = ll.accept_self(req.source, synthesis(req.source))
         else:
-            result = ll.SelfChapter(version="self_chapter_v3", key=key, body=f"Synthetic {key}.")
+            result = ll.SelfChapter(version="self_chapter_v3", key=key, body=body_for(key))
         assert await jobs.finish(eid, key, token, result)
     async with factory() as db:
         ed = await db.get(m.SelfEditionV3, eid)
@@ -91,3 +93,26 @@ def test_e29_09_02_lineage(candidate: Candidate) -> None:
     ed.plan_version = "unknown"
     with pytest.raises(ValueError, match="self_plan"):
         assembly.validate_self_chapters(ed, job, accepted, rows)
+
+
+def body_for(key: str) -> str:
+    if key == "core":
+        return "Да."
+    return "  " + ("Как вы выбираете?\n" * (1000 if key == "action" else 1)) + f"\nSynthetic {key}.  \n"
+
+
+async def test_e29_09_03_order(candidate: Candidate, factory: Factory) -> None:
+    ed, job, accepted, rows = candidate
+    expected = [dict(key=c.topic.key, title=c.topic.title, body=body_for(c.topic.key)) for c in accepted.plan.chapters]
+    assert [row.body for row in rows] == [item["body"] for item in reversed(expected)]
+    async with factory() as db:
+        cached = await db.get(m.SelfChapterV3, rows[0].id)
+        assert cached
+        cached.provenance.clear()  # stale identity map, not a persisted edit
+        payload = await assembly.load_self_payload_v3(
+            db, user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id
+        )
+        assert json.loads(json.dumps(payload)) == {"sections": expected}
+        with pytest.raises(ValueError, match="self_assembly_unavailable"):
+            await assembly.load_self_payload_v3(db, user_id=job.id, profile_id=ed.profile_id, edition_id=ed.id)
+    assert assembly.assemble_self_v3(*candidate) == payload

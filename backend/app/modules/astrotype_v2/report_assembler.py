@@ -11,8 +11,12 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.schemas import NatalReportSectionV2, NatalReportV2, ReportSegmentOutputV2
 from app.modules.astrotype_v2.segment_errors import public_error_code
 
@@ -504,3 +508,43 @@ def validate_self_chapters(
             raise ValueError("self_chapter_lineage")
         if not isinstance(row.body, str) or not row.body.strip():
             raise ValueError("self_chapter_empty")
+
+
+def assemble_self_v3(
+    edition: models.SelfEditionV3,
+    job: models.SelfJobV3,
+    accepted: AcceptedSelf,
+    chapters: Sequence[models.SelfChapterV3],
+) -> dict[str, list[dict[str, str]]]:
+    """Return only the public narrative payload, in frozen outline order."""
+    validate_self_chapters(edition, job, accepted, chapters)
+    bodies = {row.chapter_key: row.body for row in chapters}
+    return {
+        "sections": [
+            {"key": c.topic.key, "title": c.topic.title, "body": bodies[c.topic.key]} for c in accepted.plan.chapters
+        ]
+    }
+
+
+async def load_self_payload_v3(
+    db: AsyncSession, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
+) -> dict[str, list[dict[str, str]]]:
+    """Read inside the authorized publisher's transaction. No switch or commit here."""
+    scope = dict(user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+    try:
+        accepted = await AstrotypeV2Repository(db).load_self_synthesis(**scope)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+        # Do not expose Pydantic diagnostics containing private synthesis inputs.
+        raise ValueError("self_plan_mismatch") from None
+    if accepted is None:
+        raise ValueError("self_assembly_unavailable")
+    edition = await db.scalar(
+        select(models.SelfEditionV3)
+        .filter_by(id=edition_id, user_id=user_id, profile_id=profile_id)
+        .execution_options(populate_existing=True)
+    )
+    job = await db.scalar(select(models.SelfJobV3).filter_by(**scope).execution_options(populate_existing=True))
+    if edition is None or job is None:
+        raise ValueError("self_assembly_unavailable")
+    rows = await db.scalars(select(models.SelfChapterV3).filter_by(**scope).execution_options(populate_existing=True))
+    return assemble_self_v3(edition, job, accepted, rows.all())

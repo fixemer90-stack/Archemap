@@ -360,3 +360,44 @@ async def test_e29_04_05_parallel(db_session: AsyncSession, mode: str) -> None:
                 plan_version="v1",
                 plan=["core", "mind"],
             )
+
+
+async def test_e29_04_06_snapshot(private_pg: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.astrotype_v2 import synthesis
+
+    env = fresh(private_pg, "frozen")
+    migrate(env)
+    engine = create_async_engine(env["DATABASE_URL"])
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as db:
+        uid, pid = await owner(db)
+        source = snapshot((uid, pid))
+        db.add(source)
+        await db.flush()
+        plan = ["mind", "core"]
+        rid = await AstrotypeV2Repository(db).create_self_candidate(
+            user_id=uid, profile_id=pid, snapshot_id=source.id, request_id=uuid4(), plan_version="v1", plan=plan
+        )
+        await db.commit()
+    plan.reverse()
+    monkeypatch.setattr(synthesis, "DEFAULT_ORBS", {})
+    async with sessions() as db:
+        repo = AstrotypeV2Repository(db)
+        saved = await repo.load_self_edition(user_id=uid, profile_id=pid, edition_id=rid)
+        assert saved and saved.plan == ("mind", "core") and saved.plan_version == "v1"
+        assert saved.narrative_version == "self_v3" and saved.version == 1
+        assert saved.rules_version == "self_signals_v1" and saved.engine_version == "fixture"
+        assert saved.snapshot_id == source.id and saved.source_revision == source.source_revision
+        assert saved.facts == source.facts and saved.chart == source.chart and saved.limitations == ("Moon.house",)
+        assert await repo.load_self_edition(user_id=uuid4(), profile_id=pid, edition_id=rid) is None
+        assert await repo.load_self_edition(user_id=uid, profile_id=uuid4(), edition_id=rid) is None
+        for sql in (
+            "UPDATE self_v3_snapshots SET facts='{}'",
+            "UPDATE self_v3_editions SET plan='[1]'",
+            "DELETE FROM self_v3_snapshots",
+        ):
+            with pytest.raises(IntegrityError, match="immutable_self_v3_history"):
+                async with db.begin_nested():
+                    await db.execute(text(sql))
+        assert await repo.load_self_edition(user_id=uid, profile_id=pid, edition_id=rid) == saved
+    await engine.dispose()

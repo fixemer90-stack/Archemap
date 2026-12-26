@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import TypeVar, cast
+from dataclasses import dataclass
+from typing import Any, TypeVar, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -16,6 +17,24 @@ from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
 
 _V2Model = TypeVar("_V2Model", bound=BaseModel)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredSelfEdition:
+    """Detached, private read model; no live profile, prompt or policy defaults."""
+
+    edition_id: uuid.UUID
+    snapshot_id: uuid.UUID
+    version: int
+    narrative_version: str
+    plan_version: str
+    plan: tuple[str, ...]
+    source_revision: str
+    engine_version: str
+    rules_version: str
+    chart: dict[str, Any]
+    facts: dict[str, Any]
+    limitations: tuple[str, ...]
 
 
 class AstrotypeV2Repository:
@@ -419,3 +438,43 @@ class AstrotypeV2Repository:
             )
         )
         return visible
+
+    async def load_self_edition(
+        self, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
+    ) -> StoredSelfEdition | None:
+        e, s = models.SelfEditionV3, models.SelfSnapshotV3
+        stmt = (
+            select(
+                e.id,
+                e.snapshot_id,
+                e.version,
+                e.narrative_version,
+                e.plan_version,
+                e.plan,
+                s.source_revision,
+                s.engine_version,
+                s.rules_version,
+                s.chart,
+                s.facts,
+                s.limitations,
+            )
+            .join_from(e, s)
+            .where(e.id == edition_id, e.profile_id == profile_id, e.user_id == user_id)
+        )
+        row = (await self.session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return StoredSelfEdition(
+            edition_id=row.id,
+            snapshot_id=row.snapshot_id,
+            version=row.version,
+            narrative_version=row.narrative_version,
+            plan_version=row.plan_version,
+            plan=tuple(row.plan),
+            source_revision=row.source_revision,
+            engine_version=row.engine_version,
+            rules_version=row.rules_version,
+            chart=row.chart,
+            facts=row.facts,
+            limitations=tuple(row.limitations),
+        )

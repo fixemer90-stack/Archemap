@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import event, update
+from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import api_router
@@ -23,6 +23,8 @@ from app.modules.users.models import User
 from tests.integration.test_e29_s04 import owner
 from tests.integration.test_e29_s08 import (
     Sessions,
+    admit,
+    seed,
 )
 from tests.integration.test_e29_s08 import (
     jobs_template as jobs_template,
@@ -182,3 +184,53 @@ async def test_e29_09_06_foreign_links(client: AsyncClient, sessions: Sessions, 
     metadata_only(sql)
     opened = await client.post(base, json={"profile_id": str(pid)})
     assert opened.json()["report_id"] == str(rid)
+
+
+@pytest.mark.parametrize("route", REPORT_ROUTE_ACCESS_CONTRACT[1:], ids=lambda route: route.path)
+async def test_e29_09_06_candidate(
+    route: ReportRouteAccessContract,
+    client: AsyncClient,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    sql: list[str],
+) -> None:
+    args = await seed(sessions)
+    rid = await admit(sessions, args)
+    uid = args["user_id"]
+    async with sessions.begin() as db:
+        await db.execute(update(User).where(User.id == uid).values(is_verified=True))
+        gid = await db.scalar(select(m.SelfJobV3.id).where(m.SelfJobV3.edition_id == rid))
+        assert gid is not None
+    other, _, legacy_id, _ = await legacy(sessions)
+    send = Mock()
+    monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.delay", send)
+
+    async def request(user: UUID | None, report: UUID, job: UUID) -> tuple[int, bytes]:
+        sql.clear()
+        path = "/api" + route.path.format(report_id=report, generation_id=job)
+        response = await client.request(
+            route.method,
+            path,
+            headers={"Cookie": "access_token=" + create_access_token(str(user))[0]} if user else {},
+            json={"scope": "failed_only", "generation_id": str(job)} if route.operation == "regenerate" else None,
+        )
+        send.assert_not_called()
+        metadata_only(sql)
+        return response.status_code, response.content
+
+    assert (await request(None, rid, gid))[0] == 401
+    foreign = await request(other, rid, gid)
+    assert foreign[0] == 404 and foreign == await request(uid, uuid4(), uuid4())
+    if route.operation == "regenerate":
+        assert await request(other, legacy_id, gid) == await request(other, legacy_id, uuid4())
+        assert (await request(other, legacy_id, gid))[0] == 404
+    with monkeypatch.context() as patch:
+        check = AsyncMock(return_value=ReportAccessDecision(False, BASIC_REPORT_TYPE, "locked"))
+        patch.setattr(ReportAccessPolicy, "check", check)
+        assert (await request(uid, rid, gid))[0] == 403
+        check.assert_awaited_once_with(uid, BASIC_REPORT_TYPE)
+    # No publication, projections or retry admission in this slice.
+    assert (await request(uid, rid, gid))[0] == 409
+    async with sessions.begin() as db:
+        await db.execute(update(User).where(User.id == uid).values(is_active=False))
+    assert (await request(uid, rid, gid))[0] == 401

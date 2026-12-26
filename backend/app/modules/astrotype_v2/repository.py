@@ -244,6 +244,19 @@ class AstrotypeV2Repository:
             ),
         )
 
+    async def get_owned_self_edition_id(self, *, report_id: uuid.UUID, user_id: uuid.UUID) -> uuid.UUID | None:
+        """Authorize candidate identity without selecting its plan, source or prose."""
+        edition = models.SelfEditionV3
+        return cast(
+            uuid.UUID | None,
+            await self.session.scalar(
+                select(edition.id)
+                .join(PersonProfile, PersonProfile.id == edition.profile_id)
+                .where(edition.id == report_id, edition.user_id == user_id, PersonProfile.user_id == user_id)
+                .with_for_update(read=True)
+            ),
+        )
+
     async def profile_is_owned(self, *, profile_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         """Return whether the generation target belongs to the authenticated user."""
         owned_id = await self.session.scalar(

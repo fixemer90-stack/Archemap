@@ -45,6 +45,8 @@ class GenerateV2ReportRequest(BaseModel):
 
 class RegenerateV2ReportRequest(BaseModel):
     force: bool = True
+    scope: str | None = None
+    generation_id: UUID | None = None
 
 
 @router.post("/reports", status_code=status.HTTP_202_ACCEPTED)
@@ -95,28 +97,11 @@ async def get_v2_generation_status(
 ) -> dict[str, Any]:
     """Return persisted status for an accepted generation id."""
 
-    job = models.NatalReportGeneration
-    owned = await db.scalar(
-        select(job.generation_id)
-        .join(PersonProfile, PersonProfile.id == job.profile_id)
-        .where(job.generation_id == generation_id, job.user_id == current_user, PersonProfile.user_id == current_user)
-        .where(
-            job.report_id.is_(None)
-            | select(models.NatalReport.id)
-            .join(models.NatalChart, models.NatalChart.id == models.NatalReport.chart_id)
-            .where(
-                models.NatalReport.id == job.report_id,
-                models.NatalChart.user_id == current_user,
-                models.NatalChart.profile_id == job.profile_id,
-            )
-            .exists()
-        )
-        .with_for_update(read=True)
-    )
-    if owned is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
+    edition_id = await _owned_generation_edition(db=db, generation_id=generation_id, current_user=current_user)
     await _require_basic_report_access(db=db, user_id=current_user)
     repository = AstrotypeV2Repository(db)
+    if edition_id is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Generation not available")
     generation = await repository.get_generation_for_user(generation_id=generation_id, user_id=current_user)
     if generation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
@@ -315,6 +300,7 @@ async def regenerate_v2_report(
     repository = AstrotypeV2Repository(db)
     report = await _load_basic_report_for_user(
         repository=repository,
+        retry=body,
         db=db,
         report_id=report_id,
         user_id=current_user,
@@ -405,18 +391,58 @@ async def _enqueue_persisted_v2_generation(
     return EnqueuedGenerationResponse(payload=payload)
 
 
+async def _owned_generation_edition(*, db: AsyncSession, generation_id: UUID, current_user: UUID) -> UUID | None:
+    """Return the V3 edition ID, or None for an owned legacy job. Never load diagnostics."""
+    job = models.NatalReportGeneration
+    owned = await db.scalar(
+        select(job.generation_id)
+        .join(PersonProfile, PersonProfile.id == job.profile_id)
+        .where(job.generation_id == generation_id, job.user_id == current_user, PersonProfile.user_id == current_user)
+        .where(
+            job.report_id.is_(None)
+            | select(models.NatalReport.id)
+            .join(models.NatalChart, models.NatalChart.id == models.NatalReport.chart_id)
+            .where(
+                models.NatalReport.id == job.report_id,
+                models.NatalChart.user_id == current_user,
+                models.NatalChart.profile_id == job.profile_id,
+            )
+            .exists()
+        )
+        .with_for_update(read=True)
+    )
+    if owned is not None:
+        return None
+    candidate = models.SelfJobV3
+    edition_id = await db.scalar(
+        select(candidate.edition_id)
+        .join(PersonProfile, PersonProfile.id == candidate.profile_id)
+        .where(candidate.id == generation_id, candidate.user_id == current_user, PersonProfile.user_id == current_user)
+        .with_for_update(read=True)
+    )
+    if edition_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
+    return edition_id
+
+
 async def _load_basic_report_for_user(
     *,
     repository: AstrotypeV2Repository,
     db: AsyncSession,
     report_id: UUID,
     user_id: UUID,
+    retry: RegenerateV2ReportRequest | None = None,
 ) -> models.NatalReport:
     chart_id = await repository.get_owned_report_chart_id(report_id=report_id, user_id=user_id)
-    if chart_id is None:
+    if chart_id is None and await repository.get_owned_self_edition_id(report_id=report_id, user_id=user_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
 
+    if retry is not None and retry.generation_id is not None:
+        await _owned_generation_edition(db=db, generation_id=retry.generation_id, current_user=user_id)
     await _require_basic_report_access(db=db, user_id=user_id)
+    # Never interpret a versioned command or a private edition as a legacy force request.
+    if chart_id is None or (retry is not None and retry.model_fields_set & {"scope", "generation_id"}):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report operation not available")
     report = await repository.get_report(report_id)
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")

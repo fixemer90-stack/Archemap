@@ -66,6 +66,7 @@ async def test_basic_report_checks_ownership_before_loading_payload() -> None:
 async def test_foreign_basic_report_is_404_without_payload_read() -> None:
     repository = AsyncMock()
     repository.get_owned_report_chart_id.return_value = None
+    repository.get_owned_self_edition_id.return_value = None
 
     with pytest.raises(HTTPException) as missing:
         await _load_basic_report_for_user(

@@ -234,14 +234,22 @@ class AstrotypeV2Repository:
             await self.session.scalar(
                 select(models.NatalReport.chart_id)
                 .join(models.NatalChart, models.NatalReport.chart_id == models.NatalChart.id)
-                .where(models.NatalReport.id == report_id, models.NatalChart.user_id == user_id)
+                .join(PersonProfile, PersonProfile.id == models.NatalChart.profile_id)
+                .where(
+                    models.NatalReport.id == report_id,
+                    models.NatalChart.user_id == user_id,
+                    PersonProfile.user_id == user_id,
+                )
+                .with_for_update(read=True)
             ),
         )
 
     async def profile_is_owned(self, *, profile_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         """Return whether the generation target belongs to the authenticated user."""
         owned_id = await self.session.scalar(
-            select(PersonProfile.id).where(PersonProfile.id == profile_id, PersonProfile.user_id == user_id)
+            select(PersonProfile.id)
+            .where(PersonProfile.id == profile_id, PersonProfile.user_id == user_id)
+            .with_for_update(read=True)
         )
         return owned_id is not None
 
@@ -263,7 +271,7 @@ class AstrotypeV2Repository:
         return result.scalar_one_or_none()
 
     async def get_report_for_generation(
-        self, *, generation_id: uuid.UUID, user_id: uuid.UUID
+        self, *, generation_id: uuid.UUID, user_id: uuid.UUID, profile_id: uuid.UUID
     ) -> models.NatalReport | None:
         """Return the report created by one generation id, only when owned by the user."""
         result = await self.session.execute(
@@ -271,6 +279,7 @@ class AstrotypeV2Repository:
             .join(models.NatalChart, models.NatalReport.chart_id == models.NatalChart.id)
             .where(
                 models.NatalReport.generation_id == generation_id,
+                models.NatalChart.profile_id == profile_id,
                 models.NatalChart.user_id == user_id,
             )
         )
@@ -327,7 +336,10 @@ class AstrotypeV2Repository:
         result = await self.session.execute(
             select(models.NatalReport)
             .join(ProfileActiveNatalReport, ProfileActiveNatalReport.report_id == models.NatalReport.id)
+            .join(models.NatalChart, models.NatalChart.id == models.NatalReport.chart_id)
             .where(
+                models.NatalChart.user_id == user_id,
+                models.NatalChart.profile_id == profile_id,
                 ProfileActiveNatalReport.profile_id == profile_id,
                 ProfileActiveNatalReport.user_id == user_id,
             )

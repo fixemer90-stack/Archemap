@@ -18,6 +18,7 @@ from app.dependencies import get_db
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE, REPORT_ROUTE_ACCESS_CONTRACT, ReportRouteAccessContract
 from app.modules.authorization.report_access import ReportAccessDecision, ReportAccessPolicy
+from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
 from app.modules.users.models import User
 from tests.integration.test_e29_s04 import owner
 from tests.integration.test_e29_s08 import (
@@ -157,3 +158,27 @@ async def test_e29_09_06_access(
     async with sessions.begin() as db:
         await db.execute(update(User).where(User.id == uid).values(is_verified=False))
     assert (await request(token))[0] == 403
+    async with sessions.begin() as db:
+        await db.execute(update(User).where(User.id == uid).values(is_verified=True))
+        await db.execute(update(PersonProfile).where(PersonProfile.id == pid).values(user_id=other))
+    assert await request(token) == foreign
+
+
+async def test_e29_09_06_foreign_links(client: AsyncClient, sessions: Sessions, sql: list[str]) -> None:
+    uid, pid, rid, gid = await legacy(sessions)
+    _, _, foreign, _ = await legacy(sessions)
+    async with sessions.begin() as db:
+        db.add(ProfileActiveNatalReport(user_id=uid, profile_id=pid, report_id=foreign))
+        await db.execute(
+            update(m.NatalReportGeneration)
+            .where(m.NatalReportGeneration.generation_id == gid)
+            .values(report_id=foreign)
+        )
+    client.cookies.set("access_token", create_access_token(str(uid))[0])
+    base = "/api/v1/astrotype-v2/reports"
+    sql.clear()
+    status = await client.get(f"{base}/generations/{gid}")
+    assert status.status_code == 404
+    metadata_only(sql)
+    opened = await client.post(base, json={"profile_id": str(pid)})
+    assert opened.json()["report_id"] == str(rid)

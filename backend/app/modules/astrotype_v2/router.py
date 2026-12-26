@@ -100,6 +100,17 @@ async def get_v2_generation_status(
         select(job.generation_id)
         .join(PersonProfile, PersonProfile.id == job.profile_id)
         .where(job.generation_id == generation_id, job.user_id == current_user, PersonProfile.user_id == current_user)
+        .where(
+            job.report_id.is_(None)
+            | select(models.NatalReport.id)
+            .join(models.NatalChart, models.NatalChart.id == models.NatalReport.chart_id)
+            .where(
+                models.NatalReport.id == job.report_id,
+                models.NatalChart.user_id == current_user,
+                models.NatalChart.profile_id == job.profile_id,
+            )
+            .exists()
+        )
         .with_for_update(read=True)
     )
     if owned is None:
@@ -110,7 +121,9 @@ async def get_v2_generation_status(
     if generation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
     if generation.report_id is None:
-        report = await repository.get_report_for_generation(generation_id=generation_id, user_id=current_user)
+        report = await repository.get_report_for_generation(
+            generation_id=generation_id, user_id=current_user, profile_id=generation.profile_id
+        )
     else:
         report = await repository.get_report_for_user(
             report_id=generation.report_id, user_id=current_user, profile_id=generation.profile_id

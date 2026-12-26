@@ -1,0 +1,267 @@
+"""Short database transactions for Self V3. No provider I/O inside a transaction."""
+
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
+from app.modules.astrotype_v2.models import SelfChapterV3, SelfSnapshotV3, SelfSynthesisV3
+from app.modules.astrotype_v2.models import SelfEditionV3 as Edition
+from app.modules.astrotype_v2.models import SelfJobV3 as Job
+from app.modules.astrotype_v2.outline import accepts_self_core
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+from app.modules.astrotype_v2.segment_inputs import self_packet
+
+
+async def _lock(db: AsyncSession, eid: UUID) -> Edition | None:
+    ed: Edition | None = await db.scalar(select(Edition).where(Edition.id == eid).with_for_update(key_share=True))
+    return ed
+
+
+async def _now(db: AsyncSession) -> datetime:
+    value: datetime = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+    return value
+
+
+async def _history(db: AsyncSession, eid: UUID) -> list[Attempt]:
+    return list(await db.scalars(select(Attempt).where(Attempt.edition_id == eid).order_by(Attempt.number)))
+
+
+async def _owned(db: AsyncSession, ed: Edition, key: str, token: UUID) -> Attempt | None:
+    row = await db.scalar(
+        select(Attempt)
+        .where(
+            Attempt.edition_id == ed.id,
+            Attempt.chapter_key == key,
+            Attempt.lease_token == token,
+            Attempt.status == "running",
+        )
+        .with_for_update()
+    )
+    if row and row.lease_until and row.lease_until > await _now(db):
+        return row
+    return None
+
+
+async def _request(db: AsyncSession, ed: Edition, key: str) -> ll.SelfRequest:
+    repo = AstrotypeV2Repository(db)
+    if key:
+        accepted = await repo.load_self_synthesis(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
+        if not accepted:
+            raise ValueError("missing_synthesis")
+        return ll.self_request(accepted, key)
+    source = await repo.load_self_edition(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
+    if not source:
+        raise ValueError("missing_self_edition")
+    first = (await _history(db, ed.id))[0]
+    packet = self_packet(
+        source.snapshot_id,
+        source.facts,
+        source.limitations,
+        scope=(first.usage or {})["scope"],
+        proof_snapshot=source.chart,
+    )
+    return ll.self_request(packet)
+
+
+def _recover(job: Job, history: list[Attempt], now: datetime) -> None:
+    for row in history:
+        if row.status == "running" and (not row.lease_until or row.lease_until <= now):
+            row.status = "unknown" if row.intent_at else "cancelled"
+            row.error_code = "outcome_unknown" if row.intent_at else "lease_expired"
+            _blocked(job, history, row.chapter_key, now)
+
+
+def exhaustion(history: list[Attempt], key: str, *, calls: int, attempts: int) -> str | None:
+    sent = [row.chapter_key for row in history if row.intent_at is not None]
+    if len(sent) >= calls:
+        return "calls_exhausted"
+    if sent.count(key) >= attempts:
+        return "attempts_exhausted"
+    return None
+
+
+async def _job(db: AsyncSession, eid: UUID) -> Job:
+    job: Job | None = await db.scalar(select(Job).where(Job.edition_id == eid).with_for_update(key_share=True))
+    if not job:
+        raise ValueError("missing_self_job")
+    if job.policy["prompt"] != "self_chapter_v3_free":
+        raise ValueError("incompatible_prompt")
+    return job
+
+
+def _blocked(job: Job, history: list[Attempt], key: str, now: datetime) -> bool:
+    if job.stop_reason:
+        return True
+    if now >= job.deadline:
+        job.stop_reason = "deadline_exhausted"
+    else:
+        job.stop_reason = exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"])
+    return bool(job.stop_reason)
+
+
+class Jobs:
+    def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
+        self.factory = factory
+
+    async def claim(self, eid: UUID, key: str, *, retry_after: UUID | None = None) -> UUID | None:
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed or (key and key not in ed.plan):
+                return None
+            if bool(key) != bool(await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))):
+                return None
+            history = await _history(db, eid)
+            job = await _job(db, eid)
+            _recover(job, history, await _now(db))
+            same = [a for a in history if a.chapter_key == key]
+            if any(a.status not in ("failed", "cancelled") for a in same):
+                return None
+            # A retry authorizes only the last confirmed rejection, never its successor.
+            rejected = [a for a in same if a.status == "failed"]
+            if rejected:
+                if retry_after is None or rejected[-1].lease_token != retry_after:
+                    return None
+            elif retry_after is not None:
+                return None
+            now = await _now(db)
+            if _blocked(job, history, key, now):
+                return None
+            if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
+                return None
+            if not key:
+                facts = await db.scalar(select(SelfSnapshotV3.facts).where(SelfSnapshotV3.id == ed.snapshot_id))
+                if not facts or not accepts_self_core(facts):
+                    job.stop_reason = "birth_time_insufficient_core"
+                    return None
+            token = uuid4()
+            db.add(
+                Attempt(
+                    id=uuid4(),
+                    edition_id=eid,
+                    user_id=ed.user_id,
+                    profile_id=ed.profile_id,
+                    stage="chapter" if key else "synthesis",
+                    chapter_key=key,
+                    number=len(same) + 1,
+                    status="running",
+                    lease_token=token,
+                    usage=None if key else {"scope": secrets.token_hex(8)},
+                    lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
+                )
+            )
+            return token
+
+    async def intent(self, eid: UUID, key: str, token: UUID) -> ll.SelfRequest | None:
+        async with self.factory.begin() as db:
+            await db.execute(text("SET LOCAL synchronous_commit = on"))
+            ed = await _lock(db, eid)
+            if not ed:
+                return None
+            row = await _owned(db, ed, key, token)
+            if not row or row.intent_at:
+                return None
+            request = await _request(db, ed, key)
+            now = await _now(db)
+            if not row.lease_until or row.lease_until <= now:
+                return None
+            job = await _job(db, eid)
+            history = await _history(db, eid)
+            now = await _now(db)
+            if request.input_bytes > job.policy["input_bytes"]:
+                job.stop_reason = "self_context_exceeded"
+            if _blocked(job, history, key, now) or row.lease_until <= now:
+                row.status = "cancelled"
+                return None
+            row.intent_at = now
+            return request
+
+    async def fail(self, eid: UUID, key: str, token: UUID, *, unknown: bool, code: str) -> bool:
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed:
+                return False
+            row = await _owned(db, ed, key, token)
+            if not row or not row.intent_at:
+                return False
+            row.status = "unknown" if unknown else "failed"
+            row.error_code = "outcome_unknown" if unknown else code
+            job = await _job(db, eid)
+            _blocked(job, await _history(db, eid), key, await _now(db))
+            return True
+
+    async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed:
+                return False
+            row = await _owned(db, ed, key, token)
+            if not row or not row.intent_at:
+                return False
+            row.status = "succeeded"
+            await db.flush()
+            if isinstance(result, ll.AcceptedSelf):
+                if key or result.packet != (await _request(db, ed, key)).source:
+                    raise ValueError("wrong_self_source")
+                await AstrotypeV2Repository(db).save_self_synthesis(
+                    user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid, attempt_id=row.id, accepted=result
+                )
+            else:
+                if not key or result.key != key:
+                    raise ValueError("wrong_self_chapter")
+                job = await _job(db, eid)
+                db.add(
+                    SelfChapterV3(
+                        user_id=ed.user_id,
+                        profile_id=ed.profile_id,
+                        edition_id=eid,
+                        attempt_id=row.id,
+                        stage="chapter",
+                        chapter_key=key,
+                        body=result.body,
+                        provenance={
+                            "snapshot": str(ed.snapshot_id),
+                            "plan": ed.plan_version,
+                            "prompt": job.policy["prompt"],
+                            "model": job.policy["model"],
+                        },
+                    )
+                )
+            await db.flush()
+            if not row.lease_until or row.lease_until <= await _now(db):
+                await db.rollback()
+                return False
+            return True
+
+    async def prepare(
+        self, eid: UUID, *, prompt: str | None = None, snapshot_id: UUID | None = None
+    ) -> tuple[dict[str, Any], tuple[str, ...]]:
+        """Return only work whose predecessors are durably accepted, never in-memory output."""
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed:
+                raise ValueError("missing_self_edition")
+            job = await _job(db, eid)
+            policy = dict(job.policy)
+            if (prompt is not None and prompt != policy["prompt"]) or (
+                snapshot_id is not None and snapshot_id != ed.snapshot_id
+            ):
+                raise ValueError("incompatible_self_retry")
+            history = await _history(db, eid)
+            _recover(job, history, await _now(db))
+            if job.stop_reason:
+                return policy, ()
+            accepted = await AstrotypeV2Repository(db).load_self_synthesis(
+                user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid
+            )
+            done = set(await db.scalars(select(SelfChapterV3.chapter_key).where(SelfChapterV3.edition_id == eid)))
+            frozen = {a.chapter_key for a in history if a.status in ("running", "unknown", "pending")}
+            keys = accepted.plan.keys if accepted else ("",)
+            return policy, tuple(k for k in keys if k not in done and k not in frozen)

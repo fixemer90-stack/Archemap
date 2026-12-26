@@ -2,20 +2,45 @@
 
 from __future__ import annotations
 
+import json
 import uuid
-from collections.abc import Sequence
-from typing import TypeVar, cast
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, TypeVar, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import BaseModel
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
+from app.modules.astrotype_v2.outline import SELF_V3, restore_self_outline
 from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
+from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
+from app.modules.users.models import User
 
 _V2Model = TypeVar("_V2Model", bound=BaseModel)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredSelfEdition:
+    """Detached, private read model; no live profile, prompt or policy defaults."""
+
+    edition_id: uuid.UUID
+    snapshot_id: uuid.UUID
+    version: int
+    narrative_version: str
+    plan_version: str
+    plan: tuple[str, ...]
+    source_revision: str
+    engine_version: str
+    rules_version: str
+    chart: dict[str, Any]
+    facts: dict[str, Any]
+    limitations: tuple[str, ...]
 
 
 class AstrotypeV2Repository:
@@ -275,7 +300,7 @@ class AstrotypeV2Repository:
     async def get_latest_report_for_profile(
         self, *, profile_id: uuid.UUID, user_id: uuid.UUID
     ) -> models.NatalReport | None:
-        """Return active report, with legacy latest-report fallback."""
+        """Prefer the active publication, then a completed V2, then legacy progress."""
         active_report = await self.get_active_report_for_profile(profile_id=profile_id, user_id=user_id)
         if active_report is not None:
             return active_report
@@ -286,7 +311,11 @@ class AstrotypeV2Repository:
                 models.NatalChart.profile_id == profile_id,
                 models.NatalChart.user_id == user_id,
             )
-            .order_by(models.NatalReport.version.desc(), models.NatalReport.created_at.desc())
+            .order_by(
+                models.NatalReport.status.in_(("complete", "ready")).desc(),
+                models.NatalReport.version.desc(),
+                models.NatalReport.created_at.desc(),
+            )
             .limit(1)
         )
         return result.scalar_one_or_none()
@@ -342,3 +371,334 @@ class AstrotypeV2Repository:
             .limit(1)
         )
         return result.scalar_one_or_none()
+
+    async def admit_self_job(
+        self,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        snapshot_id: uuid.UUID,
+        request_id: uuid.UUID,
+        policy: dict[str, Any],
+        quota: int,
+    ) -> uuid.UUID:
+        """Reserve one owner allowance and enqueue atomically in the caller's transaction."""
+        numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
+        labels = {"prompt", "model"}
+        policy = dict(policy)
+        if (
+            policy.keys() != numbers | labels
+            or any(type(policy[k]) is not int or policy[k] <= 0 for k in numbers)
+            or any(not isinstance(policy[k], str) or not policy[k].strip() for k in labels)
+        ):
+            raise ValueError("invalid_policy")
+        # Serialize across profiles, without upgrading any FK KEY SHARE locks.
+        owner = await self.session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+        if owner is None:
+            raise ValueError("profile_owner_mismatch")
+        debit, job, edition = models.SelfQuotaDebitV3, models.SelfJobV3, models.SelfEditionV3
+        existing = await self.session.scalar(
+            select(debit.edition_id).where(debit.user_id == user_id, debit.request_id == request_id)
+        )
+        plan = [topic.key for topic in SELF_V3]
+        if existing is not None:
+            saved = await self.session.scalar(
+                select(job.policy)
+                .join(edition, edition.id == job.edition_id)
+                .where(
+                    job.edition_id == existing,
+                    job.user_id == user_id,
+                    job.profile_id == profile_id,
+                    edition.snapshot_id == snapshot_id,
+                    edition.request_id == request_id,
+                    edition.plan_version == "self_v3",
+                    edition.plan == plan,
+                )
+            )
+            if saved != policy:
+                raise ValueError("request_conflict")
+            return existing
+        used = await self.session.scalar(select(func.count()).select_from(debit).where(debit.user_id == user_id))
+        if type(quota) is not int or (used or 0) >= quota:
+            raise ValueError("quota_exhausted")
+        edition_id = await self.create_self_candidate(
+            user_id=user_id,
+            profile_id=profile_id,
+            snapshot_id=snapshot_id,
+            request_id=request_id,
+            plan_version="self_v3",
+            plan=plan,
+        )
+        self.session.add(debit(user_id=user_id, request_id=request_id, edition_id=edition_id))
+        await self.session.flush()
+        self.session.add(
+            job(
+                user_id=user_id,
+                profile_id=profile_id,
+                edition_id=edition_id,
+                policy=policy,
+                deadline=func.clock_timestamp() + timedelta(seconds=policy["seconds"]),
+            )
+        )
+        await self.session.flush()
+        return edition_id
+
+    async def claim_self_dispatch(self, *, lease_seconds: int = 30) -> tuple[uuid.UUID, uuid.UUID] | None:
+        """Lease one pending outbox entry. Commit before contacting the broker."""
+        if lease_seconds <= 0:
+            raise ValueError("invalid_dispatch_lease")
+        job = models.SelfJobV3
+        pending = await self.session.scalar(
+            select(job)
+            .where(
+                job.stop_reason.is_(None),
+                job.dispatched_at.is_(None),
+                job.dispatch_until.is_(None) | (job.dispatch_until <= func.clock_timestamp()),
+            )
+            .order_by(job.updated_at, job.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        if pending is None:
+            return None
+        token = uuid.uuid4()
+        pending.dispatch_token = token
+        pending.dispatch_until = func.clock_timestamp() + timedelta(seconds=lease_seconds)
+        await self.session.flush()
+        return pending.edition_id, token
+
+    async def ack_self_dispatch(self, edition_id: uuid.UUID, token: uuid.UUID) -> bool:
+        """Acknowledge broker acceptance only for this delivery, not a later retry."""
+        job = models.SelfJobV3
+        result = await self.session.scalar(
+            update(job)
+            .where(
+                job.edition_id == edition_id, job.dispatch_token == token, job.dispatch_until > func.clock_timestamp()
+            )
+            .values(dispatch_token=None, dispatch_until=None, dispatched_at=func.clock_timestamp())
+            .returning(job.id)
+            .execution_options(synchronize_session=False)
+        )
+        return result is not None
+
+    async def requeue_self_job(self, edition_id: uuid.UUID, *, token: uuid.UUID | None = None) -> bool:
+        """Worker retries invalidate even an in-flight ack. Broker failures must pass their token."""
+        job = models.SelfJobV3
+        stmt = update(job).where(job.edition_id == edition_id, job.stop_reason.is_(None))
+        if token is not None:
+            stmt = stmt.where(job.dispatch_token == token)
+        result = await self.session.scalar(
+            stmt.values(dispatch_token=None, dispatch_until=None, dispatched_at=None)
+            .returning(job.id)
+            .execution_options(synchronize_session=False)
+        )
+        return result is not None
+
+    async def dispatch_self_job(
+        self, send: Callable[[uuid.UUID], Awaitable[None]], *, lease_seconds: int = 30
+    ) -> uuid.UUID | None:
+        """Use a fresh session. Delivery is at least once; worker claims fence duplicate messages."""
+        async with self.session.begin():
+            claim = await self.claim_self_dispatch(lease_seconds=lease_seconds)
+        if claim is None:
+            return None
+        edition_id, token = claim
+        try:
+            await send(edition_id)
+        except Exception:
+            async with self.session.begin():
+                await self.requeue_self_job(edition_id, token=token)
+            raise
+        async with self.session.begin():
+            await self.ack_self_dispatch(edition_id, token)
+        return edition_id
+
+    async def create_self_candidate(
+        self,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        snapshot_id: uuid.UUID,
+        request_id: uuid.UUID,
+        plan_version: str,
+        plan: list[str],
+    ) -> uuid.UUID:
+        """Serialize creation per owned profile. No insert into either visible report path."""
+        # FK checks for freshly flushed snapshots already hold KEY SHARE on this row.
+        # NO KEY UPDATE serializes creators without deadlocking their FK locks.
+        profile = await self.session.scalar(
+            select(PersonProfile.id)
+            .where(PersonProfile.id == profile_id, PersonProfile.user_id == user_id)
+            .with_for_update(key_share=True)
+        )
+        if profile is None:
+            raise ValueError("profile_owner_mismatch")
+        edition = models.SelfEditionV3
+        existing = (
+            await self.session.execute(
+                select(edition.id, edition.snapshot_id, edition.plan_version, edition.plan).where(
+                    edition.profile_id == profile_id, edition.user_id == user_id, edition.request_id == request_id
+                )
+            )
+        ).one_or_none()
+        if existing is not None:
+            if (existing.snapshot_id, existing.plan_version, existing.plan) != (snapshot_id, plan_version, plan):
+                raise ValueError("request_conflict")
+            return cast(uuid.UUID, existing.id)
+        snapshot = models.SelfSnapshotV3
+        source = await self.session.scalar(
+            select(snapshot)
+            .where(snapshot.id == snapshot_id, snapshot.user_id == user_id, snapshot.profile_id == profile_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if source is None:
+            raise ValueError("snapshot_owner_mismatch")
+        latest = await self.session.scalar(select(func.max(edition.version)).where(edition.profile_id == profile_id))
+        row = edition.from_snapshot(
+            source,
+            user_id=user_id,
+            profile_id=profile_id,
+            request_id=request_id,
+            version=(latest or 0) + 1,
+            plan_version=plan_version,
+            plan=plan,
+        )
+        self.session.add(row)
+        await self.session.flush()
+        return row.id
+
+    async def get_self_publication(self, *, user_id: uuid.UUID, profile_id: uuid.UUID) -> uuid.UUID | None:
+        """Resolve an explicit V3 publication or the previous V2 choice; never a V3 candidate."""
+        pointer = models.SelfActiveV3
+        active = await self.session.scalar(
+            select(pointer.edition_id).where(pointer.user_id == user_id, pointer.profile_id == profile_id)
+        )
+        if active is not None:
+            return active
+        old = await self.get_latest_report_for_profile(user_id=user_id, profile_id=profile_id)
+        if old is None or old.status not in {"complete", "ready"}:
+            return None
+        visible: uuid.UUID | None = await self.session.scalar(
+            select(models.NatalReport.id)
+            .join(models.NatalChart)
+            .join(PersonProfile, PersonProfile.id == models.NatalChart.profile_id)
+            .where(
+                models.NatalReport.id == old.id,
+                models.NatalChart.user_id == user_id,
+                PersonProfile.user_id == user_id,
+                PersonProfile.id == profile_id,
+            )
+        )
+        return visible
+
+    async def load_self_edition(
+        self, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
+    ) -> StoredSelfEdition | None:
+        e, s = models.SelfEditionV3, models.SelfSnapshotV3
+        stmt = (
+            select(
+                e.id,
+                e.snapshot_id,
+                e.version,
+                e.narrative_version,
+                e.plan_version,
+                e.plan,
+                s.source_revision,
+                s.engine_version,
+                s.rules_version,
+                s.chart,
+                s.facts,
+                s.limitations,
+            )
+            .join_from(e, s)
+            .where(e.id == edition_id, e.profile_id == profile_id, e.user_id == user_id)
+        )
+        row = (await self.session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return StoredSelfEdition(
+            edition_id=row.id,
+            snapshot_id=row.snapshot_id,
+            version=row.version,
+            narrative_version=row.narrative_version,
+            plan_version=row.plan_version,
+            plan=tuple(row.plan),
+            source_revision=row.source_revision,
+            engine_version=row.engine_version,
+            rules_version=row.rules_version,
+            chart=row.chart,
+            facts=row.facts,
+            limitations=tuple(row.limitations),
+        )
+
+    async def save_self_synthesis(
+        self,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        edition_id: uuid.UUID,
+        attempt_id: uuid.UUID,
+        accepted: AcceptedSelf,
+    ) -> None:
+        edition = await self.load_self_edition(user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+        if edition is None:
+            raise ValueError("missing_self_edition")
+        packet = self_packet(
+            edition.snapshot_id,
+            edition.facts,
+            edition.limitations,
+            scope=accepted.packet.scope,
+            proof_snapshot=edition.chart,
+        )
+        validated = accept_self(packet, json.loads(accepted.synthesis_json))
+        if accepted != validated or (edition.plan_version, edition.plan) != (
+            validated.plan.version,
+            validated.plan.keys,
+        ):
+            raise ValueError("self_synthesis_mismatch")
+        self.session.add(
+            models.SelfSynthesisV3(
+                user_id=user_id,
+                profile_id=profile_id,
+                edition_id=edition_id,
+                attempt_id=attempt_id,
+                stage="synthesis",
+                chapter_key="",
+                scope=packet.scope,
+                synthesis=json.loads(validated.synthesis_json),
+                outline=json.loads(validated.plan.freeze()),
+                references_map=packet.refs,
+            )
+        )
+        await self.session.flush()
+
+    async def load_self_synthesis(
+        self, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
+    ) -> AcceptedSelf | None:
+        table = models.SelfSynthesisV3
+        row = (
+            await self.session.execute(
+                select(table.scope, table.synthesis, table.outline, table.references_map).where(
+                    table.edition_id == edition_id, table.profile_id == profile_id, table.user_id == user_id
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        edition = await self.load_self_edition(user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+        if edition is None:
+            return None
+        packet = self_packet(
+            edition.snapshot_id, edition.facts, edition.limitations, scope=row.scope, proof_snapshot=edition.chart
+        )
+        plan = restore_self_outline(json.dumps(row.outline).encode())
+        accepted = accept_self(packet, row.synthesis)
+        if (
+            packet.refs != row.references_map
+            or plan != accepted.plan
+            or (edition.plan_version, edition.plan) != (plan.version, plan.keys)
+        ):
+            raise ValueError("self_synthesis_mismatch")
+        return AcceptedSelf(packet, accepted.synthesis_json, plan)

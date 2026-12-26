@@ -40,7 +40,8 @@ async def tarot_session() -> AsyncIterator[AsyncSession]:
                     text("SELECT current_database(), inet_server_addr(), version_num FROM alembic_version")
                 )
             ).one()
-            assert row == (parsed.database, None, "e27s080001")
+            expected = "e27s080001" if os.environ.get("E27_MIGRATION_REHEARSAL") else "e29s080001"
+            assert row == (parsed.database, None, expected)
             yield session
     finally:
         await engine.dispose()

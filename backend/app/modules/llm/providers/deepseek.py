@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 import httpx
@@ -42,17 +43,30 @@ class DeepSeekProvider:
         narrative_input: NarrativeInput,
         schema: type[StructuredSchemaT],
     ) -> StructuredSchemaT:
+        return await self.send_messages(
+            messages=[
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": narrative_input.model_dump_json(indent=2)},
+            ],
+            schema=schema,
+            narrative_input=narrative_input,
+        )
+
+    async def send_messages(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        schema: type[StructuredSchemaT],
+        narrative_input: NarrativeInput | None = None,
+        decode: Callable[[object], StructuredSchemaT] | None = None,
+    ) -> StructuredSchemaT:
         request_payload = {
             "model": self.model_name,
             "response_format": {"type": "json_object"},
             "max_tokens": 32000,
             "thinking": {"type": "disabled"},
-            "messages": [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": narrative_input.model_dump_json(indent=2)},
-            ],
+            "messages": messages,
         }
-
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
@@ -89,9 +103,20 @@ class DeepSeekProvider:
                             code="llm_provider_unavailable",
                         ) from exc
                 else:
-                    response_payload = response.json()
+                    try:
+                        response_payload = response.json()
+                    except (ValueError, RecursionError):
+                        if decode is None:
+                            raise
+                        response_payload = None
+                    if decode is not None and not isinstance(response_payload, dict):
+                        return decode(None)
                     tracking.response(response_payload)
-                    parsed = self._parse_response(response_payload, schema, narrative_input)
+                    parsed = (
+                        decode(response_payload)
+                        if decode
+                        else self._parse_response(response_payload, schema, narrative_input)
+                    )
                     tracking.accepted = True
                     return parsed
             await asyncio.sleep(min(2**attempt, 5))
@@ -109,7 +134,7 @@ class DeepSeekProvider:
     ) -> StructuredSchemaT:
         is_self_segment = schema.__name__ == "ReportSegmentOutputV2"
         if (
-            is_self_segment
+            (is_self_segment or schema.__name__ in {"SelfSynthesis", "SelfChapter"})
             and isinstance(response_payload, dict)
             and _first_choice_value(response_payload, "finish_reason") == "length"
         ):

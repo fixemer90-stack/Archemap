@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from dataclasses import replace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+import respx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import segment_inputs as si
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+from app.modules.llm.providers.deepseek import DeepSeekProvider
+from tests.integration.test_e29_s04 import fresh, migrate, owner, snapshot
+from tests.integration.test_e29_s04 import private_pg as private_pg
+from tests.unit.test_astrotype_v2.test_e29_s06 import facts, synthesis
+from workers.tasks import astrotype_v2 as worker
+
+POLICY = dict(
+    seconds=300,
+    calls=30,
+    parallel=2,
+    lease=60,
+    prompt="self_chapter_v3_free",
+    model="mock",
+    input_bytes=100000,
+    attempts=3,
+)
+URL = "https://api.deepseek.com/chat/completions"
+Factory = async_sessionmaker[AsyncSession]
+
+
+def provider() -> DeepSeekProvider:
+    return DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=5, max_retries=0)
+
+
+@pytest.mark.parametrize(("model", "retries"), [("different", 0), ("mock", 1)])
+async def test_e29_08_09_provider_before_intent(model: str, retries: int) -> None:
+    jobs = AsyncMock()
+    jobs.prepare.return_value = POLICY, ("",)
+    client = provider()
+    client.model_name, client.max_retries = model, retries
+    with pytest.raises(ValueError, match="self_provider_policy"):
+        await worker.run_self_job(uuid4(), jobs, client)
+    jobs.claim.assert_not_awaited()
+    jobs.intent.assert_not_awaited()
+
+
+@pytest.mark.parametrize("lost_response", [True, False])
+async def test_e29_08_09_stop_after_failed_synthesis(lost_response: bool) -> None:
+    eid, token = uuid4(), uuid4()
+    jobs = AsyncMock()
+    jobs.prepare.return_value = POLICY, ("",)
+    jobs.claim.return_value = token
+    jobs.intent.return_value = ll.self_request(si.self_packet(uuid4(), facts(), ()))
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL)
+        if lost_response:
+            route.mock(side_effect=httpx.ReadTimeout("sensitive"))
+        else:
+            route.respond(200, json={"choices": []})
+        await worker.run_self_job(eid, jobs, provider())
+        assert route.call_count == 1
+    jobs.prepare.assert_awaited_once_with(eid)
+    jobs.fail.assert_awaited_once_with(
+        eid, "", token, unknown=lost_response, code="llm_timeout" if lost_response else "llm_invalid_response"
+    )
+    jobs.finish.assert_not_awaited()
+
+
+@pytest.fixture(scope="module")
+def worker_url(private_pg: dict[str, str]) -> str:
+    env = fresh(private_pg, "worker")
+    migrate(env, "head")
+    return env["DATABASE_URL"]
+
+
+@pytest.fixture
+async def factory(worker_url: str) -> AsyncIterator[Factory]:
+    engine = create_async_engine(worker_url)
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+async def seed(factory: Factory) -> tuple[UUID, ll.AcceptedSelf]:
+    async with factory.begin() as db:
+        uid, pid = await owner(db)
+        source = snapshot((uid, pid))
+        source.facts = facts()
+        db.add(source)
+        await db.flush()
+        packet = si.self_packet(source.id, source.facts, tuple(source.limitations))
+        eid = await AstrotypeV2Repository(db).admit_self_job(
+            user_id=uid, profile_id=pid, snapshot_id=source.id, request_id=uuid4(), policy=POLICY.copy(), quota=3
+        )
+    return eid, ll.accept_self(packet, synthesis(packet))
+
+
+def key_of(request: httpx.Request) -> str:
+    payload = json.loads(request.content)
+    assert payload["model"] == "mock"
+    return str(json.loads(payload["messages"][1]["content"]).get("key", ""))
+
+
+def reply(request: httpx.Request, accepted: ll.AcceptedSelf, key: str, body: str) -> httpx.Response:
+    if key:
+        content = json.dumps({"version": "self_chapter_v3", "key": key, "body": body})
+    else:
+        # Synthesis references belong to the actual attempt, not the fixture's random scope.
+        wire = json.loads(json.loads(request.content)["messages"][1]["content"])
+        scope = wire["facts"][0]["ref"].split("_")[0]
+        packet = replace(accepted.packet, scope=scope)
+        assert packet.payload() == wire
+        content = json.dumps(synthesis(packet))
+    return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": content}}]})
+
+
+async def saved(factory: Factory, eid: UUID) -> dict[str, tuple[UUID, UUID, object]]:
+    async with factory() as db:
+        syn = (await db.scalars(select(m.SelfSynthesisV3).where(m.SelfSynthesisV3.edition_id == eid))).one()
+        rows = await db.scalars(select(m.SelfChapterV3).where(m.SelfChapterV3.edition_id == eid))
+        return {
+            "": (syn.id, syn.attempt_id, syn.synthesis),
+            **{row.chapter_key: (row.id, row.attempt_id, row.body) for row in rows},
+        }
+
+
+async def test_e29_08_05_rate_limit(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, _ = await seed(factory)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).respond(429)
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        async with factory() as db:
+            row = (await db.scalars(select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid))).one()
+            assert row.status == "failed" and row.lease_token
+            previous = {"": row.lease_token}
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        assert route.call_count == 1
+        for _ in range(2):
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=previous)
+        assert route.call_count == 2
+
+
+async def test_e29_08_09_resume(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory)
+    keys = set(accepted.plan.keys) | {""}
+    previous: dict[str, tuple[UUID, UUID, object]] = {}
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        return reply(request, accepted, key, "" if key in rejected else f"A possible reading, pass {number}.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        for number, rejected in enumerate(({"desires", "action"}, {"desires"}, set(), set())):
+            sent.clear()
+            async with factory() as db:
+                rows = await db.scalars(
+                    select(m.SelfAttemptV3)
+                    .where(m.SelfAttemptV3.edition_id == eid, m.SelfAttemptV3.status == "failed")
+                    .order_by(m.SelfAttemptV3.number)
+                )
+                retries = {row.chapter_key: row.lease_token for row in rows if row.lease_token}
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retries)
+            assert sorted(sent) == sorted(keys - previous.keys())
+            if not number:
+                assert sent[0] == ""
+            current = await saved(factory, eid)
+            assert current.keys() == keys - rejected
+            assert all(current[key] == row for key, row in previous.items())
+            previous = current
+
+
+async def test_e29_08_10_parallel(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory)
+    active = peak = 0
+    entered: asyncio.Queue[str] = asyncio.Queue()
+    permits = asyncio.Semaphore(0)
+
+    async def hold(request: httpx.Request) -> httpx.Response:
+        nonlocal active, peak
+        key = key_of(request)
+        async with factory() as db:
+            attempt = (
+                await db.scalars(
+                    select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid, m.SelfAttemptV3.chapter_key == key)
+                )
+            ).one()
+            assert attempt.status == "running" and attempt.intent_at is not None
+        if key:
+            active += 1
+            peak = max(peak, active)
+            entered.put_nowait(key)
+            try:
+                await permits.acquire()
+            finally:
+                active -= 1
+        return reply(request, accepted, key, "A possible reading.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=hold)
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            group.create_task(worker.run_self_job(eid, Jobs(factory), provider()))
+            first = {await entered.get(), await entered.get()}
+            assert len(first) == active == 2
+            # A duplicate delivery must see both occupied slots across sessions.
+            await worker.run_self_job(eid, Jobs(factory), provider())
+            assert active == 2 and entered.empty()
+            permits.release()
+            assert await entered.get() not in first
+            assert active == 2
+            for _ in accepted.plan.keys:
+                permits.release()
+        assert peak == 2
+        assert (await saved(factory, eid)).keys() == set(accepted.plan.keys) | {""}

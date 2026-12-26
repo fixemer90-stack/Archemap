@@ -6,12 +6,24 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import BaseModel
-from app.modules.profiles import models as _profiles_models  # noqa: F401 - register person_profiles metadata
+from app.modules.profiles import models as _profiles_models
 from app.modules.users import models as _users_models  # noqa: F401 - register users metadata
 
 
@@ -351,3 +363,229 @@ class NatalReport(BaseModel):
     assembled_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # Private candidate, never serialized by report readers until terminal publication succeeds.
     pending_publication: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+
+
+# The existing PK alone cannot target a composite ownership FK.
+Index("uq_e29_profile_owner", _profiles_models.PersonProfile.id, _profiles_models.PersonProfile.user_id, unique=True)
+
+
+class _SelfOwner:
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    profile_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+
+
+class SelfSnapshotV3(_SelfOwner, BaseModel):
+    """Private calculation input, including limitations. Never substitute a point chart."""
+
+    __tablename__ = "self_v3_snapshots"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["profile_id", "user_id"], ["person_profiles.id", "person_profiles.user_id"], ondelete="CASCADE"
+        ),
+        UniqueConstraint("id", "profile_id", "user_id"),
+        Index("ix_e29_snapshots_owner", "profile_id", "user_id"),
+        CheckConstraint(
+            "jsonb_typeof(chart)='object' AND jsonb_typeof(facts)='object' AND jsonb_typeof(limitations)='array'"
+        ),
+    )
+    source_revision: Mapped[str] = mapped_column(String(128))
+    engine_version: Mapped[str] = mapped_column(String(128))
+    rules_version: Mapped[str] = mapped_column(String(128))
+    chart: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    limitations: Mapped[list[str]] = mapped_column(JSONB)
+
+
+class SelfEditionV3(_SelfOwner, BaseModel):
+    """Immutable V3 identity; candidates are never rows in the legacy report table."""
+
+    __tablename__ = "self_v3_editions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["snapshot_id", "profile_id", "user_id"],
+            ["self_v3_snapshots.id", "self_v3_snapshots.profile_id", "self_v3_snapshots.user_id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("id", "profile_id", "user_id"),
+        UniqueConstraint("profile_id", "version"),
+        UniqueConstraint("profile_id", "request_id"),
+        CheckConstraint("version > 0 AND narrative_version = 'self_v3'"),
+        CheckConstraint("jsonb_typeof(plan)='array' AND jsonb_array_length(plan)>0"),
+    )
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    version: Mapped[int] = mapped_column(Integer)
+    narrative_version: Mapped[str] = mapped_column(String(32))
+    plan_version: Mapped[str] = mapped_column(String(128))
+    plan: Mapped[list[str]] = mapped_column(JSONB)
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        source: SelfSnapshotV3,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        version: int,
+        request_id: uuid.UUID,
+        plan_version: str,
+        plan: list[str],
+    ) -> SelfEditionV3:
+        if source.id is None or (user_id, profile_id) != (source.user_id, source.profile_id):
+            raise ValueError("snapshot_owner_mismatch")
+        if not plan_version.strip() or not plan or any(not k.strip() for k in plan) or len(set(plan)) != len(plan):
+            raise ValueError("invalid_plan")
+        return cls(
+            id=uuid.uuid4(),
+            snapshot_id=source.id,
+            user_id=user_id,
+            profile_id=profile_id,
+            version=version,
+            request_id=request_id,
+            plan_version=plan_version,
+            plan=list(plan),
+            narrative_version="self_v3",
+        )
+
+
+class _SelfChild(_SelfOwner):
+    edition_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+
+
+def _edition_fk() -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["edition_id", "profile_id", "user_id"],
+        ["self_v3_editions.id", "self_v3_editions.profile_id", "self_v3_editions.user_id"],
+        ondelete="CASCADE",
+    )
+
+
+class SelfQuotaDebitV3(BaseModel):
+    """One charge per owner command. Profile removal must not replenish the allowance."""
+
+    __tablename__ = "self_v3_quota_debits"
+    __table_args__ = (UniqueConstraint("user_id", "request_id"), UniqueConstraint("edition_id", "user_id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    edition_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True)
+
+
+class SelfJobV3(_SelfChild, BaseModel):
+    __tablename__ = "self_v3_jobs"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id"),
+        CheckConstraint(
+            "(dispatch_token IS NULL) = (dispatch_until IS NULL) AND (dispatch_token IS NULL OR dispatched_at IS NULL)"
+        ),
+        Index("ix_self_v3_jobs_dispatch", "dispatched_at", "stop_reason", "updated_at", "id"),
+        ForeignKeyConstraint(
+            ["edition_id", "user_id"],
+            ["self_v3_quota_debits.edition_id", "self_v3_quota_debits.user_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    policy: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    stop_reason: Mapped[str | None] = mapped_column(Text)
+    dispatch_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    dispatch_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SelfAttemptV3(_SelfChild, BaseModel):
+    __tablename__ = "self_v3_attempts"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id", "stage", "chapter_key", "number", name="uq_e29_attempt_number"),
+        UniqueConstraint(
+            "id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "status", name="uq_e29_attempt_scope"
+        ),
+        CheckConstraint(
+            "number>0 AND ((stage='chapter' AND btrim(chapter_key)<>'') OR (stage='synthesis' AND chapter_key=''))"
+        ),
+        CheckConstraint("status IN ('pending','running','succeeded','failed','unknown','cancelled')"),
+    )
+    stage: Mapped[str] = mapped_column(String(32))
+    chapter_key: Mapped[str] = mapped_column(String(80))
+    number: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32))
+    lease_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    intent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class SelfChapterV3(_SelfChild, BaseModel):
+    """One accepted body, tied to an actual successful attempt of this chapter."""
+
+    __tablename__ = "self_v3_chapters"
+    __table_args__ = (
+        UniqueConstraint("edition_id", "chapter_key"),
+        ForeignKeyConstraint(
+            ["attempt_id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "attempt_status"],
+            [
+                f"self_v3_attempts.{k}"
+                for k in ("id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "status")
+            ],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("stage='chapter' AND attempt_status='succeeded' AND btrim(body)<>''"),
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    stage: Mapped[str] = mapped_column(String(32))
+    attempt_status: Mapped[str] = mapped_column(String(32), default="succeeded")
+    chapter_key: Mapped[str] = mapped_column(String(80))
+    body: Mapped[str] = mapped_column(Text)
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class SelfPublicationV3(_SelfChild, BaseModel):
+    """Only S09 can publish a completed edition. Never use creation time for visibility."""
+
+    __tablename__ = "self_v3_publications"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id"),
+        UniqueConstraint("edition_id", "profile_id", "user_id"),
+    )
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class SelfActiveV3(_SelfChild, BaseModel):
+    __tablename__ = "self_v3_active"
+    __table_args__ = (
+        UniqueConstraint("profile_id"),
+        ForeignKeyConstraint(
+            ["edition_id", "profile_id", "user_id"],
+            ["self_v3_publications.edition_id", "self_v3_publications.profile_id", "self_v3_publications.user_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+
+class SelfSynthesisV3(_SelfChild, BaseModel):
+    """One private synthesis and frozen outline per edition."""
+
+    __tablename__ = "self_v3_syntheses"
+    __table_args__ = (
+        UniqueConstraint("edition_id"),
+        ForeignKeyConstraint(
+            ["attempt_id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "attempt_status"],
+            [
+                f"self_v3_attempts.{k}"
+                for k in ("id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "status")
+            ],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("stage='synthesis' AND attempt_status='succeeded' AND chapter_key=''"),
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    stage: Mapped[str] = mapped_column(String(32))
+    attempt_status: Mapped[str] = mapped_column(String(32), default="succeeded")
+    chapter_key: Mapped[str] = mapped_column(String(80))
+    scope: Mapped[str] = mapped_column(String(16))
+    synthesis: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    outline: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    references_map: Mapped[dict[str, str]] = mapped_column(JSONB)

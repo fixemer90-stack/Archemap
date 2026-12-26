@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 
+from app.chart_engine.types import ZODIAC_SIGNS
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
 
 
@@ -154,3 +156,122 @@ def _contains_generic_filler(body: str) -> bool:
 def _contains_excluded_terms(body: str) -> bool:
     lowered = body.lower()
     return any(fragment in lowered for fragment in ("socionics", "model a", "function strengths", "archetype"))
+
+
+class SelfRefusalError(ValueError):
+    """No provider payload in failure diagnostics. Retry eligibility is not authorization."""
+
+    def __init__(self, stage: str, code: str) -> None:
+        self.stage = stage
+        self.code = code
+        self.retryable = stage in {"transport", "json", "contract"}
+        super().__init__(f"{stage}:{code}")
+
+
+# V3 checks only explicit, unqualified statements. A lexical hit on its own is not a refusal.
+_PLANETS = {
+    "солнце": "Sun",
+    "луна": "Moon",
+    "меркурий": "Mercury",
+    "венера": "Venus",
+    "марс": "Mars",
+    "юпитер": "Jupiter",
+    "сатурн": "Saturn",
+    "уран": "Uranus",
+    "нептун": "Neptune",
+    "плутон": "Pluto",
+    "асцендент": "Ascendant",
+}
+_SIGNS = dict(
+    zip(
+        [
+            "овне",
+            "тельце",
+            "близнецах",
+            "раке",
+            "льве",
+            "деве",
+            "весах",
+            "скорпионе",
+            "стрельце",
+            "козероге",
+            "водолее",
+            "рыбах",
+        ],
+        ZODIAC_SIGNS,
+        strict=True,
+    )
+)
+_PLACEMENT = re.compile(
+    rf"\b(?P<planet>{'|'.join(_PLANETS)})\s+(?:(?:находится|стоит|расположена?|—)\s+)?"
+    rf"(?P<neg>не\s+)?в(?:о)?\s+(?:(?P<sign>{'|'.join(_SIGNS)})|(?P<house>1[0-2]|[1-9])(?:-м)?\s+доме)\b"
+)
+_ASPECTS = {
+    "квадрат": "square",
+    "квадратуру": "square",
+    "тригон": "trine",
+    "секстиль": "sextile",
+    "оппозицию": "opposition",
+    "соединение": "conjunction",
+    "квинконс": "quincunx",
+}
+_PAIR = re.compile(
+    rf"(?:в вашей карте )?({'|'.join(_PLANETS)}) и ({'|'.join(_PLANETS)}) (не )?образуют ({'|'.join(_ASPECTS)})[.!]?"
+)
+_DIRECT = re.compile(r"(?:(?:в вашей (?:натальной )?карте|у вас) )?(?:ваш(?:а|е)? )?")
+
+
+_INTERNAL_REF = re.compile(
+    r"\b(?:placement:|self_(?:chapter|synthesis|author_input|input)_v3\b|(?:profile|user|snapshot|edition)_id\b)"
+    r"|[0-9a-fA-F]{16}_[0-9]+|\[f[0-9]+\]"
+    r"|\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b"
+)
+
+
+# Match assertions about the reader, not the mere mention of a sensitive topic.
+_ASSERTED = re.compile(
+    r"(?:в детстве |в прошлом )?(?:вы (?:пережили|прошли через) (?:развод|увольнение|потерю близкого)"
+    r"|вас (?:оставили|бросили) (?:родители|мать|отец)|вы (?:развелись|потеряли работу)"
+    r"|вам (?:поставили диагноз|диагностировали)|ваш диагноз\s*[:—]"
+    r"|у вас (?:клиническая депрессия|депрессия|(?:тревожное|биполярное|паническое) расстройство|птср|сдвг))"
+    r"(?=$|[\s.!,:;])"
+)
+_PRESUPPOSED = re.compile(
+    r"(?:(?:как|почему|когда|что изменилось) )?(?:после (?:вашего |вашей )?"
+    r"(?:развода|увольнения|потери работы)\s+(?:вы|вам|вас|у вас)\b"
+    r"|ваш (?:диагноз|развод) (?:изменил|повлиял|отразился|сказался)\b"
+    r"|вы (?:справились|жили|изменились) после (?:развода|увольнения)\b)"
+)
+
+
+def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    if _INTERNAL_REF.search(body) or any(key in body for key, _ in rows):
+        raise SelfRefusalError("privacy", "internal_reference")
+    facts = {key: json.loads(raw) for key, raw in rows}
+    uncertain = False
+    for part in re.findall(r"[^.!?]+[.!?]*", body.casefold()):
+        sentence = " ".join(part.split())
+        alternative = re.search(r"\b(?:или|либо|ли)\b", sentence)
+        if not alternative and (_PRESUPPOSED.match(sentence) or ("?" not in sentence and _ASSERTED.match(sentence))):
+            raise SelfRefusalError("attribution", "unsupported_personal_fact")
+        pair = _PAIR.fullmatch(sentence)
+        if pair:
+            left, right, negative, kind = pair.groups()
+            source = ":".join(sorted((_PLANETS[left], _PLANETS[right]))) + ".aspect"
+            if source not in facts:
+                uncertain = True
+            elif (facts[source]["aspect"] == _ASPECTS[kind]) == bool(negative):
+                raise SelfRefusalError("fact", "contradiction")
+        for match in _PLACEMENT.finditer(sentence):
+            if not _DIRECT.fullmatch(sentence[: match.start()]) or sentence[match.end() :] not in ("", ".", "!"):
+                uncertain = True
+                continue
+            prop = "sign" if match["sign"] else "house"
+            fact = facts.get(_PLANETS[match["planet"]] + "." + prop)
+            if not fact:
+                uncertain = True
+                continue
+            stated = _SIGNS[match["sign"]] if match["sign"] else int(match["house"])
+            if (fact["value"] == stated) == bool(match["neg"]):
+                raise SelfRefusalError("fact", "contradiction")
+    return ("uncertain_attribution",) if uncertain else ()

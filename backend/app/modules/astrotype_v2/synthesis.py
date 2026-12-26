@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
+from app.chart_engine.ephemeris import DEFAULT_ORBS, PLANET_NAMES
 from app.modules.astrotype_v2 import models
 
 SYNTHESIS_CONTRACT_VERSION = "natal_synthesis_v2"
@@ -337,3 +340,164 @@ def _evidence_strength(confidence: float) -> str:
     if confidence >= 0.6:
         return "medium"
     return "supporting"
+
+
+@dataclass(frozen=True, slots=True)
+class SelfLinkV3:
+    participants: tuple[str, str]
+    aspect: str
+    orb: float | None
+    applying: bool | None
+
+    @property
+    def reason(self) -> str:
+        if self.orb is None:
+            return "unknown"
+        if not math.isfinite(self.orb) or self.orb < 0:
+            return "invalid_orb"
+        limit = DEFAULT_ORBS[self.aspect]
+        if self.orb > limit:
+            return "outside_orb"
+        return "boundary" if self.orb == limit else "within"
+
+    @property
+    def source(self) -> str:
+        return ":".join(self.participants) + ".aspect"
+
+
+def self_v3_links(claims: dict[str, object]) -> tuple[SelfLinkV3, ...]:
+    """Consume only S02 admitted claims, never the private proof snapshot."""
+    pairs: dict[tuple[str, str], dict[str, object]] = {}
+    for key, value in claims.items():
+        pair, _, prop = key.rpartition(".")
+        if prop not in {"aspect", "orb_degrees", "applying"}:
+            continue
+        left, _, right = pair.partition(":")
+        if left not in PLANET_NAMES or right not in PLANET_NAMES or left == right:
+            raise ValueError("invalid_pair")
+        fields = pairs.setdefault((min(left, right), max(left, right)), {})
+        if prop == "orb_degrees" and type(value) not in (int, float):
+            raise ValueError("invalid_orb")
+        if prop == "applying" and type(value) is not bool:
+            raise ValueError("invalid_direction")
+        if prop in fields and fields[prop] != value:
+            raise ValueError("conflicting_pair")
+        fields[prop] = value
+    links = []
+    for participants, fields in sorted(pairs.items()):
+        kind = fields.get("aspect")
+        if not isinstance(kind, str) or kind not in DEFAULT_ORBS:
+            raise ValueError("invalid_aspect")
+        orb = fields.get("orb_degrees")
+        direction = fields.get("applying")
+        links.append(
+            SelfLinkV3(
+                participants,
+                kind,
+                float(orb) if isinstance(orb, (int, float)) else None,
+                direction if isinstance(direction, bool) else None,
+            )
+        )
+    return tuple(links)
+
+
+@dataclass(frozen=True, slots=True)
+class SelfGroupV3:
+    counter: tuple[str, ...]
+    support: tuple[str, ...]
+    links: tuple[SelfLinkV3, ...]
+    derived: tuple[str, ...]
+    configurations: tuple[tuple[str, ...], ...]
+    excluded: tuple[tuple[str, str], ...]
+    version: str = "self_signals_v1"
+
+    @property
+    def relative_orb(self) -> Fraction | None:
+        return min(
+            (
+                Fraction(str(link.orb)) / Fraction(str(DEFAULT_ORBS[link.aspect]))
+                for link in self.links
+                if link.source in self.support and link.orb is not None
+            ),
+            default=None,
+        )
+
+    @property
+    def independent(self) -> int:
+        # A body placement is one source, even if several properties are used.
+        return len({key.rpartition(".")[0] for key in self.support})
+
+
+def _signal_key(key: str) -> str:
+    pair, _, prop = key.rpartition(".")
+    if prop == "aspect":
+        return ":".join(sorted(pair.split(":"))) + ".aspect"
+    return key
+
+
+def self_v3_group(
+    claims: dict[str, object],
+    support: tuple[str, ...],
+    *,
+    counter: tuple[str, ...] = (),
+    configurations: tuple[tuple[str, ...], ...] = (),
+) -> SelfGroupV3:
+    """Resolve thematic references against a single S02 admission, not caller weights."""
+    links = {link.source: link for link in self_v3_links(claims)}
+    accepted: set[str] = set()
+    derived: set[str] = set()
+    excluded: dict[str, str] = {}
+    positive = set(map(_signal_key, support))
+    opposite = set(map(_signal_key, counter))
+    if positive & opposite:
+        raise ValueError("overlapping_sources")
+    for key in positive | opposite:
+        body, _, prop = key.rpartition(".")
+        if key in links:
+            reason = links[key].reason
+            if reason in {"invalid_orb", "outside_orb"}:
+                excluded[key] = reason
+            else:
+                accepted.add(key)
+        elif claims.get(key) is None:
+            excluded[key] = "not_admitted"
+        elif prop in {"share", "emphasis"}:
+            derived.add(key)
+        elif body in (*PLANET_NAMES, "Ascendant", "MC") and prop in {
+            "sign",
+            "house",
+            "retrograde",
+            "longitude",
+            "sign_degree",
+        }:
+            accepted.add(key)
+        else:
+            excluded[key] = "not_primary"
+    patterns = {tuple(sorted(set(map(_signal_key, row)))) for row in configurations}
+    return SelfGroupV3(
+        support=tuple(sorted(accepted & positive)),
+        counter=tuple(sorted(accepted & opposite)),
+        links=tuple(links[k] for k in sorted(accepted & links.keys())),
+        derived=tuple(sorted(derived)),
+        configurations=tuple(sorted(row for row in patterns if row and accepted.issuperset(row))),
+        excluded=tuple(sorted(excluded.items())),
+    )
+
+
+def leading_self_v3(groups: dict[str, SelfGroupV3]) -> dict[str, SelfGroupV3]:
+    """One theme. IDs are opaque; unknown precision cannot settle a tie."""
+    count = max((group.independent for group in groups.values()), default=0)
+    if not count:
+        return {}
+    candidates = {key: g for key, g in groups.items() if g.independent == count}
+    closest = min((ratio for g in candidates.values() if (ratio := g.relative_orb) is not None), default=None)
+    return {key: g for key, g in candidates.items() if g.relative_orb in (None, closest)}
+
+
+def self_v3_by_participant(claims: dict[str, object], body: str) -> dict[str, SelfGroupV3]:
+    """Structural groups only. A geometric aspect does not imply a psychological conflict."""
+    sources: dict[str, list[str]] = {}
+    for link in self_v3_links(claims):
+        if body in link.participants:
+            sources.setdefault(link.aspect, []).append(link.source)
+    return {kind: self_v3_group(claims, tuple(keys)) for kind, keys in sources.items()}

@@ -5,13 +5,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
-from typing import Any, Protocol, cast
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, cast
+
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from app.infrastructure.celery_async import check_worker_soft_timeout
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.outline import SelfIdea, SelfOutline, plan_self
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
-from app.modules.astrotype_v2.segment_validation import SegmentValidationError, validate_segment_output_v2
+from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_chapter
+from app.modules.astrotype_v2.segment_validation import (
+    SegmentValidationError,
+    SelfRefusalError,
+    check_self_prose,
+    validate_segment_output_v2,
+)
+from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, CHAPTER_V3_FREE, SYNTHESIS_V3
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 DEFAULT_SEGMENT_PROMPT_VERSION = "astrotype_v2_segment_v2_depth"
 
@@ -186,3 +200,184 @@ def _continuation_payload(output: ReportSegmentOutputV2) -> dict[str, Any]:
 def _stable_hash(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+class _SelfResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+
+class SelfHypothesis(_SelfResponse):
+    role: str = Field(min_length=1)
+    idea: str = Field(min_length=1)
+    supports: list[str] = Field(min_length=1)
+    counterpoints: list[str]
+    limits: str = Field(min_length=1)
+
+    @field_validator("idea", "limits")
+    @classmethod
+    def validate_prose(cls, value: str) -> str:
+        # References from any packet belong only in the two structured arrays.
+        if re.search(r"[0-9a-fA-F]{16}_[0-9]+", value):
+            raise ValueError("inline_reference")
+        if "\x00" in value:
+            raise ValueError("invalid_jsonb_text")
+        return value
+
+
+class SelfSynthesis(_SelfResponse):
+    version: Literal["self_synthesis_v3"]
+    hypotheses: list[SelfHypothesis] = Field(min_length=1)
+    conflicts: list[SelfHypothesis]
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedSelf:
+    packet: SelfPacket
+    synthesis_json: str
+    plan: SelfOutline
+
+
+def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
+    result = SelfSynthesis.model_validate(raw)
+    refs = packet.refs
+    claims: dict[str, object] = {}
+    for key, encoded in packet.rows:
+        fact = json.loads(encoded)
+        if "aspect" in fact:
+            claims[key] = fact["aspect"]
+            if fact["orb"] is not None:
+                claims[key.removesuffix("aspect") + "orb_degrees"] = fact["orb"]
+        else:
+            claims[key] = fact.get("value", fact.get("share"))
+    ideas = []
+    for item in result.conflicts:
+        if item.role != "tension" or not item.counterpoints:
+            raise ValueError("invalid_self_conflict")
+    for row in result.hypotheses + result.conflicts:
+        used = row.supports + row.counterpoints
+        if len(used) != len(set(used)) or not set(used) <= refs.keys():
+            raise ValueError("invalid_self_reference")
+        if packet.scope in row.idea or packet.scope in row.limits:
+            raise ValueError("inline_reference")
+        supports = tuple(refs[x] for x in row.supports if not refs[x].endswith(".share"))
+        counters = tuple(refs[x] for x in row.counterpoints if not refs[x].endswith(".share"))
+        if not supports:
+            raise ValueError("missing_primary_support")
+        ideas.append(SelfIdea(row.idea, row.role, supports, counters))
+    plan = plan_self(claims, tuple(ideas))
+    if not plan.complete or any(ch.excluded for ch in plan.chapters):
+        raise ValueError("incomplete_self_outline")
+    return AcceptedSelf(packet, result.model_dump_json(), plan)
+
+
+class SelfChapter(_SelfResponse):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    _notes: tuple[str, ...] = PrivateAttr(default=())
+
+    @property
+    def review_notes(self) -> tuple[str, ...]:
+        return self._notes
+
+    version: Literal["self_chapter_v3"]
+    key: str
+    body: str = Field(min_length=1)
+
+
+@dataclass(frozen=True, slots=True)
+class SelfRequest:
+    source: SelfPacket | AcceptedSelf
+    key: str | None
+    chapter_prompt: Literal["self_chapter_v3_initial", "self_chapter_v3_free"] = "self_chapter_v3_free"
+
+    @property
+    def input_bytes(self) -> int:
+        return _input_bytes(self.messages())
+
+    def messages(self) -> list[dict[str, str]]:
+        if isinstance(self.source, SelfPacket) and self.key is None:
+            prompt, payload = SYNTHESIS_V3, self.source.payload()
+        elif isinstance(self.source, AcceptedSelf) and self.key is not None:
+            prompt = {"self_chapter_v3_initial": CHAPTER_V3, "self_chapter_v3_free": CHAPTER_V3_FREE}[
+                self.chapter_prompt
+            ]
+            payload = self_chapter(self.source, self.key)
+        else:
+            raise ValueError("invalid_self_stage")
+        return [
+            {"role": "system", "content": prompt},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    payload, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+                ),
+            },
+        ]
+
+
+def self_request(source: SelfPacket | AcceptedSelf, key: str | None = None) -> SelfRequest:
+    return SelfRequest(source, key)
+
+
+@dataclass(frozen=True, slots=True)
+class CapacityFailure:
+    actual_bytes: int
+    limit_bytes: int
+    reason: str = "self_context_exceeded"
+    decision: str = "rebuild_input"
+
+
+def _input_bytes(messages: list[dict[str, str]]) -> int:
+    return len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+async def send_self(
+    provider: DeepSeekProvider, request: SelfRequest, *, limit_bytes: int, record: Callable[[CapacityFailure], None]
+) -> AcceptedSelf | SelfChapter:
+    """The caller sets the input budget after reserving output and provider overhead."""
+    messages = request.messages()
+    size = _input_bytes(messages)
+    if type(limit_bytes) is not int or size > limit_bytes:
+        failure = CapacityFailure(size, limit_bytes)
+        record(failure)
+        raise ValueError(failure.reason)
+    if isinstance(request.source, SelfPacket):
+        response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
+        return accept_self(request.source, response.model_dump())
+    chapter = await provider.send_messages(
+        messages=messages, schema=SelfChapter, decode=lambda response: decode_self_chapter(response, request.key)
+    )
+    chapter._notes = check_self_prose(chapter.body, request.source.packet.rows)
+    return chapter
+
+
+def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:
+    if not isinstance(response, dict):
+        raise SelfRefusalError("transport", "invalid_response")
+    choices = response.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
+        raise SelfRefusalError("transport", "incomplete")
+    message = choice.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise SelfRefusalError("transport", "missing_content")
+    try:
+        data = json.loads(content)
+    except (ValueError, RecursionError):
+        data = ...
+    if data is ...:
+        raise SelfRefusalError("json", "invalid_json")
+    if not isinstance(data, dict):
+        raise SelfRefusalError("contract", "invalid_object")
+    if data.get("version") != "self_chapter_v3":
+        raise SelfRefusalError("contract", "wrong_version")
+    if expected is None or data.get("key") != expected:
+        raise SelfRefusalError("contract", "wrong_key")
+    body = data.get("body")
+    if not isinstance(body, str):
+        raise SelfRefusalError("contract", "body_type")
+    if not body.strip():
+        raise SelfRefusalError("contract", "empty_body")
+    if "\x00" in body or re.search(r"[\ud800-\udfff]", body):
+        raise SelfRefusalError("contract", "invalid_text")
+    return SelfChapter(version="self_chapter_v3", key=expected, body=body)

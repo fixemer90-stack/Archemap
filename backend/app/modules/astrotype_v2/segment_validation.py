@@ -228,6 +228,22 @@ _INTERNAL_REF = re.compile(
 )
 
 
+# Match assertions about the reader, not the mere mention of a sensitive topic.
+_ASSERTED = re.compile(
+    r"(?:в детстве |в прошлом )?(?:вы (?:пережили|прошли через) (?:развод|увольнение|потерю близкого)"
+    r"|вас (?:оставили|бросили) (?:родители|мать|отец)|вы (?:развелись|потеряли работу)"
+    r"|вам (?:поставили диагноз|диагностировали)|ваш диагноз\s*[:—]"
+    r"|у вас (?:клиническая депрессия|депрессия|(?:тревожное|биполярное|паническое) расстройство|птср|сдвг))"
+    r"(?=$|[\s.!,:;])"
+)
+_PRESUPPOSED = re.compile(
+    r"(?:(?:как|почему|когда|что изменилось) )?(?:после (?:вашего |вашей )?"
+    r"(?:развода|увольнения|потери работы)\s+(?:вы|вам|вас|у вас)\b"
+    r"|ваш (?:диагноз|развод) (?:изменил|повлиял|отразился|сказался)\b"
+    r"|вы (?:справились|жили|изменились) после (?:развода|увольнения)\b)"
+)
+
+
 def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
     if _INTERNAL_REF.search(body) or any(key in body for key, _ in rows):
         raise SelfRefusalError("privacy", "internal_reference")
@@ -235,6 +251,8 @@ def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str,
     uncertain = False
     for part in re.findall(r"[^.!?]+[.!?]*", body.casefold()):
         sentence = " ".join(part.split())
+        if _PRESUPPOSED.match(sentence) or ("?" not in sentence and _ASSERTED.match(sentence)):
+            raise SelfRefusalError("attribution", "unsupported_personal_fact")
         pair = _PAIR.fullmatch(sentence)
         if pair:
             left, right, negative, kind = pair.groups()

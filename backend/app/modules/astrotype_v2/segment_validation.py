@@ -231,14 +231,17 @@ _INTERNAL_REF = re.compile(
 
 # V2 has no chapter-local rows. Match serialized fact keys, not planet names.
 # Consume assigned values before matching bare markers from the shared policy.
-_BODY_KEY = rf"(?:{'|'.join(_PLANETS.values())}|MC)"
+_BODY_KEY = rf"(?:{'|'.join(_PLANETS.values())}|MC|North Node|Lilith|Chiron)"
+# fact_extractor uses slugged fact keys but preserves raw body names in source keys.
+_FACT_BODY = r"(?:North Node|[a-zA-Z_]+)"
 _READER_REF = re.compile(
-    r"\bplacement:[a-zA-Z0-9_-]+(?:[:.][a-zA-Z0-9_-]+)*"
+    r"\b(?:fact:)?(?:placement:[a-zA-Z0-9_-]+(?:[:.][a-zA-Z0-9_-]+)*"
+    rf"|planet_position:{_FACT_BODY}\b|aspect:{_FACT_BODY}:{_FACT_BODY}:[a-zA-Z_]+\b"
+    r"|balance:[a-z_]+:[a-z0-9_]+\b|pattern:[a-z0-9_]+\b)"
     r"|\b(?:profile|user|snapshot|edition)_id\s*[:=]\s*[a-zA-Z0-9_-]+"
     rf"|\b{_BODY_KEY}\.(?:sign|house|retrograde|sign_degree|longitude)\b"
-    rf"|\b{_BODY_KEY}:{_BODY_KEY}\.aspect\b"
-    r"|\b(?:element|modality|house):[a-zA-Z0-9_]+\.share\b"
-    r"|\b(?:aspect:[a-z_]+:[a-z_]+:[a-z_]+|balance:[a-z_]+:[a-z0-9_]+|pattern:[a-z0-9_]+)\b"
+    rf"|\b{_BODY_KEY}:{_BODY_KEY}\.(?:aspect|orb_degrees|applying)\b"
+    r"|\b(?:element|modality|house)(?:\.population|:[a-zA-Z0-9_]+\.(?:share|members|emphasis))\b"
     rf"|{_INTERNAL_REF.pattern}"
 )
 

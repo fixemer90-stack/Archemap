@@ -10,12 +10,47 @@ from pypdf import PdfReader
 from app.core.security import create_access_token
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.pdf import render_v2_report_html
+from app.modules.astrotype_v2.segment_validation import public_legacy_prose
 from tests.integration.test_e29_s08 import Sessions
 from tests.integration.test_e29_s08 import jobs_template as jobs_template
 from tests.integration.test_e29_s08 import private_pg as private_pg
 from tests.integration.test_e29_s08 import sessions as sessions
 from tests.integration.test_e29_s09_access import client as client
 from tests.integration.test_e29_s09_access import legacy
+
+_V2_KEYS = (
+    "placement:sun:aries:house_1",
+    "placement:north_node:leo:no_house",
+    "planet_position:Moon",
+    "planet_position:North Node",
+    "aspect:sun:moon:opposition",
+    "aspect:Sun:Moon:opposition",
+    "aspect:North Node:Chiron:trine",
+    "aspect:moon:north_node:square",
+    "balance:element:fire",
+    "balance:modality:fixed",
+    "balance:house:12",
+    "pattern:emphasis_house_12",
+    "fact:aspect:sun:moon:square",
+    "Venus.sign",
+    "Chiron.house",
+    "Lilith.retrograde",
+    "North Node.sign_degree",
+    "MC.longitude",
+    "Moon:Sun.aspect",
+    "Moon:North Node.orb_degrees",
+    "Chiron:Lilith.applying",
+    "element.population",
+    "house:12.members",
+    "element:fire.share",
+    "modality:fixed.emphasis",
+)
+
+
+@pytest.mark.parametrize("key", _V2_KEYS)
+def test_legacy_prose_redacts_only_the_complete_key(key: str) -> None:
+    safe = "Луна (Moon), North Node. Аспект: тригон."
+    assert public_legacy_prose(f"{safe} ({key}), далее.") == f"{safe} (…), далее."
 
 
 def test_render_stored_payload_directly() -> None:
@@ -32,7 +67,7 @@ async def test_legacy_inline_references(client: httpx.AsyncClient, sessions: Ses
     uid, _, rid, _ = await legacy(sessions)
     client.cookies.set("access_token", create_access_token(str(uid))[0])
     safe = "Ключ: Луна и Венера, тригон. F1."
-    refs = ["[f1]", "a03fbdab93124567_2", "placement:sun:aries:house_1", "Venus.sign", "profile_id=47652", str(uuid4())]
+    refs = ["[f1]", "a03fbdab93124567_2", *_V2_KEYS, "profile_id=47652", str(uuid4())]
     section = {
         "section_id": "core",
         "title": "Портрет self_chapter_v3",

@@ -207,6 +207,20 @@ async def test_e29_08_10_unknown_slot(factory: Factory) -> None:
     assert not await Jobs(factory).claim(eid, "desires")
 
 
+async def test_e29_08_11_lost_last_call(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await seed(factory, calls=1)
+    token = await Jobs(factory).claim(eid, "")
+    assert token and await Jobs(factory).intent(eid, "", token)
+    await expire(factory, token)
+    assert not (await Jobs(factory).prepare(eid))[1]
+    async with factory() as db:
+        assert (
+            await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid)) == "calls_exhausted"
+        )
+
+
 async def test_e29_08_07_intent_count(factory: Factory) -> None:
     from app.modules.astrotype_v2 import self_jobs as jobs
 

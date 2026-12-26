@@ -71,11 +71,12 @@ async def _request(db: AsyncSession, ed: Edition, key: str) -> ll.SelfRequest:
     return ll.self_request(packet)
 
 
-def _recover(history: list[Attempt], now: datetime) -> None:
+def _recover(job: Job, history: list[Attempt], now: datetime) -> None:
     for row in history:
         if row.status == "running" and (not row.lease_until or row.lease_until <= now):
             row.status = "unknown" if row.intent_at else "cancelled"
             row.error_code = "outcome_unknown" if row.intent_at else "lease_expired"
+            _blocked(job, history, row.chapter_key, now)
 
 
 def exhaustion(history: list[Attempt], key: str, *, calls: int, attempts: int) -> str | None:
@@ -118,7 +119,8 @@ class Jobs:
             if bool(key) != bool(await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))):
                 return None
             history = await _history(db, eid)
-            _recover(history, await _now(db))
+            job = await _job(db, eid)
+            _recover(job, history, await _now(db))
             same = [a for a in history if a.chapter_key == key]
             if any(a.status not in ("failed", "cancelled") for a in same):
                 return None
@@ -129,7 +131,6 @@ class Jobs:
                     return None
             elif retry_after is not None:
                 return None
-            job = await _job(db, eid)
             now = await _now(db)
             if _blocked(job, history, key, now):
                 return None
@@ -254,7 +255,7 @@ class Jobs:
             ):
                 raise ValueError("incompatible_self_retry")
             history = await _history(db, eid)
-            _recover(history, await _now(db))
+            _recover(job, history, await _now(db))
             if job.stop_reason:
                 return policy, ()
             accepted = await AstrotypeV2Repository(db).load_self_synthesis(

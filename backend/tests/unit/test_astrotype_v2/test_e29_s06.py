@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 from uuid import uuid4
 
+import pytest
+
+from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import segment_inputs as si
 
 
@@ -56,3 +60,34 @@ def test_e29_06_01_composition() -> None:
     packet = si.self_packet(uuid4(), source, (), proof_snapshot=proof)
     assert group + ".share" in packet.refs.values() and "private" not in json.dumps(packet.payload())
     assert group + ".share" not in si.self_packet(uuid4(), source, ()).refs.values()
+
+
+def synthesis(packet: si.SelfPacket, limit: str = "local caveat") -> dict[str, Any]:
+    refs = {key: ref for ref, key in packet.refs.items()}
+    roles = ["pattern", "contact", "cue", "feeling", "value", "step", "trust", "tension", "side_effect", "application"]
+    hypotheses = [
+        {
+            "role": role,
+            "idea": "hypothesis " + role,
+            "supports": [refs["Venus.sign"]],
+            "counterpoints": [],
+            "limits": "conditional",
+        }
+        for role in roles
+    ]
+    hypotheses[0]["supports"] = [refs["Moon.sign"], refs["Mars.sign"]]
+    hypotheses[2].update(supports=[refs["Mercury.retrograde"]], counterpoints=[refs["Sun.sign"]], limits=limit)
+    return {"version": "self_synthesis_v3", "hypotheses": hypotheses, "conflicts": []}
+
+
+def test_e29_06_02_references() -> None:
+    p = si.self_packet(uuid4(), facts(), ())
+    other = si.self_packet(uuid4(), facts(), ())
+    valid = synthesis(p)
+    assert ll.accept_self(p, valid).plan.complete
+    for bad in (None, {}, valid | {"conflicts": None}, valid | {"version": "old"}, synthesis(other)):
+        with pytest.raises(ValueError):
+            ll.accept_self(p, bad)
+    valid["hypotheses"][2]["counterpoints"] = [next(iter(other.refs))]
+    with pytest.raises(ValueError):
+        ll.accept_self(p, valid)

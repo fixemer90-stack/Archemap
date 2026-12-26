@@ -6,11 +6,16 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from typing import Any, Protocol, cast
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, cast
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.infrastructure.celery_async import check_worker_soft_timeout
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.outline import SelfIdea, SelfOutline, plan_self
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
+from app.modules.astrotype_v2.segment_inputs import SelfPacket
 from app.modules.astrotype_v2.segment_validation import SegmentValidationError, validate_segment_output_v2
 
 DEFAULT_SEGMENT_PROMPT_VERSION = "astrotype_v2_segment_v2_depth"
@@ -186,3 +191,61 @@ def _continuation_payload(output: ReportSegmentOutputV2) -> dict[str, Any]:
 def _stable_hash(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+class _SelfResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+
+class SelfHypothesis(_SelfResponse):
+    role: str = Field(min_length=1)
+    idea: str = Field(min_length=1)
+    supports: list[str] = Field(min_length=1)
+    counterpoints: list[str]
+    limits: str = Field(min_length=1)
+
+
+class SelfSynthesis(_SelfResponse):
+    version: Literal["self_synthesis_v3"]
+    hypotheses: list[SelfHypothesis] = Field(min_length=1)
+    conflicts: list[SelfHypothesis]
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedSelf:
+    packet: SelfPacket
+    synthesis_json: str
+    plan: SelfOutline
+
+
+def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
+    result = SelfSynthesis.model_validate(raw)
+    refs = packet.refs
+    claims: dict[str, object] = {}
+    for key, encoded in packet.rows:
+        fact = json.loads(encoded)
+        if "aspect" in fact:
+            claims[key] = fact["aspect"]
+            if fact["orb"] is not None:
+                claims[key.removesuffix("aspect") + "orb_degrees"] = fact["orb"]
+        else:
+            claims[key] = fact.get("value", fact.get("share"))
+    ideas = []
+    for item in result.conflicts:
+        if item.role != "tension" or not item.counterpoints:
+            raise ValueError("invalid_self_conflict")
+    for row in result.hypotheses + result.conflicts:
+        used = row.supports + row.counterpoints
+        if len(used) != len(set(used)) or not set(used) <= refs.keys():
+            raise ValueError("invalid_self_reference")
+        if packet.scope in row.idea or packet.scope in row.limits:
+            raise ValueError("inline_reference")
+        supports = tuple(refs[x] for x in row.supports if not refs[x].endswith(".share"))
+        counters = tuple(refs[x] for x in row.counterpoints if not refs[x].endswith(".share"))
+        if not supports:
+            raise ValueError("missing_primary_support")
+        ideas.append(SelfIdea(row.idea, row.role, supports, counters))
+    plan = plan_self(claims, tuple(ideas))
+    if not plan.complete or any(ch.excluded for ch in plan.chapters):
+        raise ValueError("incomplete_self_outline")
+    return AcceptedSelf(packet, result.model_dump_json(), plan)

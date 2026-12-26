@@ -91,7 +91,7 @@ async def factory(worker_url: str) -> AsyncIterator[Factory]:
         await engine.dispose()
 
 
-async def seed(factory: Factory) -> tuple[UUID, ll.AcceptedSelf]:
+async def seed(factory: Factory, **limits: int) -> tuple[UUID, ll.AcceptedSelf]:
     async with factory.begin() as db:
         uid, pid = await owner(db)
         source = snapshot((uid, pid))
@@ -100,7 +100,7 @@ async def seed(factory: Factory) -> tuple[UUID, ll.AcceptedSelf]:
         await db.flush()
         packet = si.self_packet(source.id, source.facts, tuple(source.limitations))
         eid = await AstrotypeV2Repository(db).admit_self_job(
-            user_id=uid, profile_id=pid, snapshot_id=source.id, request_id=uuid4(), policy=POLICY.copy(), quota=3
+            user_id=uid, profile_id=pid, snapshot_id=source.id, request_id=uuid4(), policy={**POLICY, **limits}, quota=3
         )
     return eid, ll.accept_self(packet, synthesis(packet))
 
@@ -230,3 +230,125 @@ async def test_e29_08_10_parallel(factory: Factory) -> None:
                 permits.release()
         assert peak == 2
         assert (await saved(factory, eid)).keys() == set(accepted.plan.keys) | {""}
+
+
+@pytest.mark.parametrize(("attempts", "limit"), [(2, 2), (3, 3), (6, 3)])
+async def test_e29_08_12_local(factory: Factory, attempts: int, limit: int) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    class SingleChapter(Jobs):
+        # Simulate delivery of just one chapter before the rest of the plan.
+        async def claim(self, eid: UUID, key: str, *, retry_after: UUID | None = None) -> UUID | None:
+            if key and key != "desires":
+                return None
+            return await super().claim(eid, key, retry_after=retry_after)
+
+    eid, accepted = await seed(factory, attempts=attempts, parallel=1)
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        return reply(request, accepted, key, "" if key == "desires" else "Accepted.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        retry: dict[str, UUID] = {}
+        for number in range(1, limit + 1):
+            await worker.run_self_job(eid, SingleChapter(factory), provider(), retry_after=retry)
+            assert sent == [""] + ["desires"] * number
+            async with factory() as db:
+                row = (
+                    await db.scalars(
+                        select(m.SelfAttemptV3).where(
+                            m.SelfAttemptV3.edition_id == eid,
+                            m.SelfAttemptV3.chapter_key == "desires",
+                            m.SelfAttemptV3.number == number,
+                        )
+                    )
+                ).one()
+                assert row.lease_token and row.status == "failed" and row.intent_at and row.error_code == "empty_body"
+                retry = {"desires": row.lease_token}
+        await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retry)
+        assert "action" in sent and sent.count("desires") == limit
+        assert not await Jobs(factory).claim(eid, "desires", retry_after=retry["desires"])
+        assert not (await Jobs(factory).prepare(eid))[1]
+        assert (await saved(factory, eid)).keys() == (set(accepted.plan.keys) - {"desires"}) | {""}
+        assert (row.usage or {}).get("stop_reason") == "attempts_exhausted"
+        async with factory() as db:
+            assert (
+                await db.scalars(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid))
+            ).one() is None
+
+
+async def test_e29_08_12_last_call_reserved_for_new_chapter(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, calls=3, parallel=1)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "")
+    assert token
+    req = await jobs.intent(eid, "", token)
+    assert req and isinstance(req.source, si.SelfPacket)
+    assert await jobs.finish(eid, "", token, ll.accept_self(req.source, synthesis(req.source)))
+    first = await jobs.claim(eid, "core")
+    assert first and await jobs.intent(eid, "core", first)
+    assert await jobs.fail(eid, "core", first, unknown=False, code="empty_body")
+    assert not await Jobs(factory).claim(eid, "core", retry_after=first)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=lambda req: reply(req, accepted, key_of(req), "Accepted."))
+        await worker.run_self_job(eid, Jobs(factory), provider(), retry_after={"core": first})
+        assert [key_of(call.request) for call in route.calls] == ["impression"]
+
+
+async def test_e29_08_12_coincident_limits(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, calls=2, attempts=1, parallel=1)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=lambda req: reply(req, accepted, key_of(req), ""))
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        assert [key_of(call.request) for call in route.calls] == ["", "core"]
+    async with factory() as db:
+        row = (
+            await db.scalars(
+                select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid, m.SelfAttemptV3.chapter_key == "core")
+            )
+        ).one()
+        assert row.error_code == "empty_body"
+        assert (row.usage or {}).get("stop_reason") == "attempts_exhausted"
+        assert (
+            await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid)) == "calls_exhausted"
+        )
+
+
+@pytest.mark.parametrize("reason", ["calls_exhausted", "deadline_exhausted"])
+async def test_e29_08_12_global(factory: Factory, reason: str) -> None:
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, calls=2 if reason == "calls_exhausted" else 30, parallel=1)
+    sent: list[str] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        if key and reason == "deadline_exhausted":
+            async with factory.begin() as db:
+                await db.execute(
+                    update(m.SelfJobV3).where(m.SelfJobV3.edition_id == eid).values(deadline=func.clock_timestamp())
+                )
+        return reply(request, accepted, key, "Accepted.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        for _ in range(2):
+            await worker.run_self_job(eid, Jobs(factory), provider())
+    assert sent == ["", "core"]
+    assert (await saved(factory, eid)).keys() == set(sent)
+    async with factory() as db:
+        assert await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid)) == reason
+        assert await db.scalar(
+            select(func.count(m.SelfAttemptV3.intent_at)).where(m.SelfAttemptV3.edition_id == eid)
+        ) == len(sent)

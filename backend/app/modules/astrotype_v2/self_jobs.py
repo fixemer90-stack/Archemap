@@ -76,14 +76,18 @@ def _recover(job: Job, history: list[Attempt], now: datetime) -> None:
         if row.status == "running" and (not row.lease_until or row.lease_until <= now):
             row.status = "unknown" if row.intent_at else "cancelled"
             row.error_code = "outcome_unknown" if row.intent_at else "lease_expired"
-            _blocked(job, history, row.chapter_key, now)
+            _record_failure_limits(job, history, row, now)
+
+
+def _attempts_spent(history: list[Attempt], key: str, attempts: int) -> bool:
+    limit = min(3, attempts) if key else attempts
+    return sum(a.intent_at is not None and a.chapter_key == key for a in history) >= limit
 
 
 def exhaustion(history: list[Attempt], key: str, *, calls: int, attempts: int) -> str | None:
-    sent = [row.chapter_key for row in history if row.intent_at is not None]
-    if len(sent) >= calls:
+    if sum(row.intent_at is not None for row in history) >= calls:
         return "calls_exhausted"
-    if sent.count(key) >= attempts:
+    if _attempts_spent(history, key, attempts):
         return "attempts_exhausted"
     return None
 
@@ -103,8 +107,24 @@ def _blocked(job: Job, history: list[Attempt], key: str, now: datetime) -> bool:
     if now >= job.deadline:
         job.stop_reason = "deadline_exhausted"
     else:
-        job.stop_reason = exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"])
+        reason = exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"])
+        if key and reason == "attempts_exhausted":
+            return True
+        job.stop_reason = reason
     return bool(job.stop_reason)
+
+
+def _record_failure_limits(job: Job, history: list[Attempt], row: Attempt, now: datetime) -> None:
+    # The last chapter attempt can also spend the final call of the edition.
+    if row.chapter_key and row.intent_at and _attempts_spent(history, row.chapter_key, job.policy["attempts"]):
+        row.usage = {**(row.usage or {}), "stop_reason": "attempts_exhausted"}
+    _blocked(job, history, row.chapter_key, now)
+
+
+def _reserved(ed: Edition, job: Job, history: list[Attempt], key: str) -> bool:
+    """Leave one call per unstarted chapter, including any claims awaiting intent."""
+    sent = [a.chapter_key for a in history if a.intent_at is not None]
+    return bool(key and key in sent and job.policy["calls"] - len(sent) <= len(set(ed.plan) - set(sent)))
 
 
 class Jobs:
@@ -132,7 +152,7 @@ class Jobs:
             elif retry_after is not None:
                 return None
             now = await _now(db)
-            if _blocked(job, history, key, now):
+            if _blocked(job, history, key, now) or _reserved(ed, job, history, key):
                 return None
             if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
                 return None
@@ -177,7 +197,7 @@ class Jobs:
             now = await _now(db)
             if request.input_bytes > job.policy["input_bytes"]:
                 job.stop_reason = "self_context_exceeded"
-            if _blocked(job, history, key, now) or row.lease_until <= now:
+            if _blocked(job, history, key, now) or _reserved(ed, job, history, key) or row.lease_until <= now:
                 row.status = "cancelled"
                 return None
             row.intent_at = now
@@ -194,7 +214,7 @@ class Jobs:
             row.status = "unknown" if unknown else "failed"
             row.error_code = "outcome_unknown" if unknown else code
             job = await _job(db, eid)
-            _blocked(job, await _history(db, eid), key, await _now(db))
+            _record_failure_limits(job, await _history(db, eid), row, await _now(db))
             return True
 
     async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
@@ -264,4 +284,7 @@ class Jobs:
             done = set(await db.scalars(select(SelfChapterV3.chapter_key).where(SelfChapterV3.edition_id == eid)))
             frozen = {a.chapter_key for a in history if a.status in ("running", "unknown", "pending")}
             keys = accepted.plan.keys if accepted else ("",)
-            return policy, tuple(k for k in keys if k not in done and k not in frozen)
+            now = await _now(db)
+            missing = tuple(k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now))
+            started = {a.chapter_key for a in history if a.intent_at is not None}
+            return policy, tuple(sorted(missing, key=started.__contains__))

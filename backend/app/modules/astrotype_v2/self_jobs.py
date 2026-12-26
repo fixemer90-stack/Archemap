@@ -178,7 +178,15 @@ async def _deferred(db: AsyncSession, job: Job) -> dict[str | None, datetime]:
 _PARKED = UUID(int=0)
 
 
-def _rearm(ed: Edition, job: Job, history: list[Attempt], delays: dict[str | None, datetime], now: datetime) -> None:
+def _rearm(
+    ed: Edition,
+    job: Job,
+    history: list[Attempt],
+    delays: dict[str | None, datetime],
+    now: datetime,
+    *,
+    inspecting: bool = False,
+) -> None:
     """Project all outstanding decisions onto one timer under the edition and job locks.
 
     The shared barrier applies to every eligible key. Local barriers compete by
@@ -218,9 +226,14 @@ def _rearm(ed: Edition, job: Job, history: list[Attempt], delays: dict[str | Non
                 due = datetime.fromisoformat(decision["not_before"])
             wakes.append(max(due, delays.get(key, due), delays.get(None, due)))
     if wakes:
+        earliest = min(job.deadline, min(wakes))
+        # A publisher already owns delivery of currently due work. Inspection
+        # alone cannot revoke it. A new claim, outcome or future timer must.
+        if inspecting and earliest <= now and job.dispatch_token not in (None, _PARKED):
+            return
         job.dispatched_at = None
         job.dispatch_token = _PARKED
-        job.dispatch_until = min(job.deadline, min(wakes))
+        job.dispatch_until = earliest
     elif job.dispatch_token == _PARKED:
         # Never settle a real publisher's lease on its behalf.
         job.dispatch_token = None
@@ -480,7 +493,7 @@ class Jobs:
             now = await _now(db)
             eligible = [k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now)]
             delayed = await _deferred(db, job)
-            _rearm(ed, job, history, delayed, now)
+            _rearm(ed, job, history, delayed, now, inspecting=True)
             if not eligible or None in delayed:
                 return policy, ()
             missing = [k for k in eligible if k not in delayed]

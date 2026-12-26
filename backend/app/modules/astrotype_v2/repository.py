@@ -470,6 +470,8 @@ class AstrotypeV2Repository:
 
     async def ack_self_dispatch(self, edition_id: uuid.UUID, token: uuid.UUID) -> bool:
         """Acknowledge broker acceptance only for this delivery, not a later retry."""
+        if token.version != 4:  # A parked wake has a nil UUID, not a publisher lease.
+            return False
         job = models.SelfJobV3
         result = await self.session.scalar(
             update(job)
@@ -484,6 +486,8 @@ class AstrotypeV2Repository:
 
     async def requeue_self_job(self, edition_id: uuid.UUID, *, token: uuid.UUID | None = None) -> bool:
         """Worker retries invalidate even an in-flight ack. Broker failures must pass their token."""
+        if token is not None and token.version != 4:
+            return False
         job = models.SelfJobV3
         stmt = update(job).where(job.edition_id == edition_id, job.stop_reason.is_(None))
         if token is not None:

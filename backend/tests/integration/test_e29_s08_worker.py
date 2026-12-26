@@ -1088,3 +1088,40 @@ async def test_e29_08_15_busy_continuation(wake_factory: Factory, stage: str) ->
         assert len(calls) == (3 if stage == "manual" else 2)
         if stage == "manual":
             assert calls[2] == calls[0] != calls[1]
+
+
+async def test_e29_08_15_dispatch_epoch(wake_factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    factory = wake_factory
+    eid, accepted = await seed(factory)
+    assert await publish(factory) == eid
+    jobs = Jobs(factory)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(
+            side_effect=lambda req: reply(req, accepted, key_of(req), "" if key_of(req) == "core" else "Да.")
+        )
+        await worker.run_self_job(eid, jobs, provider(), retry_after={})
+        async with factory.begin() as db:
+            active = await AstrotypeV2Repository(db).claim_self_dispatch()
+            assert active and active[0] == eid
+        # A duplicate inspecting due work must not create another publish lease.
+        assert (await jobs.prepare(eid))[1] == ("core",)
+        async with factory.begin() as db:
+            assert await AstrotypeV2Repository(db).claim_self_dispatch() is None
+        token = await jobs.claim(eid, "core", automatic=True)
+        assert token
+        async with factory.begin() as db:
+            repo = AstrotypeV2Repository(db)
+            assert not await repo.ack_self_dispatch(*active)
+            assert not await repo.requeue_self_job(eid, token=active[1])
+            parked = await db.scalar(select(m.SelfJobV3.dispatch_token).where(m.SelfJobV3.edition_id == eid))
+            assert parked and not await repo.ack_self_dispatch(eid, parked)
+            assert not await repo.requeue_self_job(eid, token=parked)
+        assert await drain(factory) is None
+        assert await jobs.intent(eid, "core", token)
+        assert await jobs.fail(eid, "core", token, unknown=False, code="empty_body")
+        route.mock(side_effect=lambda req: reply(req, accepted, key_of(req), "Да."))
+        assert await drain(factory) == eid
+        assert await drain(factory) is None
+        assert (await saved(factory, eid))["core"][2] == "Да."

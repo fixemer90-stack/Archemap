@@ -42,6 +42,240 @@ tags:
     description: Person profiles, geocoding, and birth-data refinement
 
 paths:
+  /v1/astrotype-v2/reports:
+    post:
+      operationId: createSelfReport
+      tags: [Reports]
+      summary: Open an existing V2 report or queue V2 generation
+      description: This command does not create V3 editions or upgrade existing reports.
+      security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [profile_id]
+              properties:
+                profile_id: { type: string, format: uuid }
+                force: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Existing V2 report
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [contract_version, status, profile_id, report_id, links]
+                properties:
+                  contract_version: { const: astrotype_v2_generation_job_v1 }
+                  status: { const: already_exists }
+                  profile_id: { type: string, format: uuid }
+                  report_id: { type: string, format: uuid }
+                  links:
+                    type: object
+                    additionalProperties: false
+                    required: [report]
+                    properties:
+                      report: { type: string }
+        '202':
+          description: V2 generation queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SelfV2Queued'
+                unevaluatedProperties: false
+        '401': { description: Authentication required }
+        '403': { description: Access denied }
+        '404': { description: Profile not found }
+        '422': { description: Invalid request }
+        '503': { description: Self queue unavailable }
+
+  /v1/astrotype-v2/reports/generations/{generation_id}:
+    get:
+      operationId: getSelfGeneration
+      tags: [Reports]
+      summary: Poll the owned generation in its original edition
+      security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
+      parameters:
+        - name: generation_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Legacy generation or versioned progress with links
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SelfV2Generation'
+                  - $ref: '#/components/schemas/SelfV3ProgressFields'
+                    type: object
+                    required: [links]
+                    properties:
+                      links: { $ref: '#/components/schemas/SelfReportLinks' }
+                    unevaluatedProperties: false
+        '401': { description: Authentication required }
+        '403': { description: Access denied }
+        '404': { description: Generation not found }
+        '409': { $ref: '#/components/responses/SelfUnavailable' }
+        '422': { description: Invalid generation ID }
+
+  /v1/astrotype-v2/reports/{report_id}:
+    get:
+      operationId: getSelfReport
+      tags: [Reports]
+      summary: Read one stored Self edition
+      description: V3 clients must use the ordered sections as returned, not the legacy section filter.
+      security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SelfReportId'
+      responses:
+        '200':
+          description: V2 snapshot or V3 reader projection
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SelfV2Detail'
+                  - $ref: '#/components/schemas/SelfV3Detail'
+        '401': { description: Authentication required }
+        '403': { description: Access denied }
+        '404': { description: Report not found }
+        '409': { $ref: '#/components/responses/SelfUnavailable' }
+        '422': { description: Invalid report ID }
+
+  /v1/astrotype-v2/reports/{report_id}/progress:
+    get:
+      operationId: getSelfProgress
+      tags: [Reports]
+      summary: Read progress for this report only
+      security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SelfReportId'
+      responses:
+        '200':
+          description: Legacy segments or V3 chapter counters
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SelfV2Progress'
+                  - $ref: '#/components/schemas/SelfV3Progress'
+        '401': { description: Authentication required }
+        '403': { description: Access denied }
+        '404': { description: Report not found }
+        '409': { $ref: '#/components/responses/SelfUnavailable' }
+        '422': { description: Invalid report ID }
+
+  /v1/astrotype-v2/reports/{report_id}/regenerate:
+    post:
+      operationId: regenerateSelfReport
+      tags: [Reports]
+      summary: Regenerate V2 or resume missing work for an existing V3 generation
+      description: An omitted body is a legacy command, never permission to start or resume V3.
+      security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SelfReportId'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Required for failed_only. Reuse the UUID when replaying the same command.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: [object, 'null']
+                  additionalProperties: false
+                  properties:
+                    force: { type: boolean, default: true }
+                - type: object
+                  additionalProperties: false
+                  required: [scope, generation_id]
+                  properties:
+                    scope: { const: failed_only }
+                    generation_id: { type: string, format: uuid }
+      responses:
+        '202':
+          description: New V2 job or receipt for a V3 continuation
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SelfV2Queued'
+                    type: object
+                    required: [previous_report_id]
+                    properties:
+                      previous_report_id: { type: string, format: uuid }
+                    unevaluatedProperties: false
+                  - type: object
+                    additionalProperties: false
+                    required: [narrative_version, generation_id, report_id, retry_id, status]
+                    properties:
+                      narrative_version: { const: self_v3 }
+                      generation_id: { type: string, format: uuid }
+                      report_id: { type: string, format: uuid }
+                      retry_id: { type: string, format: uuid }
+                      status: { const: queued }
+        '401': { description: Authentication required }
+        '403': { description: Access denied }
+        '404': { description: Report or generation not found }
+        '409':
+          description: Incompatible command, unavailable retry or conflicting idempotency key
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [detail]
+                properties:
+                  detail: { enum: [Report operation not available, Retry not available, Retry conflict] }
+        '422':
+          description: Invalid command, header or path parameter
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [detail]
+                properties:
+                  detail:
+                    oneOf:
+                      - enum: [Invalid report command, Invalid idempotency key]
+                      - type: array
+                        items: { type: object }
+        '503': { description: Self queue unavailable }
+
+  /v1/astrotype-v2/reports/{report_id}/pdf:
+    get:
+      operationId: downloadSelfReportPdf
+      tags: [Reports]
+      summary: Download a legacy Self PDF
+      security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SelfReportId'
+      responses:
+        '200':
+          description: V2 PDF from the stored report
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { description: Authentication required }
+        '403': { description: Access denied }
+        '404': { description: Report not found }
+        '409':
+          description: PDF unavailable for V3, including published editions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SelfUnavailableError' }
+        '422': { description: Invalid report ID }
+
   /v1/health:
     get:
       operationId: getHealth
@@ -2367,6 +2601,12 @@ components:
       bearerFormat: JWT
 
   parameters:
+    SelfReportId:
+      name: report_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -2411,6 +2651,12 @@ components:
         default: 20
 
   responses:
+    SelfUnavailable:
+      description: Stored edition unavailable for this operation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SelfUnavailableError' }
+
     LegacyCareerRetired:
       description: Career v1 generation is retired; use the target Career product flow
       content:
@@ -2539,6 +2785,383 @@ components:
             $ref: "#/components/schemas/RefinementError"
 
   schemas:
+    SelfUnavailableError:
+      type: object
+      additionalProperties: false
+      required: [detail]
+      properties:
+        detail: { const: Report operation not available }
+
+    SelfReportLinks:
+      type: object
+      additionalProperties: false
+      required: [report, progress]
+      properties:
+        report: { type: string }
+        progress: { type: string }
+
+    SelfV2Queued:
+      type: object
+      required: [contract_version, generation_id, profile_id, user_id, status, force, links, celery_task_id]
+      properties:
+        contract_version: { const: astrotype_v2_generation_job_v1 }
+        generation_id: { type: string, format: uuid }
+        profile_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        status: { const: queued }
+        force: { type: boolean }
+        celery_task_id: { type: [string, 'null'] }
+        links:
+          type: object
+          additionalProperties: false
+          required: [progress]
+          properties:
+            progress: { type: string }
+
+    SelfV2Generation:
+      type: object
+      additionalProperties: false
+      required: [contract_version, generation_id, status, profile_id, report_id, celery_task_id, sections, diagnostics]
+      properties:
+        contract_version: { const: astrotype_v2_generation_status_v1 }
+        generation_id: { type: string, format: uuid }
+        status: { enum: [queued, running, already_exists, deterministic_ready, narrative_generating, narrative_failed, partial, ready, complete, failed] }
+        profile_id: { type: string, format: uuid }
+        report_id: { type: [string, 'null'], format: uuid }
+        celery_task_id: { type: [string, 'null'] }
+        links: { $ref: '#/components/schemas/SelfReportLinks' }
+        diagnostics:
+          type: object
+          additionalProperties: false
+          properties:
+            force: { type: boolean }
+            source: { const: birth_data_refinement }
+            stage: { enum: [started, pipeline, segments, assembled, publication_pending, existing_report_reused, existing_report_reused_after_wait] }
+            error_code: { enum: [self_queue_unavailable, self_worker_interrupted, self_refinement_interrupted, narrative_worker_interrupted, narrative_generation_failed] }
+        sections:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [section_id, grounding_status, owned_evidence_count, reference_evidence_count, segment_status, provider, model, error]
+            properties:
+              section_id: { type: string }
+              grounding_status: { type: [string, 'null'] }
+              owned_evidence_count: { type: [integer, 'null'] }
+              reference_evidence_count: { type: [integer, 'null'] }
+              segment_status: { type: string }
+              provider: { type: [string, 'null'] }
+              model: { type: [string, 'null'] }
+              error: { type: [string, 'null'] }
+
+    SelfV2SegmentFields:
+      type: object
+      required: [section_key, status, provider, model, prompt_version, error]
+      properties:
+        section_key: { type: string }
+        status: { type: string }
+        provider: { type: [string, 'null'] }
+        model: { type: [string, 'null'] }
+        prompt_version: { type: [string, 'null'] }
+        error: { type: [string, 'null'] }
+
+    SelfV2Progress:
+      type: object
+      additionalProperties: false
+      required: [contract_version, report_id, chart_id, status, total_segments, ready_segments, failed_segments, running_segments, segments]
+      properties:
+        contract_version: { const: astrotype_v2_report_progress_v1 }
+        report_id: { type: string, format: uuid }
+        chart_id: { type: string, format: uuid }
+        status: { enum: [queued, running, deterministic_ready, narrative_generating, narrative_failed, partial, ready, failed] }
+        total_segments: { type: integer, minimum: 0 }
+        ready_segments: { type: integer, minimum: 0 }
+        failed_segments: { type: integer, minimum: 0 }
+        running_segments: { type: integer, minimum: 0 }
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SelfV2SegmentFields'
+            unevaluatedProperties: false
+
+    SelfV2SnapshotValue:
+      description: Historical calculation and display metadata vary. Exclude V3 fields and chapters even in embedded copies.
+      propertyNames:
+        not: { enum: [narrative_version, missing_sections, limitations, retry_id, can_retry, hypotheses, hypothesis, raw_response, raw_error, diagnostics, draft, prompt, lease_token] }
+      not:
+        type: object
+        properties: { key: {}, title: {}, body: {} }
+        required: [key, title, body]
+      properties:
+        sections:
+          type: array
+          items:
+            type: object
+            propertyNames: { not: { const: key } }
+            properties:
+              section_id: { type: string }
+              title: { type: string }
+              body: { type: string }
+            $ref: '#/components/schemas/SelfV2SnapshotValue'
+      additionalProperties: { $ref: '#/components/schemas/SelfV2SnapshotValue' }
+      items: { $ref: '#/components/schemas/SelfV2SnapshotValue' }
+
+    SelfV2Fact:
+      type: object
+      additionalProperties: false
+      required: [id, chart_id, fact_type, fact_key, title, summary, weight, confidence, polarity, section_hint, payload, source_version, evidence]
+      properties:
+        id: { type: string, format: uuid }
+        chart_id: { type: string, format: uuid }
+        fact_type: { type: string }
+        fact_key: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        weight: { type: number }
+        confidence: { type: number }
+        polarity: { type: [string, 'null'] }
+        section_hint: { type: [string, 'null'] }
+        payload: { type: object, $ref: '#/components/schemas/SelfV2SnapshotValue' }
+        source_version: { type: string }
+        evidence:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, source_table, source_id, source_key, payload]
+            properties:
+              id: { type: string, format: uuid }
+              source_table: { type: string }
+              source_id: { type: [string, 'null'], format: uuid }
+              source_key: { type: [string, 'null'] }
+              payload: { type: object, $ref: '#/components/schemas/SelfV2SnapshotValue' }
+
+    SelfV2Detail:
+      type: object
+      additionalProperties: false
+      required: [contract_version, report, progress, outline, infographic, profile, facts, segments]
+      properties:
+        contract_version: { const: astrotype_v2_report_api_v1 }
+        report:
+          type: object
+          additionalProperties: false
+          required: [id, chart_id, status, version, deterministic_payload, narrative_payload, assembled_payload]
+          properties:
+            id: { type: string, format: uuid }
+            chart_id: { type: string, format: uuid }
+            status: { enum: [queued, running, deterministic_ready, narrative_generating, narrative_failed, partial, ready, complete, failed] }
+            version: { type: integer }
+            deterministic_payload: { type: object, $ref: '#/components/schemas/SelfV2SnapshotValue' }
+            narrative_payload: { type: object, $ref: '#/components/schemas/SelfV2SnapshotValue' }
+            assembled_payload: { type: object, $ref: '#/components/schemas/SelfV2SnapshotValue' }
+        progress: { $ref: '#/components/schemas/SelfV2Progress' }
+        outline: { type: [object, 'null'], $ref: '#/components/schemas/SelfV2SnapshotValue' }
+        infographic:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [id, status, source_version, calculation_layer]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string }
+            source_version: { type: string }
+            calculation_layer: { type: object, $ref: '#/components/schemas/SelfV2SnapshotValue' }
+        profile:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [id, name, birth_date, birth_time, birth_time_accuracy, birth_place, timezone, latitude, longitude]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            birth_date: { type: string, format: date }
+            birth_time: { type: [string, 'null'] }
+            birth_time_accuracy: { type: string }
+            birth_place: { type: string }
+            timezone: { type: string }
+            latitude: { type: number }
+            longitude: { type: number }
+        facts:
+          type: array
+          items: { $ref: '#/components/schemas/SelfV2Fact' }
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SelfV2SegmentFields'
+            type: object
+            unevaluatedProperties: false
+            required: [payload]
+            properties:
+              payload:
+                type: object
+                additionalProperties: false
+                properties:
+                  response:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      section_id: { type: string }
+                      title: { type: string }
+                      body: { type: string }
+
+    SelfV3Status:
+      enum: [deterministic_ready, narrative_generating, partial, narrative_failed, complete]
+
+    SelfV3ProgressFields:
+      description: Counters are null until a plan is stored. Only publication establishes complete.
+      type: object
+      required: [narrative_version, generation_id, report_id, status, ready_segments, total_segments, failed_segments, can_retry, error_code]
+      properties:
+        narrative_version: { const: self_v3 }
+        generation_id: { type: string, format: uuid }
+        report_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/SelfV3Status' }
+        ready_segments: { type: [integer, 'null'], minimum: 0 }
+        total_segments: { type: [integer, 'null'], minimum: 1 }
+        failed_segments: { type: [integer, 'null'], minimum: 0 }
+        can_retry: { type: boolean }
+        error_code: { enum: [null, chapter_unavailable, narrative_unavailable] }
+      oneOf:
+        - required: [total_segments, ready_segments, failed_segments]
+          properties:
+            status: { enum: [deterministic_ready, narrative_generating, narrative_failed] }
+            total_segments: { type: 'null' }
+            ready_segments: { type: 'null' }
+            failed_segments: { type: 'null' }
+        - required: [total_segments, ready_segments, failed_segments]
+          properties:
+            status: { not: { const: deterministic_ready } }
+            total_segments: { type: integer }
+            ready_segments: { type: integer }
+            failed_segments: { type: integer }
+      allOf:
+        - if:
+            properties:
+              status: { const: partial }
+          then:
+            properties:
+              error_code: { const: chapter_unavailable }
+              failed_segments: { minimum: 1 }
+              ready_segments: { minimum: 1 }
+          else:
+            if:
+              properties:
+                status: { const: narrative_failed }
+            then:
+              properties:
+                error_code: { const: narrative_unavailable }
+            else:
+              properties:
+                error_code: { type: 'null' }
+                can_retry: { const: false }
+                failed_segments: { enum: [0, null] }
+
+    SelfV3Progress:
+      $ref: '#/components/schemas/SelfV3ProgressFields'
+      unevaluatedProperties: false
+
+    SelfV3Fact:
+      type: object
+      oneOf:
+        - additionalProperties: false
+          required: [body, property, value]
+          properties:
+            body: { type: string }
+            property: { enum: [sign, house, retrograde, longitude, sign_degree] }
+            value: { type: [string, number, boolean] }
+        - additionalProperties: false
+          required: [participants, aspect, orb, limit, applying]
+          properties:
+            participants: { type: array, items: { type: string } }
+            aspect: { type: string }
+            orb: { type: [number, 'null'] }
+            limit: { type: number }
+            applying: { type: [boolean, 'null'] }
+        - additionalProperties: false
+          required: [category, group, share, members, population, emphasis]
+          properties:
+            category: { enum: [element, modality, house] }
+            group: { type: string }
+            share: { type: number }
+            members: { type: array, items: { type: string } }
+            population: { type: array, items: { type: string } }
+            emphasis: { type: [boolean, 'null'] }
+
+    SelfV3Heading:
+      type: object
+      required: [key, title]
+      properties:
+        key: { enum: [core, impression, perception, emotions, desires, action, closeness, conflict, blindspots, potential] }
+        title: { type: string }
+
+    SelfV3Detail:
+      type: object
+      additionalProperties: false
+      required: [report, progress]
+      properties:
+        progress: { $ref: '#/components/schemas/SelfV3Progress' }
+        report:
+          type: object
+          additionalProperties: false
+          required: [id, version, narrative_version, status, deterministic_payload, narrative_payload, missing_sections]
+          properties:
+            id: { type: string, format: uuid }
+            version: { type: integer, minimum: 1 }
+            narrative_version: { const: self_v3 }
+            status: { $ref: '#/components/schemas/SelfV3Status' }
+            deterministic_payload:
+              type: object
+              additionalProperties: false
+              required: [facts, limitations]
+              properties:
+                facts:
+                  type: array
+                  items: { $ref: '#/components/schemas/SelfV3Fact' }
+                limitations:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [body, unavailable]
+                    properties:
+                      body: { type: string }
+                      unavailable: { type: string }
+            missing_sections:
+              type: array
+              items:
+                $ref: '#/components/schemas/SelfV3Heading'
+                unevaluatedProperties: false
+            narrative_payload:
+              description: Only a published edition or a partial first report exposes accepted chapters.
+              type: [object, 'null']
+              additionalProperties: false
+              required: [sections]
+              properties:
+                sections:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/SelfV3Heading'
+                    type: object
+                    unevaluatedProperties: false
+                    required: [body]
+                    properties:
+                      body: { type: string }
+          oneOf:
+            - required: [status, narrative_payload]
+              properties:
+                status: { const: complete }
+                narrative_payload: { type: object }
+                missing_sections: { maxItems: 0 }
+            - required: [status, narrative_payload]
+              properties:
+                status: { const: partial }
+                narrative_payload: { type: object }
+                missing_sections: { minItems: 1 }
+            - required: [status, narrative_payload]
+              properties:
+                status: { not: { const: complete } }
+                narrative_payload: { type: 'null' }
+                missing_sections: { maxItems: 0 }
+
     CompleteChildQuestionnaireRequest:
       properties: {}
       additionalProperties: false

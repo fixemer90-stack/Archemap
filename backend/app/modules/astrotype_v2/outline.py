@@ -351,3 +351,39 @@ def start_self_outline(calculation: Admission, enqueue: Callable[[dict[str, obje
         return OutlineStart(calculation, "birth_time_insufficient_core")
     enqueue(calculation.claims.copy())
     return OutlineStart(calculation, None)
+
+
+_SELF_OWNERS = {
+    "pattern": "core",
+    "contact": "impression",
+    "cue": "perception",
+    "feeling": "emotions",
+    "value": "desires",
+    "step": "action",
+    "trust": "closeness",
+    "tension": "conflict",
+    "side_effect": "blindspots",
+    "application": "potential",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class SelfIdea:
+    """One synthesis conclusion (canonical identity, not its wording) and required evidence."""
+
+    conclusion: str
+    role: str
+    support: tuple[str, ...]
+    counter: tuple[str, ...] = ()
+
+
+def assign_self_ideas(ideas: tuple[SelfIdea, ...]) -> dict[str, tuple[SelfIdea, ...]]:
+    owned: dict[str, list[SelfIdea]] = {}
+    seen: set[str] = set()
+    for idea in ideas:
+        identity = " ".join(idea.conclusion.casefold().split())
+        if not identity or identity in seen or idea.role not in _SELF_OWNERS:
+            raise ValueError("invalid_self_ownership")
+        seen.add(identity)
+        owned.setdefault(_SELF_OWNERS[idea.role], []).append(idea)
+    return {key: tuple(rows) for key, rows in owned.items()}

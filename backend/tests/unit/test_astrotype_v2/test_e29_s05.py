@@ -49,3 +49,18 @@ def test_e29_05_02_core() -> None:
     strong = Admission(weak.claims | {"Mars.sign": "Pisces"}, weak.snapshot)
     assert o.start_self_outline(strong, sent.append).reason is None
     assert sent == [strong.claims] and sent[0] is not strong.claims
+
+
+def test_e29_05_03_owner() -> None:
+    shared = ("Moon.sign",)
+    step = o.SelfIdea("trial_recording", "step", shared)
+    assert o.assign_self_ideas((step,)) == {"action": (step,)}
+    others = tuple(
+        o.SelfIdea(name, role, shared)
+        for name, role in [("audience", "cue"), ("anxiety", "feeling"), ("recognition", "value")]
+    )
+    assert set(o.assign_self_ideas((*others, step))) == {"perception", "emotions", "desires", "action"}
+    with pytest.raises(ValueError):
+        o.assign_self_ideas((step, o.SelfIdea(" TRIAL_RECORDING ", "cue", shared)))
+    with pytest.raises(ValueError):
+        o.assign_self_ideas((o.SelfIdea("extra", "development", shared),))

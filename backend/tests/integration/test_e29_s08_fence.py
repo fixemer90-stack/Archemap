@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.modules.astrotype_v2 import models as m
@@ -94,3 +94,33 @@ async def test_e29_08_04_intent(factory: Factory) -> None:
     await transport()
     await transport()
     assert sent == [token]
+
+
+async def expire(factory: Factory, token: UUID) -> None:
+    async with factory.begin() as db:
+        await db.execute(
+            update(m.SelfAttemptV3)
+            .where(m.SelfAttemptV3.lease_token == token)
+            .values(lease_until=func.clock_timestamp())
+        )
+
+
+async def test_e29_08_05_crash(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await seed(factory)
+    jobs = Jobs(factory)
+    first = await jobs.claim(eid, "")
+    assert first
+    await expire(factory, first)
+    second = await Jobs(factory).claim(eid, "")
+    assert second and second != first
+    assert await jobs.intent(eid, "", second)
+    await expire(factory, second)
+    assert await Jobs(factory).claim(eid, "") is None
+    async with factory() as db:
+        assert list(
+            await db.scalars(
+                select(m.SelfAttemptV3.status).where(m.SelfAttemptV3.edition_id == eid).order_by(m.SelfAttemptV3.number)
+            )
+        ) == ["cancelled", "unknown"]

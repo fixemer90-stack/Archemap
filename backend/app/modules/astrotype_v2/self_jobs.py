@@ -66,6 +66,13 @@ async def _request(db: AsyncSession, ed: Edition, key: str) -> ll.SelfRequest:
     return ll.self_request(packet)
 
 
+def _recover(history: list[Attempt], now: datetime) -> None:
+    for row in history:
+        if row.status == "running" and (not row.lease_until or row.lease_until <= now):
+            row.status = "unknown" if row.intent_at else "cancelled"
+            row.error_code = "outcome_unknown" if row.intent_at else "lease_expired"
+
+
 class Jobs:
     def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self.factory = factory
@@ -76,6 +83,7 @@ class Jobs:
             if not ed or (key and key not in ed.plan):
                 return None
             history = await _history(db, eid)
+            _recover(history, await _now(db))
             same = [a for a in history if a.chapter_key == key]
             if any(a.status not in ("failed", "cancelled") for a in same):
                 return None
@@ -112,3 +120,15 @@ class Jobs:
                 return None
             row.intent_at = now
             return request
+
+    async def fail(self, eid: UUID, key: str, token: UUID, *, unknown: bool, code: str) -> bool:
+        async with self.factory.begin() as db:
+            ed = await _lock(db, eid)
+            if not ed:
+                return False
+            row = await _owned(db, ed, key, token)
+            if not row or not row.intent_at:
+                return False
+            row.status = "unknown" if unknown else "failed"
+            row.error_code = "outcome_unknown" if unknown else code
+            return True

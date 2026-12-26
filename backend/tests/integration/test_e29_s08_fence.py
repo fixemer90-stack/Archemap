@@ -167,7 +167,8 @@ async def test_e29_08_06_late(factory: Factory) -> None:
     old = await jobs.claim(eid, key)
     assert old and await jobs.intent(eid, key, old)
     assert await jobs.fail(eid, key, old, unknown=False, code="invalid_json")
-    winner = await jobs.claim(eid, key)
+    assert not await jobs.claim(eid, key)
+    winner = await jobs.claim(eid, key, retry_after=old)
     assert winner and await jobs.intent(eid, key, winner)
     body = ll.SelfChapter(version="self_chapter_v3", key=key, body="  Original.\n")
     assert await jobs.finish(eid, key, winner, body)
@@ -186,12 +187,24 @@ async def test_e29_08_07_budget(factory: Factory) -> None:
     token = await jobs.claim(eid, "")
     assert token and await jobs.intent(eid, "", token)
     assert await jobs.fail(eid, "", token, unknown=False, code="invalid_json")
-    for _ in range(2):
-        assert await Jobs(factory).claim(eid, "") is None
     async with factory() as db:
         assert (
             await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid)) == "calls_exhausted"
         )
+    assert await Jobs(factory).claim(eid, "", retry_after=token) is None
+
+
+async def test_e29_08_10_unknown_slot(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await ready(factory)
+    jobs = Jobs(factory)
+    first = await jobs.claim(eid, "core")
+    assert first and await jobs.intent(eid, "core", first)
+    second = await jobs.claim(eid, "action")
+    assert second and await jobs.intent(eid, "action", second)
+    await expire(factory, first)
+    assert not await Jobs(factory).claim(eid, "desires")
 
 
 async def test_e29_08_07_intent_count(factory: Factory) -> None:

@@ -110,7 +110,7 @@ class Jobs:
     def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self.factory = factory
 
-    async def claim(self, eid: UUID, key: str) -> UUID | None:
+    async def claim(self, eid: UUID, key: str, *, retry_after: UUID | None = None) -> UUID | None:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
             if not ed or (key and key not in ed.plan):
@@ -122,11 +122,18 @@ class Jobs:
             same = [a for a in history if a.chapter_key == key]
             if any(a.status not in ("failed", "cancelled") for a in same):
                 return None
+            # A retry authorizes only the last confirmed rejection, never its successor.
+            rejected = [a for a in same if a.status == "failed"]
+            if rejected:
+                if retry_after is None or rejected[-1].lease_token != retry_after:
+                    return None
+            elif retry_after is not None:
+                return None
             job = await _job(db, eid)
             now = await _now(db)
             if _blocked(job, history, key, now):
                 return None
-            if sum(a.status == "running" for a in history) >= job.policy["parallel"]:
+            if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
                 return None
             if not key:
                 facts = await db.scalar(select(SelfSnapshotV3.facts).where(SelfSnapshotV3.id == ed.snapshot_id))
@@ -185,6 +192,8 @@ class Jobs:
                 return False
             row.status = "unknown" if unknown else "failed"
             row.error_code = "outcome_unknown" if unknown else code
+            job = await _job(db, eid)
+            _blocked(job, await _history(db, eid), key, await _now(db))
             return True
 
     async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:

@@ -6,6 +6,8 @@ import asyncio
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+import httpx
+
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2.segment_validation import SelfRefusalError
 from app.modules.llm.exceptions import LLMError, LLMInvalidResponseError
@@ -15,13 +17,16 @@ if TYPE_CHECKING:
     from app.modules.astrotype_v2.self_jobs import Jobs
 
 
-async def run_self_job(edition_id: UUID, jobs: Jobs, provider: DeepSeekProvider) -> None:
+async def run_self_job(
+    edition_id: UUID, jobs: Jobs, provider: DeepSeekProvider, *, retry_after: dict[str, UUID] | None = None
+) -> None:
+    retries = dict(retry_after or {})
     policy, missing = await jobs.prepare(edition_id)
     if provider.max_retries != 0 or provider.model_name != policy["model"]:
         raise ValueError("self_provider_policy")
 
     async def execute(key: str) -> bool:
-        token = await jobs.claim(edition_id, key)
+        token = await jobs.claim(edition_id, key, retry_after=retries.get(key))
         if token is None:
             return False
         request = await jobs.intent(edition_id, key, token)
@@ -37,7 +42,17 @@ async def run_self_job(edition_id: UUID, jobs: Jobs, provider: DeepSeekProvider)
             await jobs.fail(edition_id, key, token, unknown=False, code=code)
         except LLMError as exc:
             # Transport loss does not prove that the supplier rejected the request.
-            await jobs.fail(edition_id, key, token, unknown=True, code=exc.code)
+            cause = exc.__cause__
+            refused = isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in {
+                400,
+                401,
+                403,
+                404,
+                413,
+                422,
+                429,
+            }
+            await jobs.fail(edition_id, key, token, unknown=not refused, code=exc.code)
         else:
             return await jobs.finish(edition_id, key, token, result)
         return False

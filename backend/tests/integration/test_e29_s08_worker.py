@@ -134,6 +134,24 @@ async def saved(factory: Factory, eid: UUID) -> dict[str, tuple[UUID, UUID, obje
         }
 
 
+async def test_e29_08_05_rate_limit(factory: Factory) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, _ = await seed(factory)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).respond(429)
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        async with factory() as db:
+            row = (await db.scalars(select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid))).one()
+            assert row.status == "failed" and row.lease_token
+            previous = {"": row.lease_token}
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        assert route.call_count == 1
+        for _ in range(2):
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=previous)
+        assert route.call_count == 2
+
+
 async def test_e29_08_09_resume(factory: Factory) -> None:
     from app.modules.astrotype_v2.self_jobs import Jobs
 
@@ -151,7 +169,14 @@ async def test_e29_08_09_resume(factory: Factory) -> None:
         mock.post(URL).mock(side_effect=respond)
         for number, rejected in enumerate(({"desires", "action"}, {"desires"}, set(), set())):
             sent.clear()
-            await worker.run_self_job(eid, Jobs(factory), provider())
+            async with factory() as db:
+                rows = await db.scalars(
+                    select(m.SelfAttemptV3)
+                    .where(m.SelfAttemptV3.edition_id == eid, m.SelfAttemptV3.status == "failed")
+                    .order_by(m.SelfAttemptV3.number)
+                )
+                retries = {row.chapter_key: row.lease_token for row in rows if row.lease_token}
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retries)
             assert sorted(sent) == sorted(keys - previous.keys())
             if not number:
                 assert sent[0] == ""

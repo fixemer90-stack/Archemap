@@ -351,7 +351,9 @@ async def send_self(
 
 
 def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:
-    choices = response.get("choices") if isinstance(response, dict) else None
+    if not isinstance(response, dict):
+        raise SelfRefusalError("transport", "invalid_response")
+    choices = response.get("choices")
     choice = choices[0] if isinstance(choices, list) and choices else None
     if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
         raise SelfRefusalError("transport", "incomplete")
@@ -362,8 +364,8 @@ def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:
     try:
         data = json.loads(content)
     except (ValueError, RecursionError):
-        data = None
-    if data is None:
+        data = ...
+    if data is ...:
         raise SelfRefusalError("json", "invalid_json")
     if not isinstance(data, dict):
         raise SelfRefusalError("contract", "invalid_object")

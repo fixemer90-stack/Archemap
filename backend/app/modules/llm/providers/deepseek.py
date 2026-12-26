@@ -103,7 +103,14 @@ class DeepSeekProvider:
                             code="llm_provider_unavailable",
                         ) from exc
                 else:
-                    response_payload = response.json()
+                    try:
+                        response_payload = response.json()
+                    except (ValueError, RecursionError):
+                        if decode is None:
+                            raise
+                        response_payload = None
+                    if decode is not None and not isinstance(response_payload, dict):
+                        return decode(None)
                     tracking.response(response_payload)
                     parsed = (
                         decode(response_payload)

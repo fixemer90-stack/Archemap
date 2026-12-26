@@ -185,3 +185,23 @@ async def test_e29_07_05_voice() -> None:
     legacy = ll.SelfRequest(request.source, request.key, "self_chapter_v3_initial")
     assert "Начни с узнаваемой ситуации" in legacy.messages()[0]["content"]
     assert legacy.messages()[1] == request.messages()[1]
+
+
+def test_e29_07_01_null_is_json_not_chapter() -> None:
+    with pytest.raises(v.SelfRefusalError, match="contract:invalid_object"):
+        ll.decode_self_chapter({"choices": [{"finish_reason": "stop", "message": {"content": "null"}}]}, "core")
+
+
+async def test_e29_07_01_broken_transport() -> None:
+    provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
+    packet = si.self_packet(uuid4(), facts(), ())
+    request = ll.self_request(ll.accept_self(packet, synthesis(packet)), "closeness")
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post("https://api.deepseek.com/chat/completions").respond(200, content=b"{bad")
+        with pytest.raises(v.SelfRefusalError, match="transport:invalid_response"):
+            await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=lambda _: None)
+
+
+async def test_e29_07_04_do_not_assume_from_word_prefix() -> None:
+    text = "Вы пережили развод или просто устали от споров — я этого не знаю."
+    assert (await chapter(text)).body == text

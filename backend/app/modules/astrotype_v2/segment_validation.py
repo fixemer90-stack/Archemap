@@ -251,7 +251,8 @@ def check_self_prose(body: str, rows: tuple[tuple[str, str], ...]) -> tuple[str,
     uncertain = False
     for part in re.findall(r"[^.!?]+[.!?]*", body.casefold()):
         sentence = " ".join(part.split())
-        if _PRESUPPOSED.match(sentence) or ("?" not in sentence and _ASSERTED.match(sentence)):
+        alternative = re.search(r"\b(?:или|либо|ли)\b", sentence)
+        if not alternative and (_PRESUPPOSED.match(sentence) or ("?" not in sentence and _ASSERTED.match(sentence))):
             raise SelfRefusalError("attribution", "unsupported_personal_fact")
         pair = _PAIR.fullmatch(sentence)
         if pair:

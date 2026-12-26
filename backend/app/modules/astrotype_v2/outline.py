@@ -387,3 +387,53 @@ def assign_self_ideas(ideas: tuple[SelfIdea, ...]) -> dict[str, tuple[SelfIdea, 
         seen.add(identity)
         owned.setdefault(_SELF_OWNERS[idea.role], []).append(idea)
     return {key: tuple(rows) for key, rows in owned.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedChapter:
+    topic: SelfTopic
+    ideas: tuple[SelfIdea, ...]
+    excluded: tuple[tuple[str, str], ...]
+
+    @property
+    def reason(self) -> str | None:
+        return None if self.ideas else "insufficient_material"
+
+
+@dataclass(frozen=True, slots=True)
+class SelfOutline:
+    chapters: tuple[PlannedChapter, ...]
+
+    def __post_init__(self) -> None:
+        if tuple(row.topic for row in self.chapters) != SELF_V3:
+            raise ValueError("invalid_self_catalog")
+
+    @property
+    def missing(self) -> tuple[str, ...]:
+        return tuple(row.topic.key for row in self.chapters if row.reason)
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing
+
+
+def plan_self(claims: dict[str, object], ideas: tuple[SelfIdea, ...]) -> SelfOutline:
+    """Check every proposed angle against the same admission. Never weaken a premise."""
+    owned = assign_self_ideas(ideas)
+    rows = []
+    for topic in SELF_V3:
+        accepted = []
+        excluded: set[tuple[str, str]] = set()
+        for idea in owned.get(topic.key, ()):
+            group = self_v3_group(claims, idea.support, counter=idea.counter)
+            excluded.update(group.excluded)
+            excluded.update((key, "derived") for key in group.derived)
+            required = self_v3_group(claims, idea.support)
+            if required.excluded or required.derived:
+                continue
+            if group.independent < (2 if topic.key == "core" else 1):
+                excluded.add((idea.conclusion, "insufficient_independent_sources"))
+                continue
+            accepted.append(SelfIdea(idea.conclusion, idea.role, group.support, group.counter))
+        rows.append(PlannedChapter(topic, tuple(accepted), tuple(sorted(excluded))))
+    return SelfOutline(tuple(rows))

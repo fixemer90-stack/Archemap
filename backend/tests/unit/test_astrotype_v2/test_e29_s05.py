@@ -64,3 +64,37 @@ def test_e29_05_03_owner() -> None:
         o.assign_self_ideas((step, o.SelfIdea(" TRIAL_RECORDING ", "cue", shared)))
     with pytest.raises(ValueError):
         o.assign_self_ideas((o.SelfIdea("extra", "development", shared),))
+
+
+def ideas() -> tuple[o.SelfIdea, ...]:
+    return (
+        o.SelfIdea("connection", "pattern", ("Moon.sign", "Mars.sign")),
+        o.SelfIdea("entry", "contact", ("Ascendant.sign",)),
+        *(
+            o.SelfIdea(name, role, ("Moon.sign",), ("Sun.sign",))
+            for name, role in [
+                ("detail", "cue"),
+                ("fear", "feeling"),
+                ("recognition", "value"),
+                ("record", "step"),
+                ("ask", "trust"),
+                ("pull", "tension"),
+                ("impact", "side_effect"),
+                ("skill", "application"),
+            ]
+        ),
+    )
+
+
+def test_e29_05_04_insufficient() -> None:
+    claims: dict[str, object] = {"Moon.sign": "Leo", "Mars.sign": "Pisces", "Sun.sign": "Gemini"}
+    limited = o.plan_self(claims, ideas())
+    assert limited.missing == ("impression",) and not limited.complete
+    assert limited.chapters[1].excluded == (("Ascendant.sign", "not_admitted"),)
+    assert limited.chapters[1].reason == "insufficient_material" and not limited.chapters[1].ideas
+    assert limited.chapters[2].ideas[0].counter == ("Sun.sign",)
+    alt = o.SelfIdea("questions", "contact", ("Mars.sign",))
+    recovered = o.plan_self(claims, (*ideas(), alt))
+    assert recovered.complete and recovered.chapters[1].ideas == (alt,)
+    assert not o.plan_self(claims, ideas()[:-1]).complete
+    assert not o.plan_self(claims, (o.SelfIdea("weak", "pattern", ("Moon.sign",)), *ideas()[1:], alt)).complete

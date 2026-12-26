@@ -13,6 +13,7 @@ from sqlalchemy import DateTime, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
 from app.modules.astrotype_v2.models import SelfChapterV3, SelfSnapshotV3, SelfSynthesisV3
 from app.modules.astrotype_v2.models import SelfEditionV3 as Edition
@@ -20,6 +21,11 @@ from app.modules.astrotype_v2.models import SelfJobV3 as Job
 from app.modules.astrotype_v2.outline import accepts_self_core
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
+from app.modules.astrotype_v2.self_publication import publication_pin
+from app.modules.authorization.report_access import ReportAccessPolicy
+from app.modules.authorization.service import EntitlementsService
+from app.modules.profiles.models import PersonProfile
+from app.modules.users.models import User
 
 
 async def _lock(db: AsyncSession, eid: UUID) -> Edition | None:
@@ -245,6 +251,89 @@ def _rearm(
         job.dispatched_at = now
 
 
+async def retry_source_current(db: AsyncSession, ed: Edition, job: Job) -> bool:
+    """Use the admission pin, not the current profile as a replacement source."""
+    if job.policy.get("prompt") != "self_chapter_v3_free" or not job.policy.get("publication"):
+        return False
+    pin = await publication_pin(AstrotypeV2Repository(db), ed.user_id, ed.profile_id, ed.snapshot_id)
+    if not pin["revision"] or pin != job.policy["publication"]:
+        return False
+    s = SelfSnapshotV3
+    created = select(s.created_at).where(s.id == ed.snapshot_id).scalar_subquery()
+    newer = select(s.id).where(
+        s.user_id == ed.user_id,
+        s.profile_id == ed.profile_id,
+        s.created_at > created,
+        s.source_revision != pin["revision"],
+    )
+    return not await db.scalar(newer.limit(1))
+
+
+async def _manual_access(db: AsyncSession, eid: UUID) -> bool | None:
+    # Lock in the same order as admission and publication, before the edition.
+    route = (
+        await db.execute(
+            select(Attempt.user_id, Attempt.profile_id)
+            .where(Attempt.edition_id == eid, Attempt.usage["retry_id"].astext.is_not(None))
+            .limit(1)
+        )
+    ).one_or_none()
+    if not route:
+        return None
+    uid, pid = route
+    owner = await db.scalar(
+        select(User.id).filter_by(id=uid, is_active=True, is_verified=True).with_for_update(read=True)
+    )
+    if not owner or not await db.scalar(
+        select(PersonProfile.id).filter_by(id=pid, user_id=uid).with_for_update(read=True)
+    ):
+        return False
+    return (await ReportAccessPolicy(EntitlementsService(db)).check(uid, BASIC_REPORT_TYPE)).allowed
+
+
+async def resumable_chapters(
+    db: AsyncSession, ed: Edition, job: Job, history: list[Attempt], missing: set[str]
+) -> list[Attempt]:
+    """Only a cleared supplier halt permits a new reader decision. Never consume a scheduled retry."""
+    if (
+        not missing
+        or job.stop_reason
+        or job.dispatch_token not in (None, _PARKED)
+        or any(a.status in ("running", "pending", "unknown") for a in history)
+    ):
+        return []
+    latest = {a.chapter_key: a for a in history if a.status != "cancelled"}
+    eligible = []
+    for key in ed.plan:
+        if key not in missing or exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"]):
+            continue
+        row = latest.get(key)
+        if (
+            not row
+            or row.status != "failed"
+            or not row.intent_at
+            or not row.lease_token
+            or row.error_code != "provider_auth"
+            or (row.usage or {}).get("action") != "halt"
+        ):
+            return []
+        eligible.append(row)
+    if not eligible or not await retry_source_current(db, ed, job):
+        return []
+    delayed = await _deferred(db, job)
+    if None in delayed or any(row.chapter_key in delayed for row in eligible):
+        return []
+    # Revalidate the frozen inputs and context budget without sending anything.
+    accepted = await AstrotypeV2Repository(db).load_self_synthesis(
+        user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id
+    )
+    if not accepted or any(
+        ll.self_request(accepted, row.chapter_key).input_bytes > job.policy["input_bytes"] for row in eligible
+    ):
+        return []
+    return eligible if await _now(db) < job.deadline else []
+
+
 class Jobs:
     def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self.factory = factory
@@ -322,12 +411,19 @@ class Jobs:
     async def intent(self, eid: UUID, key: str, token: UUID) -> ll.SelfRequest | None:
         async with self.factory.begin() as db:
             await db.execute(text("SET LOCAL synchronous_commit = on"))
+            access = await _manual_access(db, eid) if key else None
             ed = await _lock(db, eid)
             if not ed:
                 return None
             row = await _owned(db, ed, key, token)
             if not row or row.intent_at:
                 return None
+            if access is not None:
+                manual_job = await _job(db, eid)
+                if not access or not await retry_source_current(db, ed, manual_job):
+                    manual_job.stop_reason = "retry_unavailable"
+                    row.status = "cancelled"
+                    return None
             request = await _request(db, ed, key)
             now = await _now(db)
             if not row.lease_until or row.lease_until <= now:

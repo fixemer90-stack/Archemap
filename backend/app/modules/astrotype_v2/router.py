@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidatorFunctionWrapHandler, WrapValidator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,10 +32,11 @@ from app.modules.astrotype_v2.infographic_data import build_infographic_api_payl
 from app.modules.astrotype_v2.pdf import generate_v2_report_pdf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_errors import public_error_code
-from app.modules.astrotype_v2.self_reader import self_response
+from app.modules.astrotype_v2.self_reader import accept_retry, self_response
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
 from app.modules.profiles.models import PersonProfile
+from app.modules.users.models import User
 
 router = APIRouter(prefix="/astrotype-v2", tags=["astrotype-v2"])
 
@@ -46,9 +47,22 @@ class GenerateV2ReportRequest(BaseModel):
 
 
 class RegenerateV2ReportRequest(BaseModel):
+    model_config = {"extra": "forbid"}
     force: bool = True
-    scope: str | None = None
-    generation_id: UUID | None = None
+
+
+class RetrySelfV3Request(BaseModel):
+    model_config = {"extra": "forbid"}
+    scope: Literal["failed_only"]
+    generation_id: UUID
+
+
+def _validate_command(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    # FastAPI's default validation response includes the submitted input.
+    try:
+        return handler(value)
+    except ValueError:
+        raise HTTPException(422, "Invalid report command") from None
 
 
 @router.post("/reports", status_code=status.HTTP_202_ACCEPTED)
@@ -299,18 +313,38 @@ async def regenerate_v2_report(
     report_id: UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[UUID, Depends(get_current_user)],
-    body: Annotated[RegenerateV2ReportRequest | None, Body()] = None,
+    body: Annotated[
+        RegenerateV2ReportRequest | RetrySelfV3Request | None, Body(), WrapValidator(_validate_command)
+    ] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
-    """Queue safe v2 regeneration for an existing report owner."""
+    """Keep legacy regeneration distinct from continuation of one frozen edition."""
 
+    retry = body if isinstance(body, RetrySelfV3Request) else None
+    if retry:
+        # Serialize owner-scoped keys before acquiring any shared report/job lock.
+        owner = await db.scalar(
+            select(User.id).filter_by(id=current_user, is_active=True, is_verified=True).with_for_update(key_share=True)
+        )
+        if not owner:
+            raise HTTPException(403, "Access denied")
     repository = AstrotypeV2Repository(db)
-    report = await _load_basic_report_for_user(
+    report = await _authorized_report(
         repository=repository,
-        retry=body,
+        retry=retry,
         db=db,
         report_id=report_id,
         user_id=current_user,
     )
+    if report is None:
+        if not retry or not idempotency_key:
+            raise HTTPException(409, "Retry not available")
+        try:
+            key = UUID(idempotency_key)
+        except ValueError:
+            raise HTTPException(422, "Invalid idempotency key") from None
+        receipt = await accept_retry(db, current_user, report_id, retry.generation_id, key)
+        return JSONResponse(status_code=202, content=receipt)
     chart = await repository.get_chart(report.chart_id)
     if chart is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chart is not available")
@@ -323,7 +357,7 @@ async def regenerate_v2_report(
         profile_id=chart.profile_id,
         user_id=current_user,
         queue=generate_natal_report_v2,
-        force=(body.force if body is not None else True),
+        force=(body.force if isinstance(body, RegenerateV2ReportRequest) else True),
     )
     payload = {**response.payload, "previous_report_id": str(report.id)}
     return JSONResponse(status_code=response.status_code, content=payload)
@@ -437,9 +471,8 @@ async def _load_basic_report_for_user(
     db: AsyncSession,
     report_id: UUID,
     user_id: UUID,
-    retry: RegenerateV2ReportRequest | None = None,
 ) -> models.NatalReport:
-    report = await _authorized_report(repository=repository, db=db, report_id=report_id, user_id=user_id, retry=retry)
+    report = await _authorized_report(repository=repository, db=db, report_id=report_id, user_id=user_id)
     if report is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report operation not available")
     return report
@@ -451,20 +484,23 @@ async def _authorized_report(
     db: AsyncSession,
     report_id: UUID,
     user_id: UUID,
-    retry: RegenerateV2ReportRequest | None = None,
+    retry: RetrySelfV3Request | None = None,
 ) -> models.NatalReport | None:
     """An authorized V3 identity is not a legacy report."""
     chart_id = await repository.get_owned_report_chart_id(report_id=report_id, user_id=user_id)
     if chart_id is None and await repository.get_owned_self_edition_id(report_id=report_id, user_id=user_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
 
-    if retry is not None and retry.generation_id is not None:
-        await _owned_generation_edition(db=db, generation_id=retry.generation_id, current_user=user_id)
+    target = None
+    if retry is not None:
+        target = await _owned_generation_edition(db=db, generation_id=retry.generation_id, current_user=user_id)
     await _require_basic_report_access(db=db, user_id=user_id)
     # Never interpret a versioned command or a private edition as a legacy force request.
     if chart_id is None:
+        if retry and target != report_id:
+            raise HTTPException(409, "Retry not available")
         return None
-    if retry is not None and retry.model_fields_set & {"scope", "generation_id"}:
+    if retry is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report operation not available")
     report = await repository.get_report(report_id)
     if report is None:

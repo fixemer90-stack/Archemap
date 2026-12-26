@@ -6,17 +6,17 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.outline import SelfOutline, restore_self_outline
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.astrotype_v2.segment_validation import check_self_prose
-from app.modules.astrotype_v2.self_jobs import exhaustion
+from app.modules.astrotype_v2.self_jobs import exhaustion, resumable_chapters
 
 
 @dataclass(frozen=True)
@@ -169,7 +169,8 @@ async def self_response(
             ready_segments=len(state.ready) if state.plan else None,
             total_segments=len(state.plan.keys) if state.plan else None,
             failed_segments=(len(state.missing) if stopped else 0) if state.plan else None,
-            can_retry=False,
+            can_retry=stopped
+            and bool(await resumable_chapters(db, state.edition, state.job, state.history, state.missing)),
             error_code="chapter_unavailable" if status == "partial" else "narrative_unavailable" if stopped else None,
         )
         if view == "detail":
@@ -180,3 +181,46 @@ async def self_response(
         return progress
     except (ValueError, TypeError, KeyError, AttributeError, IndexError):
         raise HTTPException(409, "Report operation not available") from None
+
+
+async def accept_retry(db: AsyncSession, uid: UUID, eid: UUID, gid: UUID, request_id: UUID) -> dict[str, str]:
+    """Owner and exact edition/job locked by the route. Replays never re-arm a consumed decision."""
+    attempt = m.SelfAttemptV3
+    previous = (
+        await db.execute(
+            select(attempt.edition_id, attempt.usage["retry_id"].astext)
+            .where(attempt.user_id == uid, attempt.usage["retry_request"].astext == str(request_id))
+            .distinct()
+        )
+    ).one_or_none()
+    if previous:
+        if previous[0] != eid:
+            raise HTTPException(409, "Retry conflict")
+        retry_id = previous[1]
+    else:
+        await db.execute(text("SET LOCAL synchronous_commit = on"))
+        await db.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('self_v3:deepseek:limit'))"))
+        try:
+            state = await read_state(db, uid, eid)
+            if state.published or state.job.id != gid:
+                raise ValueError("incompatible_retry")
+            rows = await resumable_chapters(db, state.edition, state.job, state.history, state.missing)
+            now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+            if not rows or now >= state.job.deadline:
+                raise ValueError("retry_unavailable")
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+            raise HTTPException(409, "Retry not available") from None
+        retry_id = str(uuid4())
+        for row in rows:
+            row.usage = {
+                **(row.usage or {}),
+                "retry_request": str(request_id),
+                "retry_id": retry_id,
+                "action": "regenerate",
+                "not_before": now.isoformat(),
+            }
+        state.job.dispatch_token = state.job.dispatch_until = state.job.dispatched_at = None
+        await db.commit()
+    return dict(
+        narrative_version="self_v3", report_id=str(eid), generation_id=str(gid), retry_id=retry_id, status="queued"
+    )

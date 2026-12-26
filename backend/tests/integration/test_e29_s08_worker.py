@@ -715,18 +715,19 @@ async def assert_private(factory: Factory, eid: UUID, *markers: str) -> None:
     from app.dependencies import get_current_user, get_db
     from app.modules.astrotype_v2 import router as api
 
-    # S09 has not mounted a V3 reader. Existing status/progress routes must not expose V3 attempts.
+    # S09 exposes progress to the owner, but the edition ID is never a job ID.
     async with factory() as db:
-        uid = await db.scalar(select(m.SelfEditionV3.user_id).where(m.SelfEditionV3.id == eid))
-        assert uid
+        uid, gid = (await db.execute(select(m.SelfJobV3.user_id, m.SelfJobV3.id).filter_by(edition_id=eid))).one()
         app = FastAPI()
         app.include_router(api.router)
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_current_user] = lambda: uid
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            for path in (f"generations/{eid}", f"{eid}/progress"):
+            for path, expected in ((f"generations/{eid}", 404), (f"generations/{gid}", 200), (f"{eid}/progress", 200)):
                 response = await client.get(f"/astrotype-v2/reports/{path}")
-                assert response.status_code == 404
+                assert response.status_code == expected
+                if expected == 200:
+                    assert response.json()["generation_id"] == str(gid) and response.json()["report_id"] == str(eid)
                 assert all(marker not in response.text for marker in markers)
         for table in (m.SelfAttemptV3, m.SelfJobV3, m.SelfSynthesisV3, m.SelfChapterV3, m.SelfQuotaDebitV3):
             rows = (await db.execute(select(table.__table__).where(table.edition_id == eid))).all()

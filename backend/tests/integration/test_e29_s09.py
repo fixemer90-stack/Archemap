@@ -1,0 +1,93 @@
+"""Self V3 prepublication checks on the migrated S08 socket-only cluster."""
+
+import pytest
+from sqlalchemy import select
+
+from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import report_assembler as assembly
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+from app.modules.astrotype_v2.segment_inputs import SelfPacket
+from app.modules.astrotype_v2.self_jobs import Jobs
+from tests.integration.test_e29_s04 import private_pg as private_pg
+from tests.integration.test_e29_s08_worker import Factory, seed
+from tests.integration.test_e29_s08_worker import factory as factory
+from tests.integration.test_e29_s08_worker import worker_url as worker_url
+from tests.unit.test_astrotype_v2.test_e29_s06 import synthesis
+
+Candidate = tuple[m.SelfEditionV3, m.SelfJobV3, ll.AcceptedSelf, list[m.SelfChapterV3]]
+
+
+@pytest.fixture
+async def candidate(factory: Factory) -> Candidate:
+    eid, original = await seed(factory)
+    jobs = Jobs(factory)
+    for key in ("", *reversed(original.plan.keys)):
+        token = await jobs.claim(eid, key)
+        assert token
+        req = await jobs.intent(eid, key, token)
+        assert req
+        if isinstance(req.source, SelfPacket):
+            result: ll.AcceptedSelf | ll.SelfChapter = ll.accept_self(req.source, synthesis(req.source))
+        else:
+            result = ll.SelfChapter(version="self_chapter_v3", key=key, body=f"Synthetic {key}.")
+        assert await jobs.finish(eid, key, token, result)
+    async with factory() as db:
+        ed = await db.get(m.SelfEditionV3, eid)
+        assert ed
+        job = (await db.scalars(select(m.SelfJobV3).where(m.SelfJobV3.edition_id == eid))).one()
+        accepted = await AstrotypeV2Repository(db).load_self_synthesis(
+            user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid
+        )
+        assert accepted
+        rows = list(
+            await db.scalars(
+                select(m.SelfChapterV3).where(m.SelfChapterV3.edition_id == eid).order_by(m.SelfChapterV3.created_at)
+            )
+        )
+        assert [row.chapter_key for row in rows] == list(reversed(ed.plan))
+        return ed, job, accepted, rows
+
+
+async def test_e29_09_02_substitution(candidate: Candidate, factory: Factory) -> None:
+    ed, job, accepted, rows = candidate
+    # The DB enforces unique keys. Corrupt the collection at the assembly boundary.
+    action = next(row for row in rows if row.chapter_key == "action")
+    wrong = [action if row.chapter_key == "desires" else row for row in rows]
+    assert len(wrong) == 10 and all(row.attempt_status == "succeeded" for row in wrong)
+    with pytest.raises(ValueError) as err:
+        assembly.validate_self_chapters(ed, job, accepted, wrong)
+    assert str(err.value) == "self_chapter_set: missing=desires extra=action"
+    async with factory() as db:
+        assert await db.scalar(select(m.SelfPublicationV3.id).where(m.SelfPublicationV3.edition_id == ed.id)) is None
+
+
+def test_e29_09_02_lineage(candidate: Candidate) -> None:
+    ed, job, accepted, rows = candidate
+    assembly.validate_self_chapters(ed, job, accepted, rows)
+    row = rows[0]
+    for field, value in [
+        ("edition_id", job.id),
+        ("profile_id", ed.id),
+        ("user_id", ed.id),
+        ("stage", "synthesis"),
+        ("attempt_status", "failed"),
+        ("body", " \n\t"),
+        ("chapter_key", "sensitive"),
+        ("chapter_key", []),
+    ]:
+        previous = getattr(row, field)
+        setattr(row, field, value)
+        with pytest.raises(ValueError) as err:
+            assembly.validate_self_chapters(ed, job, accepted, rows)
+        assert "sensitive" not in str(err.value) and "Synthetic" not in str(err.value)
+        setattr(row, field, previous)
+    original = row.provenance
+    for name in ("snapshot", "plan", "prompt", "model"):
+        row.provenance = {**original, name: "wrong"}
+        with pytest.raises(ValueError, match="self_chapter_lineage"):
+            assembly.validate_self_chapters(ed, job, accepted, rows)
+    row.provenance = original
+    ed.plan_version = "unknown"
+    with pytest.raises(ValueError, match="self_plan"):
+        assembly.validate_self_chapters(ed, job, accepted, rows)

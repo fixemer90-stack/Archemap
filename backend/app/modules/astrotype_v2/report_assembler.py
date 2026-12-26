@@ -8,9 +8,11 @@ import hashlib
 import json
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.schemas import NatalReportSectionV2, NatalReportV2, ReportSegmentOutputV2
 from app.modules.astrotype_v2.segment_errors import public_error_code
 
@@ -454,3 +456,51 @@ def _canonical_text(text: str) -> str:
 def _stable_hash(payload: Any) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def validate_self_chapters(
+    edition: models.SelfEditionV3,
+    job: models.SelfJobV3,
+    accepted: AcceptedSelf,
+    chapters: Sequence[models.SelfChapterV3],
+) -> None:
+    """Check S08 rows before indexing; never echo an untrusted key or body."""
+    plan = accepted.plan
+    scope = (edition.id, edition.profile_id, edition.user_id)
+    if (
+        not plan.complete
+        or edition.narrative_version != "self_v3"
+        or edition.plan_version != plan.version
+        or edition.plan != list(plan.keys)
+        or edition.snapshot_id != accepted.packet.snapshot_id
+        or (job.edition_id, job.profile_id, job.user_id) != scope
+        or not isinstance(job.policy, dict)
+        or not all(isinstance(job.policy.get(k), str) and job.policy[k].strip() for k in ("prompt", "model"))
+    ):
+        raise ValueError("self_plan_mismatch")
+    expected = Counter(plan.keys)
+    actual = Counter(
+        row.chapter_key if isinstance(row.chapter_key, str) and row.chapter_key in expected else "unknown"
+        for row in chapters
+    )
+    if actual != expected:
+        missing = ",".join((expected - actual).elements())
+        extra = ",".join(sorted((actual - expected).elements()))
+        raise ValueError(f"self_chapter_set: missing={missing} extra={extra}")
+    provenance = {
+        "snapshot": str(edition.snapshot_id),
+        "plan": plan.version,
+        "prompt": job.policy["prompt"],
+        "model": job.policy["model"],
+    }
+    for row in chapters:
+        # The composite FK binds attempt_id to this exact successful chapter.
+        if (
+            (row.edition_id, row.profile_id, row.user_id) != scope
+            or row.stage != "chapter"
+            or row.attempt_status != "succeeded"
+            or row.provenance != provenance
+        ):
+            raise ValueError("self_chapter_lineage")
+        if not isinstance(row.body, str) or not row.body.strip():
+            raise ValueError("self_chapter_empty")

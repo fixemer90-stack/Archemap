@@ -322,6 +322,43 @@ async def test_e29_08_12_coincident_limits(factory: Factory) -> None:
         )
 
 
+@pytest.mark.parametrize("calls", [1, 2])
+async def test_e29_08_12_restart_after_last_success(factory: Factory, calls: int) -> None:
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, calls=calls, parallel=1)
+
+    class Interrupted(Jobs):
+        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+            ok = await super().finish(eid, key, token, result)
+            if key == ("core" if calls == 2 else ""):
+                # Stop this pass before another claim can repair the reason.
+                raise asyncio.CancelledError
+            return ok
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=lambda req: reply(req, accepted, key_of(req), "Accepted."))
+        if calls == 1:
+            with pytest.raises(asyncio.CancelledError):
+                await worker.run_self_job(eid, Interrupted(factory), provider())
+        else:
+            # TaskGroup absorbs the cancelled chapter consumer.
+            await worker.run_self_job(eid, Interrupted(factory), provider())
+        assert len(await saved(factory, eid)) == calls
+        async with factory.begin() as db:
+            await db.execute(
+                update(m.SelfJobV3).where(m.SelfJobV3.edition_id == eid).values(deadline=func.clock_timestamp())
+            )
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        assert route.call_count == calls
+    async with factory() as db:
+        assert (
+            await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid)) == "calls_exhausted"
+        )
+
+
 @pytest.mark.parametrize("reason", ["calls_exhausted", "deadline_exhausted"])
 async def test_e29_08_12_global(factory: Factory, reason: str) -> None:
     from sqlalchemy import func, update

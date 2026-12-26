@@ -195,12 +195,15 @@ class Jobs:
             job = await _job(db, eid)
             history = await _history(db, eid)
             now = await _now(db)
-            if request.input_bytes > job.policy["input_bytes"]:
+            if not job.stop_reason and request.input_bytes > job.policy["input_bytes"]:
                 job.stop_reason = "self_context_exceeded"
             if _blocked(job, history, key, now) or _reserved(ed, job, history, key) or row.lease_until <= now:
                 row.status = "cancelled"
                 return None
             row.intent_at = now
+            # Stop only new sends. Already admitted results can still commit.
+            if sum(a.intent_at is not None for a in history) >= job.policy["calls"]:
+                job.stop_reason = "calls_exhausted"
             return request
 
     async def fail(self, eid: UUID, key: str, token: UUID, *, unknown: bool, code: str) -> bool:

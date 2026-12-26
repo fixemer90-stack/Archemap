@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import TypeAdapter
 
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.interval_admission import Admission
@@ -403,9 +406,32 @@ class PlannedChapter:
 @dataclass(frozen=True, slots=True)
 class SelfOutline:
     chapters: tuple[PlannedChapter, ...]
+    version: Literal["self_v3"] = "self_v3"
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        return tuple(row.topic.key for row in self.chapters)
+
+    def progress(self, statuses: dict[str, str]) -> tuple[int, int]:
+        if not self.complete or statuses.keys() - set(self.keys):
+            raise ValueError("invalid_self_progress")
+        return sum(statuses.get(key) == "ready" for key in self.keys), len(self.keys)
+
+    def freeze(self) -> bytes:
+        if not self.complete:
+            raise ValueError("incomplete_self_outline")
+        return _SELF_CODEC.dump_json(self)
 
     def __post_init__(self) -> None:
-        if tuple(row.topic for row in self.chapters) != SELF_V3:
+        owned = assign_self_ideas(tuple(idea for row in self.chapters for idea in row.ideas))
+        for row in self.chapters:
+            if row.ideas != owned.get(row.topic.key, ()):
+                raise ValueError("invalid_self_ownership")
+            for idea in row.ideas:
+                sources = {ref.rpartition(".")[0] for ref in idea.support}
+                if len(sources) < (2 if row.topic.key == "core" else 1) or set(idea.support).intersection(idea.counter):
+                    raise ValueError("invalid_self_evidence")
+        if self.version != "self_v3" or tuple(row.topic for row in self.chapters) != SELF_V3:
             raise ValueError("invalid_self_catalog")
 
     @property
@@ -437,3 +463,13 @@ def plan_self(claims: dict[str, object], ideas: tuple[SelfIdea, ...]) -> SelfOut
             accepted.append(SelfIdea(idea.conclusion, idea.role, group.support, group.counter))
         rows.append(PlannedChapter(topic, tuple(accepted), tuple(sorted(excluded))))
     return SelfOutline(tuple(rows))
+
+
+_SELF_CODEC = TypeAdapter(SelfOutline)
+
+
+def restore_self_outline(blob: bytes) -> SelfOutline:
+    plan = _SELF_CODEC.validate_json(blob, strict=True)
+    if json.loads(plan.freeze()) != json.loads(blob):
+        raise ValueError("unexpected_self_fields")
+    return plan

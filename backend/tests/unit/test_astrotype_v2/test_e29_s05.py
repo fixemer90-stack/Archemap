@@ -98,3 +98,29 @@ def test_e29_05_04_insufficient() -> None:
     assert recovered.complete and recovered.chapters[1].ideas == (alt,)
     assert not o.plan_self(claims, ideas()[:-1]).complete
     assert not o.plan_self(claims, (o.SelfIdea("weak", "pattern", ("Moon.sign",)), *ideas()[1:], alt)).complete
+
+
+def test_e29_05_05_freeze() -> None:
+    import json
+    import subprocess
+    import sys
+
+    claims: dict[str, object] = {"Moon.sign": "Leo", "Mars.sign": "Pisces", "Ascendant.sign": "Aries"}
+    plan = o.plan_self(claims, ideas())
+    blob = plan.freeze()
+    code = """import sys
+from app.modules.astrotype_v2.outline import restore_self_outline
+p=restore_self_outline(sys.stdin.buffer.read())
+assert p.progress(dict.fromkeys(p.keys,'ready')|{'action':'failed'})==(9,10)
+sys.stdout.buffer.write(p.freeze())"""
+    result = subprocess.run([sys.executable, "-c", code], input=blob, capture_output=True, check=True, timeout=30)  # noqa: S603
+    assert result.stdout == blob and o.restore_self_outline(result.stdout) == plan
+    assert plan.keys == tuple(key for key, _ in EXPECTED)
+    assert plan.progress({"action": "failed"}) == (0, 10)
+    with pytest.raises(ValueError):
+        plan.progress({"other": "ready"})
+    with pytest.raises(ValueError):
+        o.plan_self(claims, ideas()[:-1]).freeze()
+    for key, value in [("version", "other"), ("chapters", json.loads(blob)["chapters"][:-1])]:
+        with pytest.raises(ValueError):
+            o.restore_self_outline(json.dumps(json.loads(blob) | {key: value}).encode())

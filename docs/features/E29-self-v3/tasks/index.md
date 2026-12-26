@@ -2,7 +2,7 @@
 
 [Feature](../FEATURE.md) · [Все фичи](../../README.md) · [Карта проекта](../../../../PROJECT_INDEX.md) · [SRS](../../../SRS/SRS-E29-self-v3.md) · [Матрица приёмки](../ACCEPTANCE.md)
 
-**В работе:** завершены S01 (6/6) и S02 (18/18), всего 30 из 127 карточек. [Приёмка 02.17](task-02-17-refine.md) — `3cad195`, `3dc7378`. [CI №51599298409](https://github.com/fixemer90-stack/Archemap/actions/runs/51599298409) на `8ad5e13`: 8/8 проверок прошли. [03.01](task-03-01-priority.md) согласована, T03 проверен локально. Далее [04.01](task-04-01-edition.md) и [05.01](task-05-01-catalog.md) после приёмки S03.
+**В работе:** завершены S01 (6/6), S02 (18/18) и S03 (6/6), всего 30 из 127 карточек. [Приёмка 02.17](task-02-17-refine.md) — `3cad195`, `3dc7378`. [CI №51599298409](https://github.com/fixemer90-stack/Archemap/actions/runs/51599298409) на `8ad5e13`: 8/8 проверок прошли. [03.01](task-03-01-priority.md) согласована, T03 принят в ветке PR #63. [CI №51869288993](https://github.com/fixemer90-stack/Archemap/actions/runs/51869288993) на `94dd3b8`: 8/8 проверок прошли. Далее [04.01](task-04-01-edition.md) и [05.01](task-05-01-catalog.md) можно выполнять параллельно.
 
 ## Как выбрать работу
 

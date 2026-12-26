@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -13,7 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import BaseModel
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
+from app.modules.astrotype_v2.outline import restore_self_outline
 from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
+from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
 
 _V2Model = TypeVar("_V2Model", bound=BaseModel)
@@ -484,3 +488,73 @@ class AstrotypeV2Repository:
             facts=row.facts,
             limitations=tuple(row.limitations),
         )
+
+    async def save_self_synthesis(
+        self,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        edition_id: uuid.UUID,
+        attempt_id: uuid.UUID,
+        accepted: AcceptedSelf,
+    ) -> None:
+        edition = await self.load_self_edition(user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+        if edition is None:
+            raise ValueError("missing_self_edition")
+        packet = self_packet(
+            edition.snapshot_id,
+            edition.facts,
+            edition.limitations,
+            scope=accepted.packet.scope,
+            proof_snapshot=edition.chart,
+        )
+        validated = accept_self(packet, json.loads(accepted.synthesis_json))
+        if accepted != validated or (edition.plan_version, edition.plan) != (
+            validated.plan.version,
+            validated.plan.keys,
+        ):
+            raise ValueError("self_synthesis_mismatch")
+        self.session.add(
+            models.SelfSynthesisV3(
+                user_id=user_id,
+                profile_id=profile_id,
+                edition_id=edition_id,
+                attempt_id=attempt_id,
+                stage="synthesis",
+                chapter_key="",
+                scope=packet.scope,
+                synthesis=json.loads(validated.synthesis_json),
+                outline=json.loads(validated.plan.freeze()),
+                references_map=packet.refs,
+            )
+        )
+        await self.session.flush()
+
+    async def load_self_synthesis(
+        self, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
+    ) -> AcceptedSelf | None:
+        table = models.SelfSynthesisV3
+        row = (
+            await self.session.execute(
+                select(table.scope, table.synthesis, table.outline, table.references_map).where(
+                    table.edition_id == edition_id, table.profile_id == profile_id, table.user_id == user_id
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        edition = await self.load_self_edition(user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+        if edition is None:
+            return None
+        packet = self_packet(
+            edition.snapshot_id, edition.facts, edition.limitations, scope=row.scope, proof_snapshot=edition.chart
+        )
+        plan = restore_self_outline(json.dumps(row.outline).encode())
+        accepted = accept_self(packet, row.synthesis)
+        if (
+            packet.refs != row.references_map
+            or plan != accepted.plan
+            or (edition.plan_version, edition.plan) != (plan.version, plan.keys)
+        ):
+            raise ValueError("self_synthesis_mismatch")
+        return AcceptedSelf(packet, accepted.synthesis_json, plan)

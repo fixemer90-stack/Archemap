@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import date
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.profiles.models import PersonProfile
 from app.modules.users.models import User
 
@@ -142,3 +151,127 @@ async def test_e29_04_02_attempts(db_session: AsyncSession) -> None:
             async with db.begin_nested():
                 db.add(invalid)
                 await db.flush()
+
+
+BASE = "e27s080001"
+HEAD = "e29s040001"
+TABLES = {"self_v3_" + k for k in ("snapshots", "editions", "attempts", "chapters", "publications", "active")}
+
+
+def command(env: dict[str, str], *args: str, fail: bool = False) -> str:
+    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120, check=False)  # noqa: S603
+    assert (result.returncode != 0) == fail, result.stderr[-1600:]
+    return result.stdout + result.stderr
+
+
+@pytest.fixture(scope="module")
+def private_pg() -> Iterator[dict[str, str]]:
+    # Never adopt a database from application settings, even when running locally.
+    pg = shutil.which("pg_config")
+    bindir = Path(command(dict(os.environ), pg, "--bindir").strip()) if pg else None
+    if not bindir or not (bindir / "initdb").is_file() or getattr(os, "geteuid", lambda: 0)() == 0:
+        if os.environ.get("E29_REQUIRE_PG"):
+            pytest.fail("PostgreSQL server binaries and non-root required")
+        pytest.skip("Run E29 rehearsal with PostgreSQL server tools as a non-root user")
+    with tempfile.TemporaryDirectory(prefix="e29-") as work:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+        env.update(PATH=f"{bindir}:{env['PATH']}", PGUSER="e29", PGHOST=work, PGPORT="5432")
+        data = work + "/pg"
+        command(env, "initdb", "-D", data, "-A", "trust", "-U", "e29", "--encoding=UTF8", "--locale=C", "--no-sync")
+        command(env, "pg_ctl", "-D", data, "-l", work + "/pg.log", "-o", f"-F -h '' -k '{work}'", "-w", "start")
+        try:
+            yield env
+        finally:
+            command(env, "pg_ctl", "-D", data, "-m", "fast", "-w", "stop")
+
+
+def fresh(pg: dict[str, str], name: str) -> dict[str, str]:
+    command(pg, "createdb", name)
+    env = {**pg, "PGDATABASE": name, "DATABASE_URL": f"postgresql+asyncpg://e29@/{name}?host={pg['PGHOST']}"}
+    query = (
+        "SELECT current_database(),inet_server_addr(),current_schemas(false),count(*) "
+        "FROM pg_tables WHERE schemaname='public'"
+    )
+    assert command(env, "psql", "-XAtc", query).strip() == name + "||{public}|0"
+    return env
+
+
+def migrate(env: dict[str, str], target: str = HEAD, *, down: bool = False, fail: bool = False) -> str:
+    return command(env, sys.executable, "-m", "alembic", "downgrade" if down else "upgrade", target, fail=fail)
+
+
+async def legacy(db: AsyncSession, pair: tuple[UUID, UUID], active: bool) -> UUID:
+    chart = m.NatalChart(
+        id=uuid4(),
+        user_id=pair[0],
+        profile_id=pair[1],
+        engine_version="fixture",
+        input_hash=uuid4().hex,
+        birth_datetime_utc=datetime(2000, 1, 1, tzinfo=UTC),
+        timezone="UTC",
+        latitude=50.0,
+        longitude=10.0,
+    )
+    db.add(chart)
+    await db.flush()
+    report = m.NatalReport(
+        id=uuid4(), chart_id=chart.id, status="ready", version=1, narrative_payload={"sections": [{"body": "original"}]}
+    )
+    db.add(report)
+    await db.flush()
+    if active:
+        await AstrotypeV2Repository(db).activate_report(profile_id=pair[1], user_id=pair[0], report_id=report.id)
+    return report.id
+
+
+async def inventory(db: AsyncSession) -> dict[str, tuple[int, str]]:
+    tables = await db.scalars(
+        text("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename!='alembic_version'")
+    )
+    result = {}
+    for table in set(tables) - TABLES:
+        assert table.replace("_", "").isalnum()
+        sql = f"""SELECT count(*), md5(coalesce(string_agg(t::text, chr(10) ORDER BY t::text), '')) FROM "{table}" t"""  # noqa: S608
+        count, digest = (await db.execute(text(sql))).one()
+        result[table] = (count, digest)
+    return result
+
+
+async def verify_schema(env: dict[str, str], expected: str) -> None:
+    engine = create_async_engine(env["DATABASE_URL"])
+    async with AsyncSession(engine) as db:
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == expected
+        names = await db.scalars(text("SELECT tablename FROM pg_tables WHERE schemaname='public'"))
+        assert set(names) & TABLES == (TABLES if expected == HEAD else set())
+    await engine.dispose()
+
+
+async def test_e29_04_03_upgrade(private_pg: dict[str, str]) -> None:
+    clean = fresh(private_pg, "clean")
+    migrate(clean)
+    await verify_schema(clean, HEAD)
+    old = fresh(private_pg, "old")
+    migrate(old, BASE)
+    engine = create_async_engine(old["DATABASE_URL"])
+    async with AsyncSession(engine) as db:
+        uid, pid = await owner(db)
+        rid = await legacy(db, (uid, pid), True)
+        await db.commit()
+        before = await inventory(db)
+    await engine.dispose()
+    dump = old["PGHOST"] + "/old.dump"
+    command(old, "pg_dump", "-Fc", "-f", dump, "old")
+    restored = fresh(private_pg, "restored")
+    command(restored, "pg_restore", "-e", "-d", "restored", dump)
+    for rev in (BASE, HEAD):
+        if rev == HEAD:
+            migrate(restored)
+        await verify_schema(restored, rev)
+        engine = create_async_engine(restored["DATABASE_URL"])
+        async with AsyncSession(engine) as db:
+            assert await inventory(db) == before
+            user = await db.get(User, uid)
+            assert user and user.account_tier == "plus"
+            report = await AstrotypeV2Repository(db).get_latest_report_for_profile(user_id=uid, profile_id=pid)
+            assert report and report.id == rid and report.narrative_payload["sections"][0]["body"] == "original"
+        await engine.dispose()

@@ -52,10 +52,12 @@ PY
 
 createdb e27_main
 select_db e27_main
-python -m alembic upgrade head
+# Pin the historical roundtrip; later revisions own separate rehearsals.
+python -m alembic upgrade e27s080001
 createdb e27_restore
 pg_dump -Fc e27_main | pg_restore --exit-on-error -d e27_restore
 select_db e27_restore
 E27_MIGRATION_REHEARSAL=1 run_tests tests/integration/test_tarot_migration.py
 select_db e27_main
+python -m alembic upgrade head
 run_tests tests/integration --ignore=tests/integration/test_tarot_migration.py -o python_files=test_tarot_*.py

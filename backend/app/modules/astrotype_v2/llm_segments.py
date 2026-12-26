@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.infrastructure.celery_async import check_worker_soft_timeout
 from app.modules.astrotype_v2 import models
@@ -206,6 +207,16 @@ class SelfHypothesis(_SelfResponse):
     supports: list[str] = Field(min_length=1)
     counterpoints: list[str]
     limits: str = Field(min_length=1)
+
+    @field_validator("idea", "limits")
+    @classmethod
+    def validate_prose(cls, value: str) -> str:
+        # References from any packet belong only in the two structured arrays.
+        if re.search(r"[0-9a-fA-F]{16}_[0-9]+", value):
+            raise ValueError("inline_reference")
+        if "\x00" in value:
+            raise ValueError("invalid_jsonb_text")
+        return value
 
 
 class SelfSynthesis(_SelfResponse):

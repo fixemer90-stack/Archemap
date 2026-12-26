@@ -82,6 +82,18 @@ def synthesis(packet: si.SelfPacket, limit: str = "local caveat") -> dict[str, A
     return {"version": "self_synthesis_v3", "hypotheses": hypotheses, "conflicts": []}
 
 
+@pytest.mark.parametrize("field", ["idea", "limits"])
+@pytest.mark.parametrize("marker", ["foreign", "nul"])
+def test_e29_06_02_invalid_prose(field: str, marker: str) -> None:
+    packet = si.self_packet(uuid4(), facts(), ())
+    other = si.self_packet(uuid4(), facts(), ())
+    raw = synthesis(packet)
+    token = next(iter(other.refs)) if marker == "foreign" else "\x00"
+    raw["hypotheses"][2][field] = f"before({token})after"
+    with pytest.raises(ValueError):
+        ll.accept_self(packet, raw)
+
+
 def test_e29_06_02_references() -> None:
     p = si.self_packet(uuid4(), facts(), ())
     other = si.self_packet(uuid4(), facts(), ())

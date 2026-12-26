@@ -365,12 +365,14 @@ class Jobs:
             )
             done = set(await db.scalars(select(SelfChapterV3.chapter_key).where(SelfChapterV3.edition_id == eid)))
             frozen = {a.chapter_key for a in history if a.status in ("running", "unknown", "pending")}
+            keys = accepted.plan.keys if accepted else ("",)
+            now = await _now(db)
+            eligible = [k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now)]
+            if not eligible:
+                return policy, ()
             delayed = await _deferred(db, job)
             if None in delayed:
                 return policy, ()
-            frozen.update(k for k in delayed if k is not None)
-            keys = accepted.plan.keys if accepted else ("",)
-            now = await _now(db)
-            missing = tuple(k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now))
+            missing = [k for k in eligible if k not in delayed]
             started = {a.chapter_key for a in history if a.intent_at is not None}
             return policy, tuple(sorted(missing, key=started.__contains__))

@@ -93,7 +93,7 @@ async def factory(worker_url: str) -> AsyncIterator[Factory]:
         await engine.dispose()
 
 
-async def seed(factory: Factory, **limits: int) -> tuple[UUID, ll.AcceptedSelf]:
+async def seed(factory: Factory, **limits: int | str) -> tuple[UUID, ll.AcceptedSelf]:
     async with factory.begin() as db:
         uid, pid = await owner(db)
         source = snapshot((uid, pid))
@@ -520,7 +520,7 @@ async def test_e29_08_13_scoped_deferral(factory: Factory, scope: str) -> None:
         else:
             assert due >= row.intent_at + timedelta(seconds=90)
         before = list(sent)
-        assert before == ["", *accepted.plan.keys] if scope == "chapter" else before == ["", "core"]
+        assert before == (["", *accepted.plan.keys] if scope == "chapter" else ["", "core"])
         retry = {"core": row.lease_token}
         await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retry)
         assert sent == before
@@ -529,6 +529,8 @@ async def test_e29_08_13_scoped_deferral(factory: Factory, scope: str) -> None:
         # A claim made before another job's 429 still needs a fresh pre-send check.
         request = await Jobs(factory).intent(other, "", pending)
         assert (request is None) == (scope in {"provider", "model"})
+        different, _ = await seed(factory, model="different")
+        assert bool(await Jobs(factory).claim(different, "")) == (scope != "provider")
         async with factory() as db:
             attempts = list(await db.scalars(select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid)))
             assert len(attempts) == len(sent) and all(a.status != "running" for a in attempts)
@@ -537,3 +539,60 @@ async def test_e29_08_13_scoped_deferral(factory: Factory, scope: str) -> None:
             await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retry)
         assert sorted(sent) == sorted(["", "core", *accepted.plan.keys])
         assert (await saved(factory, eid))["core"][2] == "Да."
+
+
+@pytest.mark.parametrize("status", [429, 401])
+async def test_e29_08_13_restart(factory: Factory, worker_url: str, status: int) -> None:
+    import sys
+
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, _ = await seed(factory)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).respond(status, headers={"Retry-After": "120", "X-RateLimit-Scope": "job"})
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        assert route.call_count == 1
+    row = await failed(factory, eid, "")
+    assert row.lease_token and row.usage and row.usage.get("scope")
+    code = """
+import asyncio, sys
+from uuid import UUID
+import respx
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from app.modules.astrotype_v2.self_jobs import Jobs
+from tests.integration.test_e29_s08_worker import URL, provider, worker
+
+async def replay():
+    url, eid, token = sys.stdin.readline().split()
+    engine = create_async_engine(url)
+    try:
+        with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+            route = mock.post(URL).respond(503)
+            jobs = Jobs(async_sessionmaker(engine))
+            await worker.run_self_job(UUID(eid), jobs, provider(), retry_after={"": UUID(token)})
+            print(route.call_count)
+    finally:
+        await engine.dispose()
+asyncio.run(replay())
+"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+    )
+    output, _ = await process.communicate(f"{worker_url} {eid} {row.lease_token}\n".encode())
+    assert process.returncode == 0 and output.strip().splitlines()[-1] == b"0"
+    assert (await failed(factory, eid, "")).usage == row.usage
+    # A long wait must not hide an exhausted deadline or replace the earlier auth stop.
+    async with factory.begin() as db:
+        await db.execute(
+            update(m.SelfJobV3).where(m.SelfJobV3.edition_id == eid).values(deadline=func.clock_timestamp())
+        )
+    assert not (await Jobs(factory).prepare(eid))[1]
+    async with factory() as db:
+        reason = await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid))
+        assert reason == ("deadline_exhausted" if status == 429 else "provider_auth")
+        assert (
+            await db.scalar(select(func.count()).select_from(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid))
+            == 1
+        )

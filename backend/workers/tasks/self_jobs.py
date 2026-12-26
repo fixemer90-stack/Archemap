@@ -43,16 +43,10 @@ async def run_self_job(
         except LLMError as exc:
             # Transport loss does not prove that the supplier rejected the request.
             cause = exc.__cause__
-            refused = isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in {
-                400,
-                401,
-                403,
-                404,
-                413,
-                422,
-                429,
-            }
-            await jobs.fail(edition_id, key, token, unknown=not refused, code=exc.code)
+            status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+            refused = status in {400, 401, 403, 404, 413, 422, 429}
+            code = "provider_auth" if status in {401, 403} else exc.code
+            await jobs.fail(edition_id, key, token, unknown=not refused, code=code)
         else:
             return await jobs.finish(edition_id, key, token, result)
         return False

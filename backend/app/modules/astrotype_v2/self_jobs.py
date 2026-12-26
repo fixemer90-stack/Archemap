@@ -76,6 +76,8 @@ def _recover(job: Job, history: list[Attempt], now: datetime) -> None:
         if row.status == "running" and (not row.lease_until or row.lease_until <= now):
             row.status = "unknown" if row.intent_at else "cancelled"
             row.error_code = "outcome_unknown" if row.intent_at else "lease_expired"
+            if row.intent_at:
+                row.usage = {**(row.usage or {}), "action": "reconcile"}
             _record_failure_limits(job, history, row, now)
 
 
@@ -217,7 +219,18 @@ class Jobs:
             row.status = "unknown" if unknown else "failed"
             row.error_code = "outcome_unknown" if unknown else code
             job = await _job(db, eid)
-            _record_failure_limits(job, await _history(db, eid), row, await _now(db))
+            now = await _now(db)
+            if unknown:
+                action = "reconcile"
+            elif code == "provider_auth":
+                action = "halt"
+                job.stop_reason = job.stop_reason or code
+            else:
+                action = "regenerate"
+            row.usage = {**(row.usage or {}), "action": action}
+            if action == "regenerate":
+                row.usage["not_before"] = now.isoformat()
+            _record_failure_limits(job, await _history(db, eid), row, now)
             return True
 
     async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:

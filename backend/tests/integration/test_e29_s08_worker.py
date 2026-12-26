@@ -389,3 +389,79 @@ async def test_e29_08_12_global(factory: Factory, reason: str) -> None:
         assert await db.scalar(
             select(func.count(m.SelfAttemptV3.intent_at)).where(m.SelfAttemptV3.edition_id == eid)
         ) == len(sent)
+
+
+async def failed(factory: Factory, eid: UUID, key: str) -> m.SelfAttemptV3:
+    async with factory() as db:
+        return (
+            await db.scalars(
+                select(m.SelfAttemptV3)
+                .where(
+                    m.SelfAttemptV3.edition_id == eid,
+                    m.SelfAttemptV3.chapter_key == key,
+                    m.SelfAttemptV3.status.in_(("failed", "unknown")),
+                )
+                .order_by(m.SelfAttemptV3.number.desc())
+            )
+        ).one()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "action"),
+    [
+        (401, "provider_auth", "halt"),
+        (403, "provider_auth", "halt"),
+        ("stop", "invalid_json", "regenerate"),
+        ("length", "incomplete", "regenerate"),
+        (503, "outcome_unknown", "reconcile"),
+        (None, "outcome_unknown", "reconcile"),
+    ],
+)
+async def test_e29_08_13_recovery(factory: Factory, status: int | str | None, reason: str, action: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, parallel=1)
+    body = "Вы ждёте."
+    requests: list[bytes] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        if key == "core":
+            requests.append(request.content)
+            if len(requests) == 1:
+                if status is None:
+                    raise httpx.ReadTimeout("lost")
+                if isinstance(status, str):
+                    return httpx.Response(
+                        200,
+                        json={
+                            "choices": [
+                                {
+                                    "finish_reason": status,
+                                    "message": {"content": '{"body":"PRIVATE_FRAGMENT'},
+                                }
+                            ]
+                        },
+                    )
+                return httpx.Response(status)
+        return reply(request, accepted, key, body)
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        row = await failed(factory, eid, "core")
+        assert row.error_code == reason and row.lease_token
+        assert (row.usage or {}).get("action") == action
+        assert "PRIVATE_FRAGMENT" not in str(row.usage)
+        for _ in range(2):
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after={"core": row.lease_token})
+        current = await saved(factory, eid)
+        if action == "regenerate":
+            assert requests == [requests[0]] * 2 and b"PRIVATE_FRAGMENT" not in requests[1]
+            assert current["core"][2] == body and route.call_count == len(accepted.plan.keys) + 2
+        else:
+            assert row.status == ("unknown" if action == "reconcile" else "failed")
+            assert route.call_count == 2 and set(current) == {""}
+            async with factory() as db:
+                stop = await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid))
+                assert stop == ("provider_auth" if action == "halt" else None)

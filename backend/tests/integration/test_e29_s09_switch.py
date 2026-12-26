@@ -8,12 +8,14 @@ import httpx
 import pytest
 import respx
 from sqlalchemy import event, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
-from app.modules.astrotype_v2.self_jobs import Jobs
+from app.modules.astrotype_v2.self_jobs import Jobs, retry_source_current
+from app.modules.astrotype_v2.self_publication import _switch
 from app.modules.profiles.models import PersonProfile
 from app.modules.users.models import User
 from tests.integration.test_e29_s04 import legacy, owner, snapshot
@@ -196,3 +198,73 @@ async def test_e29_09_07_rollback_and_redelivery(factory: Factory) -> None:
         await run_self_job(eid, Jobs(factory), provider())
         assert not mock.calls
     assert await active(factory, source) == eid
+
+
+@pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.parametrize("writer_first", [False, True])
+async def test_snapshot_fence(factory: Factory, retry: bool, writer_first: bool) -> None:
+    source, old, accepted = await setup(factory)
+    eid = await admit(factory, source, uuid4())
+    with pytest.raises(InterruptedError):
+        await generate(factory, eid, accepted, jobs=Interrupted(factory))
+
+    async def check() -> bool:
+        if not retry:
+            await Jobs(factory).publish(eid)
+            return await active(factory, source) == eid
+        async with factory.begin() as db:
+            ed = (await db.scalars(select(m.SelfEditionV3).filter_by(id=eid))).one()
+            job = (await db.scalars(select(m.SelfJobV3).filter_by(edition_id=eid))).one()
+            return await retry_source_current(db, ed, job)
+
+    async def insert(db: AsyncSession) -> None:
+        db.add(snapshot((source.user_id, source.profile_id)))
+        await db.flush()
+
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group, factory.begin() as holder:
+        if writer_first:
+            await insert(holder)
+            waiter = group.create_task(check())
+        else:
+            ed = (await holder.scalars(select(m.SelfEditionV3).filter_by(id=eid))).one()
+            job = (await holder.scalars(select(m.SelfJobV3).filter_by(edition_id=eid))).one()
+            if retry:
+                assert await retry_source_current(holder, ed, job)
+            else:
+                assert await _switch(holder, ed, job)
+
+            async def write() -> bool:
+                async with factory.begin() as db:
+                    await insert(db)
+                return True
+
+            waiter = group.create_task(write())
+        blocked = text(
+            "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        )
+        while not await holder.scalar(blocked):
+            assert not waiter.done(), "operation bypassed snapshot fence"
+            await asyncio.sleep(0.01)
+    assert waiter.result() is not writer_first
+    assert await active(factory, source) == (old if retry or writer_first else eid)
+
+
+async def test_snapshot_inverted_start(factory: Factory) -> None:
+    async with factory.begin() as writer:
+        await writer.execute(text("SELECT now()"))
+        source, old, accepted = await setup(factory)
+        eid = await admit(factory, source, uuid4())
+        replacement = snapshot((source.user_id, source.profile_id))
+        replacement.facts = facts()
+        writer.add(replacement)
+    async with factory.begin() as db:
+        ed = (await db.scalars(select(m.SelfEditionV3).filter_by(id=eid))).one()
+        job = (await db.scalars(select(m.SelfJobV3).filter_by(edition_id=eid))).one()
+        assert not await retry_source_current(db, ed, job)
+    await generate(factory, eid, accepted)
+    assert await active(factory, source) == old
+    # The late insert is usable even though its transaction predates the profile.
+    packet = self_packet(replacement.id, replacement.facts, tuple(replacement.limitations))
+    current = await admit(factory, replacement, uuid4())
+    await generate(factory, current, ll.accept_self(packet, synthesis(packet)))
+    assert await active(factory, source) == current

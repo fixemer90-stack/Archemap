@@ -256,17 +256,7 @@ async def retry_source_current(db: AsyncSession, ed: Edition, job: Job) -> bool:
     if job.policy.get("prompt") != "self_chapter_v3_free" or not job.policy.get("publication"):
         return False
     pin = await publication_pin(AstrotypeV2Repository(db), ed.user_id, ed.profile_id, ed.snapshot_id)
-    if not pin["revision"] or pin != job.policy["publication"]:
-        return False
-    s = SelfSnapshotV3
-    created = select(s.created_at).where(s.id == ed.snapshot_id).scalar_subquery()
-    newer = select(s.id).where(
-        s.user_id == ed.user_id,
-        s.profile_id == ed.profile_id,
-        s.created_at > created,
-        s.source_revision != pin["revision"],
-    )
-    return not await db.scalar(newer.limit(1))
+    return bool(pin["revision"]) and pin == job.policy["publication"]
 
 
 async def _manual_access(db: AsyncSession, eid: UUID) -> bool | None:

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
@@ -20,7 +21,7 @@ from app.modules.users.models import User
 
 
 async def publication_pin(repo: AstrotypeV2Repository, uid: UUID, pid: UUID, sid: UUID) -> dict[str, str | None]:
-    """Called under owner and profile locks. Keep birth data out of job metadata."""
+    """Fence snapshot writers before reading revisions in a fresh statement."""
     db = repo.session
     p, s = PersonProfile, m.SelfSnapshotV3
     profile = (
@@ -35,15 +36,25 @@ async def publication_pin(repo: AstrotypeV2Repository, uid: UUID, pid: UUID, sid
                 p.longitude,
                 p.timezone,
                 p.updated_at,
-            ).filter_by(id=pid, user_id=uid)
+            )
+            .filter_by(id=pid, user_id=uid)
+            .with_for_update(read=True)
         )
     ).one()
     # A caller may have admitted an already obsolete snapshot. Its immutable
     # revision can never prove a newer profile, even if the profile then stays put.
+    # A different revision supersedes this source, but sibling editions do not.
+    newer = aliased(s)
+    superseded = select(newer.id).where(
+        newer.user_id == uid,
+        newer.profile_id == pid,
+        newer.created_at >= s.created_at,
+        newer.source_revision != s.source_revision,
+    )
     revision = await db.scalar(
         select(s.source_revision)
         .filter_by(id=sid, user_id=uid, profile_id=pid)
-        .where(s.created_at >= profile.updated_at)
+        .where(s.created_at >= profile.updated_at, ~superseded.exists())
     )
     previous = await repo.get_self_publication(user_id=uid, profile_id=pid)
     return {
@@ -70,16 +81,6 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
     try:
         payload = await load_self_payload_v3(db, user_id=uid, profile_id=pid, edition_id=ed.id)
     except ValueError:
-        return False
-    # A newer source revision supersedes the admitted one, not a sibling edition
-    # of the same snapshot. The immutable snapshot itself cannot be rewritten.
-    s = m.SelfSnapshotV3
-    created = select(s.created_at).where(s.id == ed.snapshot_id).scalar_subquery()
-    if await db.scalar(
-        select(s.id)
-        .where(s.user_id == uid, s.profile_id == pid, s.created_at > created, s.source_revision != pin["revision"])
-        .limit(1)
-    ):
         return False
     # NO KEY UPDATE permits a concurrent first V2 insert. Recheck the fallback
     # after assembly as well as locking any existing legacy pointer above.

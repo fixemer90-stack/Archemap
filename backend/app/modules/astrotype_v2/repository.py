@@ -4,21 +4,23 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, TypeVar, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import BaseModel
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
-from app.modules.astrotype_v2.outline import restore_self_outline
+from app.modules.astrotype_v2.outline import SELF_V3, restore_self_outline
 from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
+from app.modules.users.models import User
 
 _V2Model = TypeVar("_V2Model", bound=BaseModel)
 
@@ -369,6 +371,148 @@ class AstrotypeV2Repository:
             .limit(1)
         )
         return result.scalar_one_or_none()
+
+    async def admit_self_job(
+        self,
+        *,
+        user_id: uuid.UUID,
+        profile_id: uuid.UUID,
+        snapshot_id: uuid.UUID,
+        request_id: uuid.UUID,
+        policy: dict[str, Any],
+        quota: int,
+    ) -> uuid.UUID:
+        """Reserve one owner allowance and enqueue atomically in the caller's transaction."""
+        numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
+        labels = {"prompt", "model"}
+        policy = dict(policy)
+        if (
+            policy.keys() != numbers | labels
+            or any(type(policy[k]) is not int or policy[k] <= 0 for k in numbers)
+            or any(not isinstance(policy[k], str) or not policy[k].strip() for k in labels)
+        ):
+            raise ValueError("invalid_policy")
+        # Serialize across profiles, without upgrading any FK KEY SHARE locks.
+        owner = await self.session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+        if owner is None:
+            raise ValueError("profile_owner_mismatch")
+        debit, job, edition = models.SelfQuotaDebitV3, models.SelfJobV3, models.SelfEditionV3
+        existing = await self.session.scalar(
+            select(debit.edition_id).where(debit.user_id == user_id, debit.request_id == request_id)
+        )
+        plan = [topic.key for topic in SELF_V3]
+        if existing is not None:
+            saved = await self.session.scalar(
+                select(job.policy)
+                .join(edition, edition.id == job.edition_id)
+                .where(
+                    job.edition_id == existing,
+                    job.user_id == user_id,
+                    job.profile_id == profile_id,
+                    edition.snapshot_id == snapshot_id,
+                    edition.request_id == request_id,
+                    edition.plan_version == "self_v3",
+                    edition.plan == plan,
+                )
+            )
+            if saved != policy:
+                raise ValueError("request_conflict")
+            return existing
+        used = await self.session.scalar(select(func.count()).select_from(debit).where(debit.user_id == user_id))
+        if type(quota) is not int or (used or 0) >= quota:
+            raise ValueError("quota_exhausted")
+        edition_id = await self.create_self_candidate(
+            user_id=user_id,
+            profile_id=profile_id,
+            snapshot_id=snapshot_id,
+            request_id=request_id,
+            plan_version="self_v3",
+            plan=plan,
+        )
+        self.session.add(debit(user_id=user_id, request_id=request_id, edition_id=edition_id))
+        await self.session.flush()
+        self.session.add(
+            job(
+                user_id=user_id,
+                profile_id=profile_id,
+                edition_id=edition_id,
+                policy=policy,
+                deadline=func.clock_timestamp() + timedelta(seconds=policy["seconds"]),
+            )
+        )
+        await self.session.flush()
+        return edition_id
+
+    async def claim_self_dispatch(self, *, lease_seconds: int = 30) -> tuple[uuid.UUID, uuid.UUID] | None:
+        """Lease one pending outbox entry. Commit before contacting the broker."""
+        if lease_seconds <= 0:
+            raise ValueError("invalid_dispatch_lease")
+        job = models.SelfJobV3
+        pending = await self.session.scalar(
+            select(job)
+            .where(
+                job.stop_reason.is_(None),
+                job.dispatched_at.is_(None),
+                job.dispatch_until.is_(None) | (job.dispatch_until <= func.clock_timestamp()),
+            )
+            .order_by(job.updated_at, job.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        if pending is None:
+            return None
+        token = uuid.uuid4()
+        pending.dispatch_token = token
+        pending.dispatch_until = func.clock_timestamp() + timedelta(seconds=lease_seconds)
+        await self.session.flush()
+        return pending.edition_id, token
+
+    async def ack_self_dispatch(self, edition_id: uuid.UUID, token: uuid.UUID) -> bool:
+        """Acknowledge broker acceptance only for this delivery, not a later retry."""
+        job = models.SelfJobV3
+        result = await self.session.scalar(
+            update(job)
+            .where(
+                job.edition_id == edition_id, job.dispatch_token == token, job.dispatch_until > func.clock_timestamp()
+            )
+            .values(dispatch_token=None, dispatch_until=None, dispatched_at=func.clock_timestamp())
+            .returning(job.id)
+            .execution_options(synchronize_session=False)
+        )
+        return result is not None
+
+    async def requeue_self_job(self, edition_id: uuid.UUID, *, token: uuid.UUID | None = None) -> bool:
+        """Worker retries invalidate even an in-flight ack. Broker failures must pass their token."""
+        job = models.SelfJobV3
+        stmt = update(job).where(job.edition_id == edition_id, job.stop_reason.is_(None))
+        if token is not None:
+            stmt = stmt.where(job.dispatch_token == token)
+        result = await self.session.scalar(
+            stmt.values(dispatch_token=None, dispatch_until=None, dispatched_at=None)
+            .returning(job.id)
+            .execution_options(synchronize_session=False)
+        )
+        return result is not None
+
+    async def dispatch_self_job(
+        self, send: Callable[[uuid.UUID], Awaitable[None]], *, lease_seconds: int = 30
+    ) -> uuid.UUID | None:
+        """Use a fresh session. Delivery is at least once; worker claims fence duplicate messages."""
+        async with self.session.begin():
+            claim = await self.claim_self_dispatch(lease_seconds=lease_seconds)
+        if claim is None:
+            return None
+        edition_id, token = claim
+        try:
+            await send(edition_id)
+        except Exception:
+            async with self.session.begin():
+                await self.requeue_self_job(edition_id, token=token)
+            raise
+        async with self.session.begin():
+            await self.ack_self_dispatch(edition_id, token)
+        return edition_id
 
     async def create_self_candidate(
         self,

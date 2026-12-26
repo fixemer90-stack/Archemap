@@ -460,6 +460,39 @@ def _edition_fk() -> ForeignKeyConstraint:
     )
 
 
+class SelfQuotaDebitV3(BaseModel):
+    """One charge per owner command. Profile removal must not replenish the allowance."""
+
+    __tablename__ = "self_v3_quota_debits"
+    __table_args__ = (UniqueConstraint("user_id", "request_id"), UniqueConstraint("edition_id", "user_id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    edition_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True)
+
+
+class SelfJobV3(_SelfChild, BaseModel):
+    __tablename__ = "self_v3_jobs"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id"),
+        CheckConstraint(
+            "(dispatch_token IS NULL) = (dispatch_until IS NULL) AND (dispatch_token IS NULL OR dispatched_at IS NULL)"
+        ),
+        Index("ix_self_v3_jobs_dispatch", "dispatched_at", "stop_reason", "updated_at", "id"),
+        ForeignKeyConstraint(
+            ["edition_id", "user_id"],
+            ["self_v3_quota_debits.edition_id", "self_v3_quota_debits.user_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    policy: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    stop_reason: Mapped[str | None] = mapped_column(Text)
+    dispatch_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    dispatch_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class SelfAttemptV3(_SelfChild, BaseModel):
     __tablename__ = "self_v3_attempts"
     __table_args__ = (

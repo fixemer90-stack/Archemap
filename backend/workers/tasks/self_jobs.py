@@ -1,0 +1,61 @@
+"""One explicitly requested Self V3 generation pass; never enqueue or retry here."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2.segment_validation import SelfRefusalError
+from app.modules.llm.exceptions import LLMError, LLMInvalidResponseError
+from app.modules.llm.providers.deepseek import DeepSeekProvider
+
+if TYPE_CHECKING:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+
+async def run_self_job(edition_id: UUID, jobs: Jobs, provider: DeepSeekProvider) -> None:
+    policy, missing = await jobs.prepare(edition_id)
+    if provider.max_retries != 0 or provider.model_name != policy["model"]:
+        raise ValueError("self_provider_policy")
+
+    async def execute(key: str) -> bool:
+        token = await jobs.claim(edition_id, key)
+        if token is None:
+            return False
+        request = await jobs.intent(edition_id, key, token)
+        if request is None:
+            return False
+        failures: list[ll.CapacityFailure] = []
+        try:
+            result = await ll.send_self(provider, request, limit_bytes=policy["input_bytes"], record=failures.append)
+        except (SelfRefusalError, LLMInvalidResponseError) as exc:
+            await jobs.fail(edition_id, key, token, unknown=False, code=exc.code)
+        except ValueError:
+            code = failures[0].reason if failures else "invalid_self_result"
+            await jobs.fail(edition_id, key, token, unknown=False, code=code)
+        except LLMError as exc:
+            # Transport loss does not prove that the supplier rejected the request.
+            await jobs.fail(edition_id, key, token, unknown=True, code=exc.code)
+        else:
+            return await jobs.finish(edition_id, key, token, result)
+        return False
+
+    if "" in missing:
+        if not await execute(""):
+            return
+        refreshed, missing = await jobs.prepare(edition_id)
+        if refreshed != policy or "" in missing:
+            return
+
+    # Do not consume a lease while waiting for a free provider slot.
+    pending = iter(dict.fromkeys(missing))
+
+    async def consume() -> None:
+        for key in pending:
+            await execute(key)
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(policy["parallel"], len(missing))):
+            group.create_task(consume())

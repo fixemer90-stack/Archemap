@@ -62,6 +62,7 @@ from app.modules.llm.provider import get_llm_provider
 from app.modules.profiles.models import PersonProfile, ProfileBirthDataRevision
 from app.modules.profiles.observability import birth_data_refinement_telemetry
 from workers.celery_app import app
+from workers.tasks.self_jobs import run_self_job as run_self_job
 
 _SOURCE_VERSION = "v2.0"
 _SELF_HARD_LIMIT_SECONDS = max(settings.LLM_TIMEOUT_SECONDS * 4 + 120, 720)

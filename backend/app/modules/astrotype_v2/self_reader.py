@@ -218,11 +218,14 @@ async def accept_retry(db: AsyncSession, uid: UUID, eid: UUID, gid: UUID, reques
             raise HTTPException(409, "Retry not available") from None
         retry_id = str(uuid4())
         for row in rows:
+            spent = exhaustion(
+                state.history, row.chapter_key, calls=state.job.policy["calls"], attempts=state.job.policy["attempts"]
+            )
             row.usage = {
                 **(row.usage or {}),
                 "retry_request": str(request_id),
                 "retry_id": retry_id,
-                "action": "regenerate",
+                "action": "released" if spent else "regenerate",
                 "not_before": now.isoformat(),
             }
         state.job.dispatch_token = state.job.dispatch_until = state.job.dispatched_at = None

@@ -299,10 +299,14 @@ async def resumable_chapters(
     ):
         return []
     latest = {a.chapter_key: a for a in history if a.status != "cancelled"}
-    eligible = []
+    halted = []
+    runnable = []
     for key in ed.plan:
-        if key not in missing or exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"]):
+        if key not in missing:
             continue
+        spent = exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"])
+        if not spent:
+            runnable.append(key)
         row = latest.get(key)
         if row is None:
             # Never started: no predecessor to rewrite. The normal worker
@@ -315,22 +319,23 @@ async def resumable_chapters(
             or row.error_code != "provider_auth"
             or (row.usage or {}).get("action") != "halt"
         ):
+            if spent:
+                continue
             return []
-        eligible.append(row)
-    if not eligible or not await retry_source_current(db, ed, job):
+        # A receipt releases the halt for the edition, not the chapter cap.
+        halted.append(row)
+    if not halted or not runnable or not await retry_source_current(db, ed, job):
         return []
     delayed = await _deferred(db, job)
-    if None in delayed or any(row.chapter_key in delayed for row in eligible):
+    if None in delayed or any(key in delayed for key in runnable):
         return []
     # Revalidate the frozen inputs and context budget without sending anything.
     accepted = await AstrotypeV2Repository(db).load_self_synthesis(
         user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id
     )
-    if not accepted or any(
-        ll.self_request(accepted, row.chapter_key).input_bytes > job.policy["input_bytes"] for row in eligible
-    ):
+    if not accepted or any(ll.self_request(accepted, key).input_bytes > job.policy["input_bytes"] for key in runnable):
         return []
-    return eligible if await _now(db) < job.deadline else []
+    return halted if await _now(db) < job.deadline else []
 
 
 class Jobs:

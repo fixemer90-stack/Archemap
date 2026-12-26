@@ -249,6 +249,22 @@ async def test_snapshot_fence(factory: Factory, retry: bool, writer_first: bool)
     assert await active(factory, source) == (old if retry or writer_first else eid)
 
 
+async def test_profile_update_inverted_start(factory: Factory) -> None:
+    async with factory.begin() as writer:
+        started = await writer.scalar(text("SELECT now()"))
+        source, old, accepted = await setup(factory)
+        assert started is not None and started < source.created_at
+        await writer.execute(update(PersonProfile).where(PersonProfile.id == source.profile_id).values(latitude=40))
+    # Admission sees the edited profile, so its fingerprint alone cannot detect the stale snapshot.
+    eid = await admit(factory, source, uuid4())
+    async with factory.begin() as db:
+        ed = (await db.scalars(select(m.SelfEditionV3).filter_by(id=eid))).one()
+        job = (await db.scalars(select(m.SelfJobV3).filter_by(edition_id=eid))).one()
+        assert not await retry_source_current(db, ed, job)
+    await generate(factory, eid, accepted)
+    assert await active(factory, source) == old
+
+
 async def test_snapshot_inverted_start(factory: Factory) -> None:
     async with factory.begin() as writer:
         await writer.execute(text("SELECT now()"))

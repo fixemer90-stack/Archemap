@@ -23,6 +23,7 @@ from app.modules.astrotype_v2.api_runtime import (
     build_generation_status_payload,
     build_report_progress_v2,
     build_report_read_payload_v2,
+    public_reader_copy,
     public_segment_payload,
 )
 from app.modules.astrotype_v2.business_events import emit_self_generation_failure
@@ -31,6 +32,7 @@ from app.modules.astrotype_v2.infographic_data import build_infographic_api_payl
 from app.modules.astrotype_v2.pdf import generate_v2_report_pdf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_errors import public_error_code
+from app.modules.astrotype_v2.self_reader import self_response
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
 from app.modules.profiles.models import PersonProfile
@@ -101,7 +103,7 @@ async def get_v2_generation_status(
     await _require_basic_report_access(db=db, user_id=current_user)
     repository = AstrotypeV2Repository(db)
     if edition_id is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Generation not available")
+        return await self_response(db, current_user, edition_id, "generation")
     generation = await repository.get_generation_for_user(generation_id=generation_id, user_id=current_user)
     if generation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
@@ -128,12 +130,14 @@ async def get_v2_report(
     """Return the full v2 report payload for its owner."""
 
     repository = AstrotypeV2Repository(db)
-    report = await _load_basic_report_for_user(
+    report = await _authorized_report(
         repository=repository,
         db=db,
         report_id=report_id,
         user_id=current_user,
     )
+    if report is None:
+        return await self_response(db, current_user, report_id, "detail")
     outline = await repository.get_outline_for_chart(report.chart_id)
     chart = await repository.get_chart(report.chart_id)
     profile = await _load_profile(db=db, chart=chart, user_id=current_user)
@@ -171,9 +175,9 @@ async def get_v2_report_pdf(
     profile = await _load_profile(db=db, chart=chart, user_id=current_user)
     pdf_bytes = generate_v2_report_pdf(
         report_payload={
-            "deterministic_payload": report.deterministic_payload,
-            "narrative_payload": report.narrative_payload,
-            "assembled_payload": report.assembled_payload,
+            "deterministic_payload": public_reader_copy(report.deterministic_payload),
+            "narrative_payload": public_reader_copy(report.narrative_payload),
+            "assembled_payload": public_reader_copy(report.assembled_payload),
         },
         profile_name=profile.name if profile is not None else "",
     )
@@ -195,12 +199,14 @@ async def get_v2_report_progress(
     """Return segment-level generation progress for polling clients."""
 
     repository = AstrotypeV2Repository(db)
-    report = await _load_basic_report_for_user(
+    report = await _authorized_report(
         repository=repository,
         db=db,
         report_id=report_id,
         user_id=current_user,
     )
+    if report is None:
+        return await self_response(db, current_user, report_id, "progress")
     outline = await repository.get_outline_for_chart(report.chart_id)
     segments = await repository.list_segments_for_outline(outline.id) if outline is not None else []
     return build_report_progress_v2(report=report, outline=outline, segments=segments)
@@ -224,7 +230,7 @@ async def get_v2_report_facts(
     )
     facts = await repository.list_facts_for_chart(report.chart_id)
     evidence = [row for fact in facts for row in await repository.list_fact_evidence(fact.id)]
-    return build_fact_evidence_payload(facts=facts, evidence=evidence)
+    return public_reader_copy(build_fact_evidence_payload(facts=facts, evidence=evidence))
 
 
 @router.get("/reports/{report_id}/infographic")
@@ -251,8 +257,8 @@ async def get_v2_report_infographic(
     return build_infographic_api_payload_v2(
         chart_id=report.chart_id,
         source_version=infographic.source_version,
-        calculation_layer=infographic.calculation_layer,
-        evidence_cards=build_fact_evidence_payload(facts=facts, evidence=evidence),
+        calculation_layer=public_reader_copy(infographic.calculation_layer),
+        evidence_cards=public_reader_copy(build_fact_evidence_payload(facts=facts, evidence=evidence)),
     )
 
 
@@ -433,6 +439,21 @@ async def _load_basic_report_for_user(
     user_id: UUID,
     retry: RegenerateV2ReportRequest | None = None,
 ) -> models.NatalReport:
+    report = await _authorized_report(repository=repository, db=db, report_id=report_id, user_id=user_id, retry=retry)
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report operation not available")
+    return report
+
+
+async def _authorized_report(
+    *,
+    repository: AstrotypeV2Repository,
+    db: AsyncSession,
+    report_id: UUID,
+    user_id: UUID,
+    retry: RegenerateV2ReportRequest | None = None,
+) -> models.NatalReport | None:
+    """An authorized V3 identity is not a legacy report."""
     chart_id = await repository.get_owned_report_chart_id(report_id=report_id, user_id=user_id)
     if chart_id is None and await repository.get_owned_self_edition_id(report_id=report_id, user_id=user_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
@@ -441,7 +462,9 @@ async def _load_basic_report_for_user(
         await _owned_generation_edition(db=db, generation_id=retry.generation_id, current_user=user_id)
     await _require_basic_report_access(db=db, user_id=user_id)
     # Never interpret a versioned command or a private edition as a legacy force request.
-    if chart_id is None or (retry is not None and retry.model_fields_set & {"scope", "generation_id"}):
+    if chart_id is None:
+        return None
+    if retry is not None and retry.model_fields_set & {"scope", "generation_id"}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report operation not available")
     report = await repository.get_report(report_id)
     if report is None:

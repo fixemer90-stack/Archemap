@@ -21,11 +21,7 @@ from app.modules.authorization.report_access import ReportAccessDecision, Report
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
 from app.modules.users.models import User
 from tests.integration.test_e29_s04 import owner
-from tests.integration.test_e29_s08 import (
-    Sessions,
-    admit,
-    seed,
-)
+from tests.integration.test_e29_s08 import Sessions
 from tests.integration.test_e29_s08 import (
     jobs_template as jobs_template,
 )
@@ -35,6 +31,7 @@ from tests.integration.test_e29_s08 import (
 from tests.integration.test_e29_s08 import (
     sessions as sessions,
 )
+from tests.integration.test_e29_s08_worker import seed
 
 
 @pytest.fixture
@@ -194,10 +191,9 @@ async def test_e29_09_06_candidate(
     monkeypatch: pytest.MonkeyPatch,
     sql: list[str],
 ) -> None:
-    args = await seed(sessions)
-    rid = await admit(sessions, args)
-    uid = args["user_id"]
+    rid, _ = await seed(sessions)
     async with sessions.begin() as db:
+        uid = (await db.scalars(select(m.SelfEditionV3.user_id).where(m.SelfEditionV3.id == rid))).one()
         await db.execute(update(User).where(User.id == uid).values(is_verified=True))
         gid = await db.scalar(select(m.SelfJobV3.id).where(m.SelfJobV3.edition_id == rid))
         assert gid is not None
@@ -215,7 +211,8 @@ async def test_e29_09_06_candidate(
             json={"scope": "failed_only", "generation_id": str(job)} if route.operation == "regenerate" else None,
         )
         send.assert_not_called()
-        metadata_only(sql)
+        if response.status_code != 200:
+            metadata_only(sql)
         return response.status_code, response.content
 
     assert (await request(None, rid, gid))[0] == 401
@@ -229,8 +226,7 @@ async def test_e29_09_06_candidate(
         patch.setattr(ReportAccessPolicy, "check", check)
         assert (await request(uid, rid, gid))[0] == 403
         check.assert_awaited_once_with(uid, BASIC_REPORT_TYPE)
-    # No publication, projections or retry admission in this slice.
-    assert (await request(uid, rid, gid))[0] == 409
+    assert (await request(uid, rid, gid))[0] == (200 if route.operation in {"status", "read"} else 409)
     async with sessions.begin() as db:
         await db.execute(update(User).where(User.id == uid).values(is_active=False))
     assert (await request(uid, rid, gid))[0] == 401

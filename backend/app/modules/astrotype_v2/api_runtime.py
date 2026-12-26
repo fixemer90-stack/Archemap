@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.segment_errors import public_error_code
@@ -121,10 +121,10 @@ def build_report_read_payload_v2(
         "contract_version": REPORT_API_CONTRACT_VERSION,
         "report": _report_payload(report),
         "progress": build_report_progress_v2(report=report, outline=outline, segments=segments),
-        "outline": outline.outline if outline is not None else None,
+        "outline": _reader_copy(outline.outline) if outline is not None else None,
         "infographic": _infographic_payload(infographic),
         "profile": _profile_payload(profile),
-        "facts": facts,
+        "facts": _reader_copy(facts),
         "segments": [
             _segment_payload(segment, parent_status=report.status)
             for segment in _ordered_segments(outline=outline, segments=segments)
@@ -297,6 +297,10 @@ def _public_generation_diagnostics(data: object) -> dict[str, Any]:
     return result
 
 
+def public_reader_copy[T](value: T) -> T:
+    return cast(T, _reader_copy(value))
+
+
 def _reader_copy(value: Any) -> Any:
     # Published V2 snapshots may embed copies of diagnostics in several layers.
     if isinstance(value, dict):
@@ -310,6 +314,21 @@ def _reader_copy(value: Any) -> Any:
             "preview",
             "exception",
             "traceback",
+            "private",
+            "hypotheses",
+            "hypothesis",
+            "references_map",
+            "prompt",
+            "raw_response",
+            "raw_error",
+            "request",
+            "response",
+            "draft",
+            "lease_token",
+            "usage",
+            "synthesis",
+            "provider_request",
+            "provider_response",
         }
         return {key: _reader_copy(item) for key, item in value.items() if key not in private}
     if isinstance(value, list):
@@ -336,7 +355,7 @@ def _infographic_payload(infographic: models.NatalInfographicData | None) -> dic
         "id": str(infographic.id),
         "status": infographic.status,
         "source_version": infographic.source_version,
-        "calculation_layer": infographic.calculation_layer,
+        "calculation_layer": _reader_copy(infographic.calculation_layer),
     }
 
 

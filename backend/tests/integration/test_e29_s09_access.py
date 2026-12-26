@@ -3,6 +3,7 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -239,6 +240,53 @@ async def test_revocation_between_commit_and_dispatch(
         job = m.NatalReportGeneration
         failed = (await reader.scalars(select(job).where(job.user_id == uid, job.generation_id != gid))).one()
         assert failed.status == "failed" and failed.celery_task_id is None
+
+
+@pytest.mark.parametrize("publish_error", [False, True])
+@pytest.mark.parametrize("revoke", ["inactive", "unverified", "transfer"])
+async def test_revocation_after_dispatch(
+    client: AsyncClient,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    sql: list[str],
+    publish_error: bool,
+    revoke: str,
+) -> None:
+    uid, pid, _, _ = await legacy(sessions)
+    other, _, _, _ = await legacy(sessions)
+    send = Mock(side_effect=RuntimeError("broker unavailable") if publish_error else None)
+    monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.delay", send)
+    begin = AsyncSession.begin
+    revoked = False
+
+    @asynccontextmanager
+    async def revoke_after_dispatch(db: AsyncSession) -> AsyncIterator[None]:
+        nonlocal revoked
+        async with begin(db):
+            yield
+        if send.called and not revoked:
+            async with sessions() as writer:
+                if revoke == "transfer":
+                    await writer.execute(update(PersonProfile).where(PersonProfile.id == pid).values(user_id=other))
+                else:
+                    field = "is_active" if revoke == "inactive" else "is_verified"
+                    await writer.execute(update(User).where(User.id == uid).values({field: False}))
+                await writer.commit()
+            revoked = True
+            sql.clear()
+
+    monkeypatch.setattr(AsyncSession, "begin", revoke_after_dispatch)
+    client.cookies.set("access_token", create_access_token(str(uid))[0])
+    response = await client.post("/api/v1/astrotype-v2/reports", json={"profile_id": str(pid), "force": True})
+    send.assert_called_once()
+    assert revoked
+    metadata_only([statement for statement in sql if statement.startswith("SELECT")])
+    assert response.status_code == {"inactive": 401, "unverified": 403, "transfer": 404}[revoke]
+    async with sessions() as reader:
+        job = m.NatalReportGeneration
+        gid = UUID(send.call_args.kwargs["generation_id"])
+        state = await reader.scalar(select(job.status).where(job.generation_id == gid))
+        assert state == ("failed" if publish_error else "queued")
 
 
 async def test_e29_09_06_foreign_links(client: AsyncClient, sessions: Sessions, sql: list[str]) -> None:

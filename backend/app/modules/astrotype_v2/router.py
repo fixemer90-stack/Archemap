@@ -390,15 +390,17 @@ async def _enqueue_persisted_v2_generation(
         )
     await db.commit()
 
-    # Committing the queue row released the admission locks. Reacquire them
-    # through dispatch, but release them before racing the worker for its receipt.
+    async def recheck_access() -> None:
+        await _lock_report_owner(db, user_id)
+        if not await repository.profile_is_owned(profile_id=profile_id, user_id=user_id):
+            raise HTTPException(404, "Profile not found")
+        await _require_basic_report_access(db=db, user_id=user_id)
+
+    published = False
     publish_error = None
     try:
         async with db.begin():
-            await _lock_report_owner(db, user_id)
-            if not await repository.profile_is_owned(profile_id=profile_id, user_id=user_id):
-                raise HTTPException(404, "Profile not found")
-            await _require_basic_report_access(db=db, user_id=user_id)
+            await recheck_access()
             try:
                 task = queue.delay(
                     profile_id=str(profile_id),
@@ -406,9 +408,26 @@ async def _enqueue_persisted_v2_generation(
                     generation_id=str(generation_id),
                     force=force,
                 )
+                published = True
             except Exception as exc:
                 publish_error = exc
+
+        # Dispatch released the locks. Reauthorize before loading diagnostics
+        # even if the broker outcome was ambiguous and the worker may have won.
+        async with db.begin():
+            await recheck_access()
+            await db.refresh(generation, with_for_update=True)
+            abandoned = publish_error is not None and generation.status == "queued"
+            if abandoned:
+                generation.status = "failed"
+                generation.diagnostics = {"force": force, "error_code": "self_queue_unavailable"}
+                await emit_self_generation_failure(db, generation)
+            elif generation.status == "queued":
+                generation.celery_task_id = str(getattr(task, "id", "")) or None
     except HTTPException:
+        if published:
+            # The worker owns a successfully published job, even after revocation.
+            raise
         # Do not reload diagnostics after revocation, or leave undispatched work queued.
         job = models.NatalReportGeneration
         async with db.begin():
@@ -421,25 +440,10 @@ async def _enqueue_persisted_v2_generation(
             if failed is not None:
                 await emit_self_generation_failure(db, generation)
         raise
-    if publish_error is not None:
-        # A publish error is ambiguous. Only abandon work that has not been
-        # claimed under the same row lock; late deliveries of it will no-op.
-        async with db.begin():
-            await db.refresh(generation, with_for_update=True)
-            abandoned = generation.status == "queued"
-            if abandoned:
-                generation.status = "failed"
-                generation.diagnostics = {"force": force, "error_code": "self_queue_unavailable"}
-                await emit_self_generation_failure(db, generation)
-        if abandoned:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Self queue unavailable"
-            ) from publish_error
-    else:
-        async with db.begin():
-            await db.refresh(generation, with_for_update=True)
-            if generation.status == "queued":
-                generation.celery_task_id = str(getattr(task, "id", "")) or None
+    if abandoned:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Self queue unavailable"
+        ) from publish_error
     payload = build_generation_accepted_response(
         profile_id=profile_id,
         user_id=user_id,

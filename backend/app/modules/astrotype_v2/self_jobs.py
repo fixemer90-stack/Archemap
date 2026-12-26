@@ -186,6 +186,7 @@ def _rearm(
     now: datetime,
     *,
     inspecting: bool = False,
+    claiming: bool = False,
 ) -> None:
     """Project all outstanding decisions onto one timer under the edition and job locks.
 
@@ -208,9 +209,10 @@ def _rearm(
             if previous is None:
                 # The initial synthesis already has a delivery. After synthesis,
                 # untouched chapters are independent work even when no retry can
-                # spend the remaining reserve. A live consumer already has a
-                # lease-expiry wake; don't republish on every parallel claim.
-                if (not key or running) and None not in delays and key not in delays:
+                # spend the remaining reserve. A new claim already arms its
+                # lease; a result freeing a slot must wake work independently
+                # of any other consumer still holding a lease.
+                if (not key or claiming) and None not in delays and key not in delays:
                     continue
                 due = now
             else:
@@ -314,7 +316,7 @@ class Jobs:
                 lease_until=min(job.deadline, now + timedelta(seconds=job.policy["lease"])),
             )
             db.add(claim)
-            _rearm(ed, job, [*history, claim], delays, now)
+            _rearm(ed, job, [*history, claim], delays, now, claiming=True)
             return token
 
     async def intent(self, eid: UUID, key: str, token: UUID) -> ll.SelfRequest | None:

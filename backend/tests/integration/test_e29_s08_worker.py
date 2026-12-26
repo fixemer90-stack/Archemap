@@ -831,7 +831,8 @@ async def test_e29_08_15_unstarted(wake_factory: Factory, wake_url: str, outcome
     eid, accepted = await seed(factory, parallel=1, calls=calls, attempts=1 if outcome == "local" else 3)
     assert await publish(factory) == eid
     assert (await Jobs(factory).prepare(eid))[1] == ("",)
-    assert await drain(factory) is None  # inspecting the first delivery is not a continuation
+    async with factory.begin() as db:
+        assert await AstrotypeV2Repository(db).claim_self_dispatch() is None
     sends = await crash_after_commit(wake_url, eid, outcome)
     assert [key for key, _ in sends] == ([""] if outcome == "synthesis" else ["", "core"])
     before = await saved(factory, eid)
@@ -861,6 +862,51 @@ async def test_e29_08_15_unstarted(wake_factory: Factory, wake_url: str, outcome
         assert sorted(sent) == sorted([key for key, _ in sends] + expected)
     if outcome == "unknown":
         assert (await failed(factory, eid, "core")).status == "unknown"
+
+
+@pytest.mark.parametrize("reject", [True, False])
+async def test_e29_08_15_free_slot_with_sibling(wake_factory: Factory, reject: bool) -> None:
+    from sqlalchemy import func, update
+
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    factory = wake_factory
+    eid, accepted = await seed(factory, parallel=2, calls=11)
+    assert await publish(factory) == eid
+    jobs = Jobs(factory)
+    synthesis_token = await jobs.claim(eid, "")
+    assert synthesis_token
+    req = await jobs.intent(eid, "", synthesis_token)
+    assert req and isinstance(req.source, si.SelfPacket)
+    assert await jobs.finish(eid, "", synthesis_token, ll.accept_self(req.source, synthesis(req.source)))
+    sibling = await jobs.claim(eid, "action")
+    assert sibling
+    async with factory.begin() as db:
+        assert await AstrotypeV2Repository(db).claim_self_dispatch() is None
+    token = await jobs.claim(eid, "core")
+    assert token and await jobs.intent(eid, "core", token)
+    if reject:
+        assert await jobs.fail(eid, "core", token, unknown=False, code="empty_body")
+    else:
+        assert await jobs.finish(eid, "core", token, ll.SelfChapter(version="self_chapter_v3", key="core", body="Да."))
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post(URL).mock(side_effect=lambda req: reply(req, accepted, key_of(req), "Да."))
+        # A committed result freed capacity. Don't wait for the other lease to expire.
+        assert await drain(factory) == eid
+        # Concurrent consumers can lose a slot race and revisit a key in the next round.
+        assert sorted(key_of(call.request) for call in route.calls) == sorted(
+            set(accepted.plan.keys) - {"core", "action"}
+        )
+        assert await drain(factory) is None
+        async with factory.begin() as db:
+            attempt, job = m.SelfAttemptV3, m.SelfJobV3
+            await db.execute(
+                update(attempt).where(attempt.lease_token == sibling).values(lease_until=func.clock_timestamp())
+            )
+            await db.execute(update(job).where(job.edition_id == eid).values(dispatch_until=func.clock_timestamp()))
+        assert await drain(factory) == eid
+        assert await drain(factory) is None
+        assert key_of(route.calls[-1].request) == "action" and route.call_count == len(accepted.plan.keys) - 1
 
 
 @pytest.mark.parametrize("outcome", ["second", "third", "exhausted", "lost", "regenerate"])

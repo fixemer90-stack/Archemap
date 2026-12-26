@@ -464,11 +464,26 @@ class Jobs:
                     )
                 )
             await db.flush()
-            _rearm(ed, job, await _history(db, eid), await _deferred(db, job), await _now(db))
+            history = await _history(db, eid)
+            _rearm(ed, job, history, await _deferred(db, job), await _now(db))
+            # Arm publication in the last chapter commit, including a success
+            # on the very last allowed send. This is not proof of completeness.
+            if (
+                key
+                and "publication" in job.policy
+                and set(ed.plan) <= {a.chapter_key for a in history if a.status == "succeeded"}
+            ):
+                job.stop_reason = "publication_pending"
+                job.dispatch_token = job.dispatch_until = job.dispatched_at = None
             if not row.lease_until or row.lease_until <= await _now(db):
                 await db.rollback()
                 return False
             return True
+
+    async def publish(self, eid: UUID) -> None:
+        from app.modules.astrotype_v2.self_publication import publish_self
+
+        await publish_self(self.factory, eid)
 
     async def prepare(
         self, eid: UUID, *, prompt: str | None = None, snapshot_id: UUID | None = None

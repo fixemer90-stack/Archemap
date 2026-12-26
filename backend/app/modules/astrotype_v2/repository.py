@@ -418,7 +418,11 @@ class AstrotypeV2Repository:
         ):
             raise ValueError("invalid_policy")
         # Serialize across profiles, without upgrading any FK KEY SHARE locks.
-        owner = await self.session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+        owner = (
+            await self.session.execute(
+                select(User.is_active, User.is_verified).where(User.id == user_id).with_for_update(key_share=True)
+            )
+        ).one_or_none()
         if owner is None:
             raise ValueError("profile_owner_mismatch")
         debit, job, edition = models.SelfQuotaDebitV3, models.SelfJobV3, models.SelfEditionV3
@@ -440,7 +444,7 @@ class AstrotypeV2Repository:
                     edition.plan == plan,
                 )
             )
-            if saved != policy:
+            if saved is None or {k: v for k, v in saved.items() if k != "publication"} != policy:
                 raise ValueError("request_conflict")
             return existing
         used = await self.session.scalar(select(func.count()).select_from(debit).where(debit.user_id == user_id))
@@ -454,6 +458,12 @@ class AstrotypeV2Repository:
             plan_version="self_v3",
             plan=plan,
         )
+        # A private generation without a verified principal is never publishable.
+        # Never reconstruct this expectation on retry or on worker restart.
+        if owner.is_active and owner.is_verified:
+            from app.modules.astrotype_v2.self_publication import publication_pin
+
+            policy["publication"] = await publication_pin(self, user_id, profile_id, snapshot_id)
         self.session.add(debit(user_id=user_id, request_id=request_id, edition_id=edition_id))
         await self.session.flush()
         self.session.add(
@@ -476,7 +486,7 @@ class AstrotypeV2Repository:
         pending = await self.session.scalar(
             select(job)
             .where(
-                job.stop_reason.is_(None),
+                job.stop_reason.is_(None) | (job.stop_reason == "publication_pending"),
                 job.dispatched_at.is_(None),
                 job.dispatch_until.is_(None) | (job.dispatch_until <= func.clock_timestamp()),
             )
@@ -501,7 +511,11 @@ class AstrotypeV2Repository:
         result = await self.session.scalar(
             update(job)
             .where(
-                job.edition_id == edition_id, job.dispatch_token == token, job.dispatch_until > func.clock_timestamp()
+                job.edition_id == edition_id,
+                job.dispatch_token == token,
+                job.dispatch_until > func.clock_timestamp(),
+                # Until the switch commits, expiry must redeliver even an acknowledged delivery.
+                job.stop_reason.is_distinct_from("publication_pending"),
             )
             .values(dispatch_token=None, dispatch_until=None, dispatched_at=func.clock_timestamp())
             .returning(job.id)
@@ -606,21 +620,30 @@ class AstrotypeV2Repository:
         )
         if active is not None:
             return active
-        old = await self.get_latest_report_for_profile(user_id=user_id, profile_id=profile_id)
-        if old is None or old.status not in {"complete", "ready"}:
-            return None
-        visible: uuid.UUID | None = await self.session.scalar(
-            select(models.NatalReport.id)
-            .join(models.NatalChart)
-            .join(PersonProfile, PersonProfile.id == models.NatalChart.profile_id)
-            .where(
-                models.NatalReport.id == old.id,
-                models.NatalChart.user_id == user_id,
-                PersonProfile.user_id == user_id,
-                PersonProfile.id == profile_id,
-            )
+        # Same V2 precedence as get_latest_report_for_profile, without loading prose.
+        report, chart, legacy = models.NatalReport, models.NatalChart, ProfileActiveNatalReport
+        query = (
+            select(report.id, report.status)
+            .join(chart, chart.id == report.chart_id)
+            .join(PersonProfile, PersonProfile.id == chart.profile_id)
+            .where(chart.user_id == user_id, PersonProfile.user_id == user_id, chart.profile_id == profile_id)
         )
-        return visible
+        old = (
+            await self.session.execute(
+                query.join(legacy, legacy.report_id == report.id).where(
+                    legacy.user_id == user_id, legacy.profile_id == profile_id
+                )
+            )
+        ).one_or_none()
+        if old is None:
+            old = (
+                await self.session.execute(
+                    query.order_by(
+                        report.status.in_(("complete", "ready")).desc(), report.version.desc(), report.created_at.desc()
+                    ).limit(1)
+                )
+            ).one_or_none()
+        return cast(uuid.UUID, old.id) if old and old.status in {"complete", "ready"} else None
 
     async def load_self_edition(
         self, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID

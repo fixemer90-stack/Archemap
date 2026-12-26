@@ -1,0 +1,123 @@
+"""Server-owned admission pin and final publication transaction for Self V3."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
+from app.modules.astrotype_v2.report_assembler import load_self_payload_v3
+from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+from app.modules.authorization.report_access import ReportAccessPolicy
+from app.modules.authorization.service import EntitlementsService
+from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
+from app.modules.users.models import User
+
+
+async def publication_pin(repo: AstrotypeV2Repository, uid: UUID, pid: UUID, sid: UUID) -> dict[str, str | None]:
+    """Called under owner and profile locks. Keep birth data out of job metadata."""
+    db = repo.session
+    p, s = PersonProfile, m.SelfSnapshotV3
+    profile = (
+        await db.execute(
+            select(
+                p.name,
+                p.birth_date,
+                p.birth_time,
+                p.birth_time_accuracy,
+                p.birth_place,
+                p.latitude,
+                p.longitude,
+                p.timezone,
+                p.updated_at,
+            ).filter_by(id=pid, user_id=uid)
+        )
+    ).one()
+    revision = await db.scalar(select(s.source_revision).filter_by(id=sid, user_id=uid, profile_id=pid))
+    previous = await repo.get_self_publication(user_id=uid, profile_id=pid)
+    return {
+        "profile": hashlib.sha256(json.dumps(tuple(profile), default=str).encode()).hexdigest(),
+        "snapshot": str(sid),
+        "revision": revision,
+        "previous": str(previous) if previous else None,
+    }
+
+
+async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bool:
+    uid, pid = ed.user_id, ed.profile_id
+    access = await ReportAccessPolicy(EntitlementsService(db)).check(uid, BASIC_REPORT_TYPE)
+    if not access.allowed:
+        return False
+    active = await db.scalar(select(m.SelfActiveV3).filter_by(profile_id=pid).with_for_update())
+    if active is not None and active.user_id != uid:
+        return False
+    if active is None:
+        await db.scalar(select(ProfileActiveNatalReport.id).filter_by(profile_id=pid).with_for_update(read=True))
+    pin = await publication_pin(AstrotypeV2Repository(db), uid, pid, ed.snapshot_id)
+    if not pin["revision"] or pin != job.policy.get("publication"):
+        return False
+    # A newer source revision supersedes the admitted one, not a sibling edition
+    # of the same snapshot. The immutable snapshot itself cannot be rewritten.
+    s = m.SelfSnapshotV3
+    created = select(s.created_at).where(s.id == ed.snapshot_id).scalar_subquery()
+    if await db.scalar(
+        select(s.id)
+        .where(s.user_id == uid, s.profile_id == pid, s.created_at > created, s.source_revision != pin["revision"])
+        .limit(1)
+    ):
+        return False
+    try:
+        payload = await load_self_payload_v3(db, user_id=uid, profile_id=pid, edition_id=ed.id)
+    except ValueError:
+        return False
+    db.add(m.SelfPublicationV3(user_id=uid, profile_id=pid, edition_id=ed.id, result=payload))
+    await db.flush()
+    if active is None:
+        db.add(m.SelfActiveV3(user_id=uid, profile_id=pid, edition_id=ed.id))
+    else:
+        active.edition_id = ed.id
+    return True
+
+
+async def publish_self(factory: async_sessionmaker[AsyncSession], eid: UUID) -> None:
+    """Retry only the committed completion checkpoint, never a provider call."""
+    async with factory.begin() as db:
+        route = (
+            await db.execute(
+                select(m.SelfJobV3.user_id, m.SelfJobV3.profile_id).filter_by(
+                    edition_id=eid, stop_reason="publication_pending"
+                )
+            )
+        ).one_or_none()
+        if route is None:
+            return
+        uid, pid = route
+        # Match admission (owner -> profile) then S08 (edition -> job). Rebind
+        # all routing keys after waiting. NO KEY UPDATE permits foreign-key checks.
+        owner = (
+            await db.execute(select(User.is_active, User.is_verified).filter_by(id=uid).with_for_update(key_share=True))
+        ).one_or_none()
+        profile = await db.scalar(
+            select(PersonProfile.id).filter_by(id=pid, user_id=uid).with_for_update(key_share=True)
+        )
+        if not owner or not profile:
+            return
+        ed = await db.scalar(
+            select(m.SelfEditionV3).filter_by(id=eid, user_id=uid, profile_id=pid).with_for_update(key_share=True)
+        )
+        job = await db.scalar(
+            select(m.SelfJobV3)
+            .filter_by(edition_id=eid, user_id=uid, profile_id=pid, stop_reason="publication_pending")
+            .with_for_update()
+        )
+        if not ed or not job:
+            return
+        published = owner.is_active and owner.is_verified and await _switch(db, ed, job)
+        job.stop_reason = None if published else "publication_rejected"
+        job.dispatch_token = job.dispatch_until = None
+        job.dispatched_at = func.clock_timestamp()

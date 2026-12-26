@@ -94,7 +94,8 @@ async def run_self_job(
         # Only a committed intent can earn another round. Contenders, unknown
         # outcomes and exhausted reserves must not poll for capacity.
         if retry_after is not None or not sent:
-            return
+            break
         refreshed, missing = await jobs.prepare(edition_id)
         if refreshed != policy or "" in missing:
             return
+    await jobs.publish(edition_id)

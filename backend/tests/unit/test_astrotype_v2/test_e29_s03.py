@@ -73,3 +73,66 @@ def test_e29_03_05_counter() -> None:
     assert not s.self_v3_group(claims, support).counter
     with pytest.raises(ValueError, match="overlap"):
         s.self_v3_group(claims, support, counter=("Sun:Moon.aspect",))
+
+
+def test_e29_03_06_order() -> None:
+    first = "Moon:Sun.aspect"
+    second = "Mars:Moon.aspect"
+    claims: dict[str, object] = {
+        first: "sextile",
+        second: "square",
+        "Moon:Sun.orb_degrees": 3,
+        "Mars:Moon.orb_degrees": 3.5,
+        "Moon.sign": "Leo",
+        "Moon.house": 4,
+    }
+
+    def leaders(data: dict[str, object], extra: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+        a = s.self_v3_group(data, (first,))
+        b = s.self_v3_group(data, (second, *extra))
+        assert b.independent == (0 if data.get("Mars:Moon.orb_degrees") == 7.01 else 1) + bool(extra)
+        return {g.support for g in s.leading_self_v3({"a": a, "b": b}).values()}
+
+    assert leaders(claims) == {(first,), (second,)}
+    a = s.self_v3_group(claims, (first,))
+    b = s.self_v3_group(claims, (second,))
+    assert s.leading_self_v3({"x": b, "z": a}) == {"z": a, "x": b}
+    other = {**dict(reversed(claims.items())), "Moon:Sun.orb_degrees": 0.01}
+    assert leaders(other) == {(first,)}
+    assert leaders(other, ("Moon.sign", "Moon.house")) == {(second, "Moon.house", "Moon.sign")}
+    assert leaders({**claims, "Mars:Moon.orb_degrees": 7.01}) == {(first,)}
+    assert s.leading_self_v3({"empty": s.self_v3_group({}, ())}) == {}
+    del claims["Mars:Moon.orb_degrees"]
+    assert leaders(claims) == {(first,), (second,)}
+
+
+def test_e29_03_06_from_s02() -> None:
+    from app.chart_engine.types import PlanetPosition
+    from app.modules.astrotype_v2.interval_claims import aspects, properties
+
+    def chart(angle: float) -> dict[str, object]:
+        points = [
+            PlanetPosition(name, lon, 0, 0, "Aries", 0) for name, lon in (("Moon", 0), ("Sun", 61), ("Mars", angle))
+        ]
+        return properties(points) | aspects(points)
+
+    before = chart(122)
+    after = chart(120)
+    assert s.leading_self_v3(s.self_v3_by_participant(before, "Moon")).keys() == {"sextile"}
+    assert s.leading_self_v3(s.self_v3_by_participant(after, "Moon")).keys() == {"trine"}
+    assert s.self_v3_by_participant(after, "Mars")["trine"].links[0].orb == 0
+    assert s.self_v3_by_participant(after, "Moon") == s.self_v3_by_participant(dict(reversed(after.items())), "Moon")
+
+
+def test_e29_03_06_missing_properties_cannot_win() -> None:
+    claims: dict[str, object] = {"Moon.sign": "Leo", "Moon:Sun.aspect": "square", "Mars:Moon.aspect": "trine"}
+    reliable = s.self_v3_group(claims, ("Moon.sign", "Moon:Sun.aspect"), counter=("Mars:Moon.aspect",))
+    speculative = s.self_v3_group(
+        claims,
+        ("Moon.house", "Sun.sign_degree", "Moon.sign", "Sun:Venus.aspect"),
+        configurations=(("Moon.house", "Moon.sign"),),
+    )
+    assert reliable.counter == ("Mars:Moon.aspect",) and reliable.relative_orb is None
+    assert not speculative.configurations and speculative.independent == 1
+    assert len(speculative.excluded) == 3
+    assert s.leading_self_v3({"new": speculative, "old": reliable}) == {"old": reliable}

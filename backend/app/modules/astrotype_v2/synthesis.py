@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import uuid
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 from app.chart_engine.ephemeris import DEFAULT_ORBS, PLANET_NAMES
@@ -411,6 +412,17 @@ class SelfGroupV3:
     version: str = "self_signals_v1"
 
     @property
+    def relative_orb(self) -> Fraction | None:
+        return min(
+            (
+                Fraction(str(link.orb)) / Fraction(str(DEFAULT_ORBS[link.aspect]))
+                for link in self.links
+                if link.source in self.support and link.orb is not None
+            ),
+            default=None,
+        )
+
+    @property
     def independent(self) -> int:
         # A body placement is one source, even if several properties are used.
         return len({key.rpartition(".")[0] for key in self.support})
@@ -470,3 +482,22 @@ def self_v3_group(
         configurations=tuple(sorted(row for row in patterns if row and accepted.issuperset(row))),
         excluded=tuple(sorted(excluded.items())),
     )
+
+
+def leading_self_v3(groups: dict[str, SelfGroupV3]) -> dict[str, SelfGroupV3]:
+    """One theme. IDs are opaque; unknown precision cannot settle a tie."""
+    count = max((group.independent for group in groups.values()), default=0)
+    if not count:
+        return {}
+    candidates = {key: g for key, g in groups.items() if g.independent == count}
+    closest = min((ratio for g in candidates.values() if (ratio := g.relative_orb) is not None), default=None)
+    return {key: g for key, g in candidates.items() if g.relative_orb in (None, closest)}
+
+
+def self_v3_by_participant(claims: dict[str, object], body: str) -> dict[str, SelfGroupV3]:
+    """Structural groups only. A geometric aspect does not imply a psychological conflict."""
+    sources: dict[str, list[str]] = {}
+    for link in self_v3_links(claims):
+        if body in link.participants:
+            sources.setdefault(link.aspect, []).append(link.source)
+    return {kind: self_v3_group(claims, tuple(keys)) for kind, keys in sources.items()}

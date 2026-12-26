@@ -23,7 +23,7 @@ depends_on: ["S05", "S08"]
 Из корня репозитория на одноразовом PostgreSQL:
 
 ```sh
-cd backend && E29_REQUIRE_PG=1 LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest --noconftest -q tests/integration/test_e29_s09_access.py -k e29_09_06
+cd backend && E29_REQUIRE_PG=1 LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest --noconftest -q tests/integration/test_e29_s09_access.py
 ```
 
 Проверить, что именованный сценарий действительно выполнен без пропуска. Нужен результат по условию ниже, а не только код выхода.
@@ -32,4 +32,4 @@ cd backend && E29_REQUIRE_PG=1 LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='
 
 - [x] Без сессии 401, чужая и отсутствующая запись неразличимы по 404. При отказе нет загрузки защищённого тела или отправки.
 
-Подтверждение: `6d30cf7`, 18/18. JWT, ASGI и контроль SQL при отказе. Запрос к приватному кандидату не запускает V2. [Общий прогон](../S09-publication.md#подтверждение).
+Подтверждение: `b26a6ba`, `15068fb`, 45/45. JWT, ASGI и контроль SQL при отказе. Отзыв проверен после аутентификации, перед отправкой и перед повторным чтением диагностики при обоих исходах отправки. Приватный кандидат не запускает V2. [Общий прогон](../S09-publication.md#подтверждение).

@@ -2,7 +2,7 @@
 
 [Feature](../FEATURE.md) · [Все фичи](../../README.md) · [Карта проекта](../../../../PROJECT_INDEX.md) · [SRS](../../../SRS/SRS-E29-self-v3.md) · [Матрица приёмки](../ACCEPTANCE.md)
 
-**Проверено локально:** S01 (6/6), S02 (18/18), S03 (6/6), S04 (7/7), S05 (5/5), S06 (6/6), S07 (5/5), S08 (15/15), S09 (6/10, включая [решение владельца](task-09-01-partial.md)), всего 74 из 132 карточек. Далее — [09.07 · Публикация](task-09-07-switch.md) и [09.08 · Прогресс](task-09-08-progress.md).
+**Проверено локально:** S01 (6/6), S02 (18/18), S03 (6/6), S04 (7/7), S05 (5/5), S06 (6/6), S07 (5/5), S08 (15/15), S09 (10/10, включая [решение владельца](task-09-01-partial.md)), всего 78 из 132 карточек. После [T09](../S09-publication.md#подтверждение) — [10.01 · Развести чтение версий](task-10-01-version.md).
 
 [Приёмка 02.17](task-02-17-refine.md) — `3cad195`, `3dc7378`. [CI №51599298409](https://github.com/fixemer90-stack/Archemap/actions/runs/51599298409) на `8ad5e13`: 8/8 проверок прошли. [03.01](task-03-01-priority.md) согласована, T03 принят в ветке PR #63. [CI №51869288993](https://github.com/fixemer90-stack/Archemap/actions/runs/51869288993) на `94dd3b8`: 8/8 проверок прошли. T04: 11/11 PostgreSQL, [CI №51877317865](https://github.com/fixemer90-stack/Archemap/actions/runs/51877317865) на `1668e14` — 8/8. T05: 6/6 на `4681031`. [CI №51914236643](https://github.com/fixemer90-stack/Archemap/actions/runs/51914236643) на `249e021` — 8/8. [CI №51917840286](https://github.com/fixemer90-stack/Archemap/actions/runs/51917840286) на `ce6e8c1`: 8/8. T07: 50/50 на `45eab97`. [CI №51922296241](https://github.com/fixemer90-stack/Archemap/actions/runs/51922296241) на `fb9acdf`: 8/8. [T08](../S08-jobs.md): `3ca52b9`. [CI №51932566895](https://github.com/fixemer90-stack/Archemap/actions/runs/51932566895) на `98be5d3`: 8/8. PR #63 влит в main (`5ab2436`).
 
@@ -185,10 +185,10 @@ flowchart LR
 | [09.04 · Поймать конфликт между главами](task-09-04-contradiction.md)          | [09.03](task-09-03-order.md)                                                                          | Интеграция        | Локально |
 | [09.05 · Обнаружить дословное повторение главы](task-09-05-duplicate.md)       | [09.03](task-09-03-order.md)                                                                          | Интеграция        | Локально |
 | [09.06 · Проверить права до чтения содержимого](task-09-06-access.md)          | [S05](../S05-outline.md), [S08](../S08-jobs.md)                                                       | Интеграция        | Локально |
-| [09.07 · Атомарно переключить активное издание](task-09-07-switch.md)          | [09.04](task-09-04-contradiction.md), [09.06](task-09-06-access.md), [09.05](task-09-05-duplicate.md) | Интеграция        | Ждёт     |
-| [09.08 · Спроецировать прогресс без закрытых полей](task-09-08-progress.md)    | [09.01](task-09-01-partial.md), [09.06](task-09-06-access.md)                                         | Интеграция        | Ждёт     |
-| [09.09 · Привязать повтор к исходному заданию](task-09-09-retry.md)            | [09.06](task-09-06-access.md), [09.08](task-09-08-progress.md)                                        | Интеграция        | Ждёт     |
-| [09.10 · Сверить публичный контракт со схемой](task-09-10-openapi.md)          | [09.07](task-09-07-switch.md), [09.09](task-09-09-retry.md)                                           | Интеграция        | Ждёт     |
+| [09.07 · Атомарно переключить активное издание](task-09-07-switch.md)          | [09.04](task-09-04-contradiction.md), [09.06](task-09-06-access.md), [09.05](task-09-05-duplicate.md) | Интеграция        | Локально |
+| [09.08 · Спроецировать прогресс без закрытых полей](task-09-08-progress.md)    | [09.01](task-09-01-partial.md), [09.06](task-09-06-access.md)                                         | Интеграция        | Локально |
+| [09.09 · Привязать повтор к исходному заданию](task-09-09-retry.md)            | [09.06](task-09-06-access.md), [09.08](task-09-08-progress.md)                                        | Интеграция        | Локально |
+| [09.10 · Сверить публичный контракт со схемой](task-09-10-openapi.md)          | [09.07](task-09-07-switch.md), [09.09](task-09-09-retry.md)                                           | Интеграция        | Локально |
 
 ## S10 · Веб-чтение и мобильная версия
 

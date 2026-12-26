@@ -14,13 +14,14 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.profiles.models import PersonProfile
+from app.modules.profiles.service import ProfileService
 from app.modules.users.models import User
 
 
@@ -400,4 +401,80 @@ async def test_e29_04_06_snapshot(private_pg: dict[str, str], monkeypatch: pytes
                 async with db.begin_nested():
                     await db.execute(text(sql))
         assert await repo.load_self_edition(user_id=uid, profile_id=pid, edition_id=rid) == saved
+    await engine.dispose()
+
+
+async def populate(db: AsyncSession) -> tuple[m.SelfEditionV3, m.SelfAttemptV3]:
+    source = snapshot(await owner(db))
+    db.add(source)
+    await db.flush()
+    e = edition(source)
+    db.add(e)
+    await db.flush()
+    first = attempt(e, 1)
+    db.add(first)
+    await db.flush()
+    db.add(chapter(first))
+    db.add(
+        m.SelfPublicationV3(
+            id=uuid4(), edition_id=e.id, user_id=e.user_id, profile_id=e.profile_id, result={"body": "Synthetic"}
+        )
+    )
+    await db.flush()
+    db.add(m.SelfActiveV3(id=uuid4(), edition_id=e.id, user_id=e.user_id, profile_id=e.profile_id))
+    await db.flush()
+    return e, first
+
+
+async def rows_for(db: AsyncSession, uid: UUID) -> dict[str, str | None]:
+    result = {}
+    for table in sorted(TABLES):
+        query = f"SELECT string_agg(t::text,chr(10) ORDER BY t::text) FROM {table} t WHERE user_id=:uid"  # noqa: S608
+        result[table] = await db.scalar(text(query), {"uid": uid})
+    return result
+
+
+@pytest.mark.parametrize("mode", ["profile", "direct_sql_cascade_only"])
+async def test_e29_04_07_purge(private_pg: dict[str, str], mode: str) -> None:
+    """Direct SQL is a cascade check, NOT the missing product account-erasure flow."""
+    env = fresh(private_pg, mode)
+    migrate(env)
+    engine = create_async_engine(env["DATABASE_URL"])
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as db:
+        a, prior = await populate(db)
+        other, _ = await populate(db)
+        await db.commit()
+        original = await rows_for(db, other.user_id)
+        assert all(original.values()) and all((await rows_for(db, a.user_id)).values())
+        repo = AstrotypeV2Repository(db)
+        assert await repo.get_self_publication(user_id=a.user_id, profile_id=a.profile_id) == a.id
+        assert await repo.get_self_publication(user_id=other.user_id, profile_id=a.profile_id) is None
+    async with sessions() as db:
+        if mode == "profile":
+            await ProfileService(db).delete(profile_id=a.profile_id, user_id=a.user_id)
+        else:
+            await db.execute(delete(User).where(User.id == a.user_id))
+        await db.commit()
+    async with sessions() as db:
+        assert (await db.get(User, a.user_id) is not None) == (mode == "profile")
+        assert await db.get(PersonProfile, a.profile_id) is None
+        for stale in (attempt(a, 2), chapter(prior)):
+            with pytest.raises(IntegrityError):
+                async with db.begin_nested():
+                    db.add(stale)
+                    await db.flush()
+        with pytest.raises(ValueError, match="owner"):
+            await AstrotypeV2Repository(db).create_self_candidate(
+                user_id=a.user_id,
+                profile_id=a.profile_id,
+                snapshot_id=a.snapshot_id,
+                request_id=a.request_id,
+                plan_version=a.plan_version,
+                plan=a.plan,
+            )
+        await db.commit()
+    async with sessions() as db:
+        assert not any((await rows_for(db, a.user_id)).values())
+        assert await rows_for(db, other.user_id) == original
     await engine.dispose()

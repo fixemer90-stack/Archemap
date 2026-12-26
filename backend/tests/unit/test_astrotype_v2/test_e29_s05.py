@@ -35,3 +35,17 @@ def test_e29_05_01_catalog() -> None:
     ):
         with pytest.raises(ValueError):
             o.validate_self_catalog(wrong)
+
+
+def test_e29_05_02_core() -> None:
+    from app.modules.astrotype_v2.interval_admission import Admission
+
+    sent: list[dict[str, object]] = []
+    weak = Admission(
+        {"Moon.sign": "Leo", "Moon.house": 2, "Moon.longitude": 121.0, "fire.share": 0.5}, {"private": True}
+    )
+    result = o.start_self_outline(weak, sent.append)
+    assert result.calculation is weak and result.reason == "birth_time_insufficient_core" and not sent
+    strong = Admission(weak.claims | {"Mars.sign": "Pisces"}, weak.snapshot)
+    assert o.start_self_outline(strong, sent.append).reason is None
+    assert sent == [strong.claims] and sent[0] is not strong.claims

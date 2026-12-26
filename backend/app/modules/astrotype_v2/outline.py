@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from app.modules.astrotype_v2 import models
-from app.modules.astrotype_v2.synthesis import NatalSynthesisV2, SynthesisThemeV2
+from app.modules.astrotype_v2.interval_admission import Admission
+from app.modules.astrotype_v2.synthesis import NatalSynthesisV2, SynthesisThemeV2, self_v3_group
 
 OUTLINE_CONTRACT_VERSION = "report_outline_v2"
 DEBUG_OUTLINE_CONTRACT_VERSION = "report_outline_debug_v2"
@@ -331,3 +333,21 @@ SELF_V3 = (
 def validate_self_catalog(rows: tuple[tuple[str, str], ...]) -> None:
     if rows != tuple((topic.key, topic.title) for topic in SELF_V3):
         raise ValueError("invalid_self_catalog")
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineStart:
+    calculation: Admission
+    reason: str | None
+
+
+def accepts_self_core(claims: dict[str, object]) -> bool:
+    return self_v3_group(claims, tuple(claims)).independent >= 2
+
+
+def start_self_outline(calculation: Admission, enqueue: Callable[[dict[str, object]], None]) -> OutlineStart:
+    """Retain the private calculation; hand off only admitted properties to synthesis."""
+    if not accepts_self_core(calculation.claims):
+        return OutlineStart(calculation, "birth_time_insufficient_core")
+    enqueue(calculation.claims.copy())
+    return OutlineStart(calculation, None)

@@ -4,6 +4,8 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -134,12 +136,12 @@ async def saved(factory: Factory, eid: UUID) -> dict[str, tuple[UUID, UUID, obje
         }
 
 
-async def test_e29_08_05_rate_limit(factory: Factory) -> None:
+async def test_e29_08_05_e29_08_13_rate_limit(factory: Factory) -> None:
     from app.modules.astrotype_v2.self_jobs import Jobs
 
     eid, _ = await seed(factory)
     with respx.mock(assert_all_mocked=True) as mock:
-        route = mock.post(URL).respond(429)
+        route = mock.post(URL).respond(429, headers={"X-RateLimit-Scope": "job"})
         await worker.run_self_job(eid, Jobs(factory), provider())
         async with factory() as db:
             row = (await db.scalars(select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid))).one()
@@ -149,7 +151,13 @@ async def test_e29_08_05_rate_limit(factory: Factory) -> None:
         assert route.call_count == 1
         for _ in range(2):
             await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=previous)
+        assert route.call_count == 1
+        first = await expire_delay(factory, eid, "")
+        route.respond(429, headers={"X-RateLimit-Scope": "job", "Retry-After": "invalid"})
+        for _ in range(2):
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=previous)
         assert route.call_count == 2
+        assert await expire_delay(factory, eid, "") > first > timedelta(0)
 
 
 async def test_e29_08_09_resume(factory: Factory) -> None:
@@ -402,6 +410,7 @@ async def failed(factory: Factory, eid: UUID, key: str) -> m.SelfAttemptV3:
                     m.SelfAttemptV3.status.in_(("failed", "unknown")),
                 )
                 .order_by(m.SelfAttemptV3.number.desc())
+                .limit(1)
             )
         ).one()
 
@@ -465,3 +474,66 @@ async def test_e29_08_13_recovery(factory: Factory, status: int | str | None, re
             async with factory() as db:
                 stop = await db.scalar(select(m.SelfJobV3.stop_reason).where(m.SelfJobV3.edition_id == eid))
                 assert stop == ("provider_auth" if action == "halt" else None)
+
+
+async def expire_delay(factory: Factory, eid: UUID, key: str) -> timedelta:
+    # Advance only this synthetic decision past its due time, never sleep in the worker.
+    row = await failed(factory, eid, key)
+    assert row.usage and row.intent_at
+    due = datetime.fromisoformat(row.usage["not_before"])
+    async with factory.begin() as db:
+        db.add(row)
+        row.usage = {**row.usage, "not_before": row.intent_at.isoformat()}
+    return due - row.intent_at
+
+
+@pytest.mark.parametrize("scope", ["chapter", "job", "provider", "model"])
+async def test_e29_08_13_scoped_deferral(factory: Factory, scope: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid, accepted = await seed(factory, parallel=1)
+    other, _ = await seed(factory)
+    pending = await Jobs(factory).claim(other, "")
+    assert pending
+    until = (datetime.now(UTC) + timedelta(seconds=90)).replace(microsecond=0)
+    headers = {"Retry-After": format_datetime(until, usegmt=True) if scope == "job" else "90"}
+    if scope != "provider":
+        headers["X-RateLimit-Scope"] = scope
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = key_of(request)
+        sent.append(key)
+        if key == "core" and sent.count(key) == 1:
+            return httpx.Response(429, headers=headers)
+        return reply(request, accepted, key, "Да.")
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        await worker.run_self_job(eid, Jobs(factory), provider())
+        row = await failed(factory, eid, "core")
+        assert row.error_code == "rate_limited" and row.usage and row.lease_token and row.intent_at
+        assert row.usage["action"] == "defer" and row.usage["limit_scope"] == scope
+        due = datetime.fromisoformat(row.usage["not_before"])
+        if scope == "job":
+            assert due == until
+        else:
+            assert due >= row.intent_at + timedelta(seconds=90)
+        before = list(sent)
+        assert before == ["", *accepted.plan.keys] if scope == "chapter" else before == ["", "core"]
+        retry = {"core": row.lease_token}
+        await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retry)
+        assert sent == before
+        assert not await Jobs(factory).claim(eid, "core", retry_after=row.lease_token)
+        assert not (await Jobs(factory).prepare(eid))[1]
+        # A claim made before another job's 429 still needs a fresh pre-send check.
+        request = await Jobs(factory).intent(other, "", pending)
+        assert (request is None) == (scope in {"provider", "model"})
+        async with factory() as db:
+            attempts = list(await db.scalars(select(m.SelfAttemptV3).where(m.SelfAttemptV3.edition_id == eid)))
+            assert len(attempts) == len(sent) and all(a.status != "running" for a in attempts)
+        await expire_delay(factory, eid, "core")
+        for _ in range(2):
+            await worker.run_self_job(eid, Jobs(factory), provider(), retry_after=retry)
+        assert sorted(sent) == sorted(["", "core", *accepted.plan.keys])
+        assert (await saved(factory, eid))["core"][2] == "Да."

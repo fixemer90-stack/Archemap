@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, text
+from sqlalchemy import DateTime, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.modules.astrotype_v2 import llm_segments as ll
@@ -129,6 +130,44 @@ def _reserved(ed: Edition, job: Job, history: list[Attempt], key: str) -> bool:
     return bool(key and key in sent and job.policy["calls"] - len(sent) <= len(set(ed.plan) - set(sent)))
 
 
+def _due(now: datetime, header: str | None, previous: int) -> datetime:
+    value = (header or "").strip()
+    if value.isascii() and value.isdecimal():
+        try:
+            return now + timedelta(seconds=int(value))
+        except (OverflowError, ValueError):
+            # Never turn an unrepresentably long supplier wait into an early retry.
+            return datetime.max.replace(tzinfo=UTC)
+    if value:
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is not None:
+                return max(now, date.astimezone(UTC))
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return now + timedelta(seconds=5 * 2 ** min(previous, 6))
+
+
+async def _deferred(db: AsyncSession, job: Job) -> set[str | None]:
+    """None blocks every key. DeepSeek is the only V3 transport; unknown scopes are shared."""
+    scope = Attempt.usage["limit_scope"].astext
+    rows = await db.execute(
+        select(scope, Attempt.chapter_key)
+        .join(Job, Job.edition_id == Attempt.edition_id)
+        .where(
+            Attempt.error_code == "rate_limited",
+            cast(Attempt.usage["not_before"].astext, DateTime(timezone=True)) > func.clock_timestamp(),
+            or_(
+                Attempt.edition_id == job.edition_id,
+                scope == "provider",
+                (scope == "model") & (Job.policy["model"].astext == job.policy["model"]),
+            ),
+        )
+        .distinct()
+    )
+    return {key if kind == "chapter" else None for kind, key in rows}
+
+
 class Jobs:
     def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self.factory = factory
@@ -155,6 +194,8 @@ class Jobs:
                 return None
             now = await _now(db)
             if _blocked(job, history, key, now) or _reserved(ed, job, history, key):
+                return None
+            if {None, key} & await _deferred(db, job):
                 return None
             if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
                 return None
@@ -196,6 +237,11 @@ class Jobs:
                 return None
             job = await _job(db, eid)
             history = await _history(db, eid)
+            # Order new intents against shared 429 decisions, never against network I/O.
+            await db.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('self_v3:deepseek:limit'))"))
+            if {None, key} & await _deferred(db, job):
+                row.status = "cancelled"
+                return None
             now = await _now(db)
             if not job.stop_reason and request.input_bytes > job.policy["input_bytes"]:
                 job.stop_reason = "self_context_exceeded"
@@ -208,7 +254,17 @@ class Jobs:
                 job.stop_reason = "calls_exhausted"
             return request
 
-    async def fail(self, eid: UUID, key: str, token: UUID, *, unknown: bool, code: str) -> bool:
+    async def fail(
+        self,
+        eid: UUID,
+        key: str,
+        token: UUID,
+        *,
+        unknown: bool,
+        code: str,
+        retry_header: str | None = None,
+        limit_scope: str | None = None,
+    ) -> bool:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
             if not ed:
@@ -219,18 +275,28 @@ class Jobs:
             row.status = "unknown" if unknown else "failed"
             row.error_code = "outcome_unknown" if unknown else code
             job = await _job(db, eid)
+            history = await _history(db, eid)
             now = await _now(db)
             if unknown:
                 action = "reconcile"
             elif code == "provider_auth":
                 action = "halt"
                 job.stop_reason = job.stop_reason or code
+            elif code == "rate_limited":
+                action = "defer"
+                await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('self_v3:deepseek:limit'))"))
+                scope = (limit_scope or "").strip().lower()
+                if scope not in {"chapter", "job", "model"}:
+                    scope = "provider"
+                previous = sum(a.chapter_key == key and a.number < row.number and a.error_code == code for a in history)
+                due = _due(now, retry_header, previous)
+                row.usage = {**(row.usage or {}), "limit_scope": scope, "not_before": due.isoformat()}
             else:
                 action = "regenerate"
             row.usage = {**(row.usage or {}), "action": action}
             if action == "regenerate":
                 row.usage["not_before"] = now.isoformat()
-            _record_failure_limits(job, await _history(db, eid), row, now)
+            _record_failure_limits(job, history, row, now)
             return True
 
     async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
@@ -299,6 +365,10 @@ class Jobs:
             )
             done = set(await db.scalars(select(SelfChapterV3.chapter_key).where(SelfChapterV3.edition_id == eid)))
             frozen = {a.chapter_key for a in history if a.status in ("running", "unknown", "pending")}
+            delayed = await _deferred(db, job)
+            if None in delayed:
+                return policy, ()
+            frozen.update(k for k in delayed if k is not None)
             keys = accepted.plan.keys if accepted else ("",)
             now = await _now(db)
             missing = tuple(k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now))

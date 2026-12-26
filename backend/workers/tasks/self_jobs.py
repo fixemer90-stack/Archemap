@@ -44,7 +44,19 @@ async def run_self_job(
             # Transport loss does not prove that the supplier rejected the request.
             cause = exc.__cause__
             status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
-            refused = status in {400, 401, 403, 404, 413, 422, 429}
+            if isinstance(cause, httpx.HTTPStatusError) and status == 429:
+                headers = cause.response.headers
+                await jobs.fail(
+                    edition_id,
+                    key,
+                    token,
+                    unknown=False,
+                    code="rate_limited",
+                    retry_header=headers.get("retry-after"),
+                    limit_scope=headers.get("x-ratelimit-scope"),
+                )
+                return False
+            refused = status in {400, 401, 403, 404, 413, 422}
             code = "provider_auth" if status in {401, 403} else exc.code
             await jobs.fail(edition_id, key, token, unknown=not refused, code=code)
         else:

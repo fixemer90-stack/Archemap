@@ -132,6 +132,7 @@ export interface V2ReportReaderViewModel {
   hero: V2ReportHeroViewModel;
   sections: V2NarrativeSectionViewModel[];
   calculationLayer: V2CalculationLayerViewModel;
+  missingTitles?: string[];
   selfCalculation?: { label: string; detail: string }[];
   progress: AstrotypeV2FullReportResponse["progress"];
 }
@@ -172,6 +173,12 @@ export function buildV2ReportReaderViewModel(
     hero,
     sections,
     calculationLayer: toCalculationLayer(calculationLayer),
+    missingTitles:
+      format === "self_v3" && "missing_sections" in report
+        ? recordArray(report.missing_sections).map((item) =>
+            stringValue(item.title),
+          )
+        : undefined,
     selfCalculation:
       format === "self_v3"
         ? selfCalculation(asRecord(report.deterministic_payload))

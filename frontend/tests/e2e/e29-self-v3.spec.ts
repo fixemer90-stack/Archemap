@@ -903,3 +903,109 @@ test("e29_10_17: plain chapters omit legacy decorations without losing saved V2 
     "Наблюдательность",
   ]);
 });
+
+type BrowserPage = import("@playwright/test").Page;
+async function openPortrait(
+  page: BrowserPage,
+  response: unknown = current,
+  hash = "",
+) {
+  await mockThemeMatrixApi(page);
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${current.report.id}`,
+    (route) => route.fulfill({ json: response }),
+  );
+  await page.goto(`/report/v2/profile-1${hash}`);
+  await expect(page.locator("#self-calculation")).toBeAttached();
+}
+const available = sections.filter(
+  (s) => !["desires", "action"].includes(s.key),
+);
+const stopped = {
+  report: {
+    ...current.report,
+    status: "partial",
+    narrative_payload: { sections: available },
+    missing_sections: sections
+      .slice(4, 6)
+      .map(({ key, title }) => ({ key, title })),
+  },
+  progress: {
+    ...current.progress,
+    status: "partial",
+    ready_segments: 8,
+    failed_segments: 2,
+  },
+};
+async function outline(page: BrowserPage) {
+  const list = page.getByRole("navigation", { name: "Разделы отчёта" });
+  if (!(await list.isVisible()))
+    await page.getByText("Содержание отчёта", { exact: true }).click();
+  await expect(list).toBeVisible();
+  return list;
+}
+for (const [kind, response, keys] of [
+  ["published", current, sections.map((s) => s.key)],
+  ["partial", stopped, available.map((s) => s.key)],
+  ["legacy", legacy, legacyOrder],
+  [
+    "waiting",
+    {
+      report: {
+        ...current.report,
+        status: "deterministic_ready",
+        narrative_payload: null,
+      },
+      progress: {
+        ...current.progress,
+        status: "deterministic_ready",
+        ready_segments: 0,
+      },
+    },
+    [],
+  ],
+] as const)
+  test(`e29_10_08: ${kind} only links available chapters in saved order`, async ({
+    page,
+  }) => {
+    await openPortrait(page, response);
+    const headings = page.locator("[data-v2-section-id] h2");
+    await expect(headings).toHaveCount(keys.length);
+    if (kind === "waiting") {
+      await expect(page.locator('a[href^="#self-section-"]')).toHaveCount(0);
+      await expect(
+        page.getByText("Содержание отчёта", { exact: true }),
+      ).toHaveCount(0);
+      return;
+    }
+    const list = await outline(page);
+    const links = list.locator('a[href^="#self-section-"]');
+    await expect(links).toHaveText(await headings.allTextContents());
+    expect(
+      await links.evaluateAll((nodes) =>
+        nodes.map((a) => a.getAttribute("href")),
+      ),
+    ).toEqual(keys.map((key) => `#self-section-${key}`));
+    expect(
+      await list
+        .locator("a")
+        .evaluateAll((nodes) =>
+          nodes.every(
+            (a) =>
+              document.querySelectorAll(a.getAttribute("href")!).length === 1,
+          ),
+        ),
+    ).toBe(true);
+    if (kind === "legacy") return;
+    await expect(list.getByText("Взгляд на себя")).toBeVisible();
+    if (kind === "partial") {
+      await expect(list.getByText("Желания и поступки")).toHaveCount(0);
+      await expect(
+        page.getByText("Готово 8 из 10", { exact: true }),
+      ).toHaveCount(1);
+      for (const missing of sections.slice(4, 6))
+        await expect(
+          page.getByText(missing.title, { exact: true }),
+        ).toHaveCount(1);
+    }
+  });

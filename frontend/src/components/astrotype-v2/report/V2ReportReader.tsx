@@ -3,6 +3,7 @@ import { Component, createRef, useState } from "react";
 
 import { ReaderHelpProvider } from "@/components/report/reader-help";
 import styles from "@/components/report/reader-layout.module.css";
+import { SelfContents } from "./SelfContents";
 import { ReaderContents } from "@/components/report/reader-navigation";
 import { Button } from "@/components/ui/button";
 import type { V2ReportReaderViewModel } from "@/lib/astrotype-v2/report-view-model";
@@ -84,24 +85,49 @@ export function V2ReportReader({
             </div>
           )}
 
-          <ReaderContents
-            observation={
-              reportStatus === "complete"
-                ? { product: "self", reportId }
-                : undefined
-            }
-            sections={[
-              ...viewModel.sections.map(({ id, title }) => ({
-                id: `self-section-${id}`,
-                title,
-              })),
-              { id: "self-calculation", title: "Карта и ключевые показатели" },
-            ]}
-          />
+          {viewModel.selfCalculation ? (
+            <SelfContents
+              chapters={viewModel.sections}
+              reportId={reportStatus === "complete" ? reportId : undefined}
+            />
+          ) : (
+            <ReaderContents
+              observation={
+                reportStatus === "complete"
+                  ? { product: "self", reportId }
+                  : undefined
+              }
+              sections={[
+                ...viewModel.sections.map(({ id, title }) => ({
+                  id: `self-section-${id}`,
+                  title,
+                })),
+                {
+                  id: "self-calculation",
+                  title: "Карта и ключевые показатели",
+                },
+              ]}
+            />
+          )}
           <section
             data-v2-reader-block="narrative"
             className="flex flex-col gap-[18px]"
           >
+            {reportStatus === "partial" &&
+              !!viewModel.missingTitles?.length && (
+                <div className="space-y-2 text-text-secondary">
+                  <strong>
+                    Готово {viewModel.progress.ready_segments} из{" "}
+                    {viewModel.progress.total_segments}
+                  </strong>
+                  <p>Пока недоступны:</p>
+                  <ul>
+                    {viewModel.missingTitles.map((title) => (
+                      <li key={title}>{title}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             {viewModel.sections.map((section) => (
               <V2NarrativeSectionCard key={section.id} section={section} />
             ))}

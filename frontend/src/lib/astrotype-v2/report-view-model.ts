@@ -25,6 +25,7 @@ export interface V2ReportHeroViewModel {
 }
 
 export interface V2NarrativeSectionViewModel {
+  plain?: boolean;
   id: string;
   title: string;
   eyebrow: string;
@@ -148,9 +149,10 @@ export function buildV2ReportReaderViewModel(
   const hero = toHeroViewModel(asRecord(readerView.hero), payload.profile);
   let sections: V2NarrativeSectionViewModel[] = [];
   if (format === "self_v3") {
-    sections = recordArray(narrative.sections).map(({ key, title, body }) =>
-      toNarrativeSection({ section_id: key, title, body }),
-    );
+    sections = recordArray(narrative.sections).map(({ key, title, body }) => ({
+      ...toNarrativeSection({ section_id: key, title, body }),
+      plain: true,
+    }));
   } else if (
     format === undefined &&
     payload.contract_version === "astrotype_v2_report_api_v1"

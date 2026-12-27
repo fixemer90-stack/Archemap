@@ -879,3 +879,27 @@ async function expectWholeWords(elements: import("@playwright/test").Locator) {
   });
   expect(problems).toEqual([]);
 }
+
+test("e29_10_17: plain chapters omit legacy decorations without losing saved V2 notes", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  let historical = false;
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${current.report.id}`,
+    (route) => route.fulfill({ json: historical ? v2ReadyReport : current }),
+  );
+  await page.goto("/report/v2/profile-1");
+  const chapters = page.locator("[data-v2-section-id]");
+  await expect(chapters).toHaveCount(10);
+  await expect(chapters.locator("aside, div:empty")).toHaveCount(0);
+  historical = true;
+  await page.reload();
+  await expect(
+    chapters.getByText("Как складывается общий ритм карты"),
+  ).toBeVisible();
+  await expect(chapters.locator("aside li")).toContainText([
+    "Цельность",
+    "Наблюдательность",
+  ]);
+});

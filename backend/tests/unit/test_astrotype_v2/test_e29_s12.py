@@ -11,7 +11,7 @@ from tests.unit.test_astrotype_v2.test_e29_s07 import chapter
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2.outline import SELF_V3
 from app.modules.astrotype_v2.segment_inputs import self_packet
-from app.modules.astrotype_v2.segment_validation import SelfRefusalError
+from app.modules.astrotype_v2.segment_validation import SelfRefusalError, check_self_prose
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 
@@ -109,7 +109,7 @@ async def test_e29_12_14_wire(key: str, repair: bool) -> None:
         correction = ll.ChapterRepair("internal_reference")
         request = replace(request, repair=correction)
         legacy = replace(legacy, repair=correction)
-    body = "  Возможен и другой ответ.\n\nМожно не спешить.  " if repair else "Да."
+    body = "  В сказке речь об овце.\n\nМожно не спешить.  " if repair else "Да."
     provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
     with respx.mock(assert_all_mocked=True) as mock:
         content = json.dumps({"version": "self_chapter_v3", "key": key, "body": body})
@@ -119,7 +119,7 @@ async def test_e29_12_14_wire(key: str, repair: bool) -> None:
         result = await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=lambda _: None)
         assert isinstance(result, ll.SelfChapter) and result.body == body and route.call_count == 1
         system, user = json.loads(route.calls.last.request.content)["messages"]
-    assert request.chapter_prompt == "self_chapter_v3_depth"
+    assert request.chapter_prompt == "self_chapter_v3_wording"
     previous, materials = legacy.messages()
     assert user == materials and request.input_bytes > legacy.input_bytes
     guide = system["content"]
@@ -127,3 +127,26 @@ async def test_e29_12_14_wire(key: str, repair: bool) -> None:
     assert "необязательный" in guide.lower() and "ref" in guide and "(f1)" not in guide and "орбис" in guide.lower()
     assert [k for k, angle in _ANGLES.items() if angle in guide] == [key]
     assert ("Верни целую исправленную главу" in guide) == repair
+
+
+@pytest.mark.parametrize("body", ["Moon", "North Node"])
+@pytest.mark.parametrize("repair", [False, True])
+def test_e29_12_17_wording(body: str, repair: bool) -> None:
+    data = facts() | {f"{body}.sign": "Aries"}
+    packet = self_packet(uuid4(), data, ())
+    raw = synthesis(packet)
+    ref = next(ref for ref, key in packet.refs.items() if key == f"{body}.sign")
+    raw["hypotheses"][3]["supports"] = [ref]
+    accepted = ll.accept_self(packet, raw)
+    request = ll.self_request(accepted, "emotions")
+    if repair:
+        request = replace(request, repair=ll.ChapterRepair("internal_reference"))
+    old, materials = replace(request, chapter_prompt="self_chapter_v3_depth").messages()
+    system, user = request.messages()
+    assert user == materials
+    assert any(f.get("body") == body and f.get("value") == "Aries" for f in json.loads(user["content"])["facts"])
+    assert "в Овне" not in old["content"] and "в Овне" in system["content"]
+    assert "в Овне" not in ll.self_request(accepted, "perception").messages()[0]["content"]
+    assert (
+        check_self_prose("В сказке речь об овце. Луна в Овне." if body == "Moon" else "Узел в Овне.", packet.rows) == ()
+    )

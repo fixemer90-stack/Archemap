@@ -173,7 +173,9 @@ async def test_e29_12_08_pinned(factory: Factory, revision: str) -> None:
     )
 
 
-@pytest.mark.parametrize("revision", ["self_chapter_v3_free", "self_chapter_v3_explicit", "self_chapter_v3_depth"])
+@pytest.mark.parametrize(
+    "revision", ["self_chapter_v3_free", "self_chapter_v3_explicit", "self_chapter_v3_depth", "self_chapter_v3_wording"]
+)
 async def test_e29_12_14_pin(factory: Factory, revision: str) -> None:
     from app.modules.astrotype_v2.self_jobs import Jobs
 
@@ -182,7 +184,10 @@ async def test_e29_12_14_pin(factory: Factory, revision: str) -> None:
     assert token
     request = await Jobs(factory).intent(eid, "action", token)
     assert request and request.chapter_prompt == revision
-    assert ("цель остаётся прежней" in request.messages()[0]["content"]) == (revision == "self_chapter_v3_depth")
+    assert ("цель остаётся прежней" in request.messages()[0]["content"]) == (
+        revision in ("self_chapter_v3_depth", "self_chapter_v3_wording")
+    )
+    assert ("в Овне" in request.messages()[0]["content"]) == (revision == "self_chapter_v3_wording")
 
 
 async def test_e29_08_06_late(factory: Factory) -> None:

@@ -27,6 +27,7 @@ from app.modules.astrotype_v2.segment_validation import (
     validate_segment_output_v2,
 )
 from app.modules.astrotype_v2.self_prompts_v3 import (
+    ARIES_WORDING,
     CHAPTER_V3,
     CHAPTER_V3_EXPLICIT,
     CHAPTER_V3_FREE,
@@ -305,8 +306,12 @@ class SelfRequest:
     source: SelfPacket | AcceptedSelf
     key: str | None
     chapter_prompt: Literal[
-        "self_chapter_v3_initial", "self_chapter_v3_free", "self_chapter_v3_explicit", "self_chapter_v3_depth"
-    ] = "self_chapter_v3_depth"
+        "self_chapter_v3_initial",
+        "self_chapter_v3_free",
+        "self_chapter_v3_explicit",
+        "self_chapter_v3_depth",
+        "self_chapter_v3_wording",
+    ] = "self_chapter_v3_wording"
 
     repair: ChapterRepair | None = None
 
@@ -319,8 +324,13 @@ class SelfRequest:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
         elif isinstance(self.source, AcceptedSelf) and self.key is not None:
             payload = self_chapter(self.source, self.key)
-            if self.chapter_prompt == "self_chapter_v3_depth":
+            facts = cast(list[dict[str, object]], payload["facts"])
+            if self.chapter_prompt in ("self_chapter_v3_depth", "self_chapter_v3_wording"):
                 prompt = depth_prompt(self.key)
+                if self.chapter_prompt == "self_chapter_v3_wording" and any(
+                    f.get("property") == "sign" and f.get("value") == "Aries" for f in facts
+                ):
+                    prompt += "\n" + ARIES_WORDING
             else:
                 prompt = {
                     "self_chapter_v3_initial": CHAPTER_V3,
@@ -328,7 +338,6 @@ class SelfRequest:
                     "self_chapter_v3_explicit": CHAPTER_V3_EXPLICIT,
                 }[self.chapter_prompt]
             if self.repair:
-                facts = cast(list[dict[str, object]], payload["facts"])
                 local = next((f for f in facts if f["ref"] == self.repair.local_ref), None)
                 hint = placement_hint(local) or f"Проверь аспект по {local['ref']}. " if local else ""
                 prompt += "\n" + REPAIR_V3 + "\n" + hint + REPAIR_ADVICE[self.repair.code]

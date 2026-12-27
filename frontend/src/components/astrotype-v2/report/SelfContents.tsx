@@ -1,5 +1,5 @@
 import { recordReportTocClick, useReportOpened } from "@/lib/report-engagement";
-import styles from "@/components/report/reader-layout.module.css";
+import styles from "./SelfContents.module.css";
 const topics: Record<string, string> = {
   core: "Личность",
   impression: "Личность",
@@ -26,28 +26,34 @@ export function SelfContents({
       : undefined;
   useReportOpened(observation);
   if (!chapters.length) return null;
+  const list = (
+    <nav className={styles.list} aria-label="Разделы отчёта">
+      {chapters.map(({ id, title }, i) => (
+        <div key={id}>
+          {topics[id] !== topics[chapters[i - 1]?.id] && (
+            <strong>{topics[id]}</strong>
+          )}
+          <a
+            href={`#self-section-${encodeURIComponent(id)}`}
+            onClick={(e) => {
+              if (observation && e.nativeEvent.isTrusted)
+                recordReportTocClick(observation);
+            }}
+          >
+            {title}
+          </a>
+        </div>
+      ))}
+      <a href="#self-calculation">Карта и расчёты</a>
+    </nav>
+  );
   return (
-    <details className={styles.contents}>
-      <summary className={styles.summary}>Содержание отчёта</summary>
-      <nav aria-label="Разделы отчёта">
-        {chapters.map(({ id, title }, i) => (
-          <div key={id}>
-            {topics[id] !== topics[chapters[i - 1]?.id] && (
-              <strong>{topics[id]}</strong>
-            )}
-            <a
-              href={`#self-section-${encodeURIComponent(id)}`}
-              onClick={(e) => {
-                if (observation && e.nativeEvent.isTrusted)
-                  recordReportTocClick(observation);
-              }}
-            >
-              {title}
-            </a>
-          </div>
-        ))}
-        <a href="#self-calculation">Карта и расчёты</a>
-      </nav>
-    </details>
+    <>
+      <div className={styles.rail}>{list}</div>
+      <details className={styles.compact}>
+        <summary>Содержание отчёта</summary>
+        {list}
+      </details>
+    </>
   );
 }

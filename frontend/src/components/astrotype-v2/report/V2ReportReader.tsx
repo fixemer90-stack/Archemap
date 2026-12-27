@@ -3,6 +3,7 @@ import { Component, createRef, useState } from "react";
 
 import { ReaderHelpProvider } from "@/components/report/reader-help";
 import styles from "@/components/report/reader-layout.module.css";
+import layout from "./SelfContents.module.css";
 import { SelfContents } from "./SelfContents";
 import { ReaderContents } from "@/components/report/reader-navigation";
 import { Button } from "@/components/ui/button";
@@ -85,105 +86,123 @@ export function V2ReportReader({
             </div>
           )}
 
-          {viewModel.selfCalculation ? (
-            <SelfContents
-              chapters={viewModel.sections}
-              reportId={reportStatus === "complete" ? reportId : undefined}
-            />
-          ) : (
-            <ReaderContents
-              observation={
-                reportStatus === "complete"
-                  ? { product: "self", reportId }
-                  : undefined
-              }
-              sections={[
-                ...viewModel.sections.map(({ id, title }) => ({
-                  id: `self-section-${id}`,
-                  title,
-                })),
-                {
-                  id: "self-calculation",
-                  title: "Карта и ключевые показатели",
-                },
-              ]}
-            />
-          )}
-          <section
-            data-v2-reader-block="narrative"
-            className="flex flex-col gap-[18px]"
+          <div
+            className={viewModel.selfCalculation ? layout.container : undefined}
           >
-            {reportStatus === "partial" &&
-              !!viewModel.missingTitles?.length && (
-                <div className="space-y-2 text-text-secondary">
-                  <strong>
-                    Готово {viewModel.progress.ready_segments} из{" "}
-                    {viewModel.progress.total_segments}
-                  </strong>
-                  <p>Пока недоступны:</p>
-                  <ul>
-                    {viewModel.missingTitles.map((title) => (
-                      <li key={title}>{title}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            {viewModel.sections.map((section) => (
-              <V2NarrativeSectionCard key={section.id} section={section} />
-            ))}
             <div
-              role="status"
               className={
-                notice
-                  ? undefined
-                  : justPublished
-                    ? "text-center text-text-primary"
-                    : "sr-only"
+                viewModel.selfCalculation && viewModel.sections.length
+                  ? layout.book
+                  : styles.stack
               }
             >
-              {notice ? (
-                <p
-                  data-self-narrative-status={loading ? "loading" : "notice"}
-                  className="flex items-start gap-3 rounded-[22px] border border-border-default bg-surface px-[var(--reader-card-padding)] py-4 text-text-primary [overflow-wrap:normal]"
+              {viewModel.selfCalculation ? (
+                <SelfContents
+                  chapters={viewModel.sections}
+                  reportId={reportStatus === "complete" ? reportId : undefined}
+                />
+              ) : (
+                <ReaderContents
+                  observation={
+                    reportStatus === "complete"
+                      ? { product: "self", reportId }
+                      : undefined
+                  }
+                  sections={[
+                    ...viewModel.sections.map(({ id, title }) => ({
+                      id: `self-section-${id}`,
+                      title,
+                    })),
+                    {
+                      id: "self-calculation",
+                      title: "Карта и ключевые показатели",
+                    },
+                  ]}
+                />
+              )}
+              <div className={`${styles.stack} min-w-0`}>
+                <section
+                  data-v2-reader-block="narrative"
+                  className="flex flex-col gap-[18px]"
                 >
-                  {loading && (
-                    <Loader2
-                      aria-hidden="true"
-                      className="mt-0.5 size-5 shrink-0 animate-spin text-accent-gold motion-reduce:animate-none"
+                  {reportStatus === "partial" &&
+                    !!viewModel.missingTitles?.length && (
+                      <div className="space-y-2 text-text-secondary">
+                        <strong>
+                          Готово {viewModel.progress.ready_segments} из{" "}
+                          {viewModel.progress.total_segments}
+                        </strong>
+                        <p>Пока недоступны:</p>
+                        <ul>
+                          {viewModel.missingTitles.map((title) => (
+                            <li key={title}>{title}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  {viewModel.sections.map((section) => (
+                    <V2NarrativeSectionCard
+                      key={section.id}
+                      section={section}
                     />
-                  )}
-                  <span>
-                    {onRefresh
-                      ? "Не удалось проверить готовность отчёта."
-                      : notice}
-                  </span>
-                </p>
-              ) : reportStatus === "complete" ? (
-                "Текст отчёта готов"
-              ) : null}
+                  ))}
+                  <div
+                    role="status"
+                    className={
+                      notice
+                        ? undefined
+                        : justPublished
+                          ? "text-center text-text-primary"
+                          : "sr-only"
+                    }
+                  >
+                    {notice ? (
+                      <p
+                        data-self-narrative-status={
+                          loading ? "loading" : "notice"
+                        }
+                        className="flex items-start gap-3 rounded-[22px] border border-border-default bg-surface px-[var(--reader-card-padding)] py-4 text-text-primary [overflow-wrap:normal]"
+                      >
+                        {loading && (
+                          <Loader2
+                            aria-hidden="true"
+                            className="mt-0.5 size-5 shrink-0 animate-spin text-accent-gold motion-reduce:animate-none"
+                          />
+                        )}
+                        <span>
+                          {onRefresh
+                            ? "Не удалось проверить готовность отчёта."
+                            : notice}
+                        </span>
+                      </p>
+                    ) : reportStatus === "complete" ? (
+                      "Текст отчёта готов"
+                    ) : null}
+                  </div>
+                  {onRefresh ? (
+                    <Button variant="outline" onClick={onRefresh}>
+                      Обновить статус
+                    </Button>
+                  ) : onRetry ? (
+                    <Button onClick={onRetry}>
+                      {viewModel.progress.failed_segments === 1
+                        ? "Подготовить недостающую главу"
+                        : "Продолжить подготовку отчёта"}
+                    </Button>
+                  ) : null}
+                </section>
+                {viewModel.selfCalculation ? (
+                  <SelfCalculation
+                    key={reportId}
+                    rows={viewModel.selfCalculation}
+                    waiting={pending}
+                  />
+                ) : (
+                  <V2CalculationLayer layer={viewModel.calculationLayer} />
+                )}
+              </div>
             </div>
-            {onRefresh ? (
-              <Button variant="outline" onClick={onRefresh}>
-                Обновить статус
-              </Button>
-            ) : onRetry ? (
-              <Button onClick={onRetry}>
-                {viewModel.progress.failed_segments === 1
-                  ? "Подготовить недостающую главу"
-                  : "Продолжить подготовку отчёта"}
-              </Button>
-            ) : null}
-          </section>
-
-          {viewModel.selfCalculation ? (
-            <SelfCalculation
-              key={reportId}
-              rows={viewModel.selfCalculation}
-              waiting={pending}
-            />
-          ) : (
-            <V2CalculationLayer layer={viewModel.calculationLayer} />
-          )}
+          </div>
         </div>
       </ReaderHelpProvider>
     </main>

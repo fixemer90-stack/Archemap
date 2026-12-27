@@ -681,7 +681,7 @@ test("e29_10_06: keyboard reaches potential and returns from help above the bott
   );
   await page.goto("/report/v2/profile-1");
   const contents = page.getByText("Содержание отчёта", { exact: true });
-  await expect(contents).toBeVisible();
+  await expect(page.locator("#self-section-potential")).toBeAttached();
   const tabTo = async (target: typeof contents) => {
     for (let i = 0; i < 60; i++) {
       await page.keyboard.press("Tab");
@@ -690,8 +690,14 @@ test("e29_10_06: keyboard reaches potential and returns from help above the bott
     }
     await expect(target).toBeFocused();
   };
-  await tabTo(contents);
-  await page.keyboard.press("Enter");
+  if (
+    !(await page
+      .getByRole("navigation", { name: "Разделы отчёта" })
+      .isVisible())
+  ) {
+    await tabTo(contents);
+    await page.keyboard.press("Enter");
+  }
   const link = page.getByRole("link", { name: sections[9].title });
   await expect(link).toBeVisible();
   await tabTo(link);
@@ -1009,3 +1015,29 @@ for (const [kind, response, keys] of [
         ).toHaveCount(1);
     }
   });
+
+const longPortrait = structuredClone(current);
+for (const section of longPortrait.report.narrative_payload.sections)
+  section.body = Array.from(
+    { length: 14 },
+    (_, n) => `Абзац ${n + 1}. ${section.body.repeat(3)}`,
+  ).join("\n\n");
+test("e29_10_09: wide rail stays alongside prose through the last paragraph on a short screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await openPortrait(page, longPortrait);
+  const rail = page.getByRole("navigation", { name: "Разделы отчёта" });
+  const paragraph = page.locator("#self-section-potential p").last();
+  await paragraph.evaluate((p) => p.scrollIntoView({ block: "center" }));
+  await expect(rail).toBeInViewport({ ratio: 0.99, timeout: 2500 });
+  const box = (await paragraph.boundingBox())!;
+  expect(box.width).toBeGreaterThan(540);
+  expect(box.x).toBeGreaterThan((await rail.boundingBox())!.width);
+  const link = rail.getByRole("link", { name: sections[9].title });
+  await link.focus();
+  await expect(link).toBeInViewport({ ratio: 1 });
+  await expect(paragraph).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#self-section-potential")).toBeFocused();
+});

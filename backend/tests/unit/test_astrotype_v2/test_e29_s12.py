@@ -18,7 +18,7 @@ from app.modules.llm.providers.deepseek import DeepSeekProvider
 def test_e29_12_08_version() -> None:
     packet = self_packet(uuid4(), facts(), ())
     accepted = ll.accept_self(packet, synthesis(packet))
-    request = ll.self_request(accepted, "core")
+    request = ll.SelfRequest(accepted, "core", "self_chapter_v3_explicit")
     system, user = request.messages()
     payload = json.loads(user["content"])
     assert payload["version"] == "self_author_input_v3" and payload["key"] == "core"
@@ -82,3 +82,48 @@ async def test_e29_12_13_reject(body: str) -> None:
 )
 async def test_e29_12_13_keep(body: str) -> None:
     assert (await chapter(body)).model_dump()["body"] == body
+
+
+_ANGLES = {
+    "core": "разные поступки",
+    "impression": "первом знакомстве",
+    "perception": "пересмотреть впечатление",
+    "emotions": "меняется само чувство",
+    "desires": "одинаковых усилиях",
+    "action": "цель остаётся прежней",
+    "closeness": "цена откровенности",
+    "conflict": "могут поддерживать друг друга",
+    "blindspots": "промежуточный шаг",
+    "potential": "новое применение",
+}
+
+
+@pytest.mark.parametrize("key", [topic.key for topic in SELF_V3])
+@pytest.mark.parametrize("repair", [False, True])
+async def test_e29_12_14_wire(key: str, repair: bool) -> None:
+    packet = self_packet(uuid4(), facts(), ())
+    accepted = ll.accept_self(packet, synthesis(packet))
+    request = ll.self_request(accepted, key)
+    legacy = ll.SelfRequest(accepted, key, "self_chapter_v3_explicit")
+    if repair:
+        correction = ll.ChapterRepair("internal_reference")
+        request = replace(request, repair=correction)
+        legacy = replace(legacy, repair=correction)
+    body = "  Возможен и другой ответ.\n\nМожно не спешить.  " if repair else "Да."
+    provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
+    with respx.mock(assert_all_mocked=True) as mock:
+        content = json.dumps({"version": "self_chapter_v3", "key": key, "body": body})
+        route = mock.post("https://api.deepseek.com/chat/completions").respond(
+            200, json={"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
+        )
+        result = await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=lambda _: None)
+        assert isinstance(result, ll.SelfChapter) and result.body == body and route.call_count == 1
+        system, user = json.loads(route.calls.last.request.content)["messages"]
+    assert request.chapter_prompt == "self_chapter_v3_depth"
+    previous, materials = legacy.messages()
+    assert user == materials and request.input_bytes > legacy.input_bytes
+    guide = system["content"]
+    assert guide.startswith(previous["content"].split("Верни целую исправленную главу")[0].rstrip())
+    assert "необязательный" in guide.lower() and "ref" in guide and "(f1)" not in guide and "орбис" in guide.lower()
+    assert [k for k, angle in _ANGLES.items() if angle in guide] == [key]
+    assert ("Верни целую исправленную главу" in guide) == repair

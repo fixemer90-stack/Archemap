@@ -33,6 +33,7 @@ from app.modules.astrotype_v2.self_prompts_v3 import (
     REPAIR_ADVICE,
     REPAIR_V3,
     SYNTHESIS_V3,
+    depth_prompt,
 )
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
@@ -303,9 +304,9 @@ class ChapterRepair:
 class SelfRequest:
     source: SelfPacket | AcceptedSelf
     key: str | None
-    chapter_prompt: Literal["self_chapter_v3_initial", "self_chapter_v3_free", "self_chapter_v3_explicit"] = (
-        "self_chapter_v3_explicit"
-    )
+    chapter_prompt: Literal[
+        "self_chapter_v3_initial", "self_chapter_v3_free", "self_chapter_v3_explicit", "self_chapter_v3_depth"
+    ] = "self_chapter_v3_depth"
 
     repair: ChapterRepair | None = None
 
@@ -317,12 +318,15 @@ class SelfRequest:
         if isinstance(self.source, SelfPacket) and self.key is None:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
         elif isinstance(self.source, AcceptedSelf) and self.key is not None:
-            prompt = {
-                "self_chapter_v3_initial": CHAPTER_V3,
-                "self_chapter_v3_free": CHAPTER_V3_FREE,
-                "self_chapter_v3_explicit": CHAPTER_V3_EXPLICIT,
-            }[self.chapter_prompt]
             payload = self_chapter(self.source, self.key)
+            if self.chapter_prompt == "self_chapter_v3_depth":
+                prompt = depth_prompt(self.key)
+            else:
+                prompt = {
+                    "self_chapter_v3_initial": CHAPTER_V3,
+                    "self_chapter_v3_free": CHAPTER_V3_FREE,
+                    "self_chapter_v3_explicit": CHAPTER_V3_EXPLICIT,
+                }[self.chapter_prompt]
             if self.repair:
                 facts = cast(list[dict[str, object]], payload["facts"])
                 local = next((f for f in facts if f["ref"] == self.repair.local_ref), None)

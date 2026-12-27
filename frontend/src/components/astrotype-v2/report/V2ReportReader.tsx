@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Component, createRef, useState } from "react";
 
 import { ReaderHelpProvider } from "@/components/report/reader-help";
 import styles from "@/components/report/reader-layout.module.css";
@@ -6,6 +7,7 @@ import { ReaderContents } from "@/components/report/reader-navigation";
 import { Button } from "@/components/ui/button";
 import type { V2ReportReaderViewModel } from "@/lib/astrotype-v2/report-view-model";
 import { Loader2 } from "lucide-react";
+import { V2GlossaryText } from "./V2GlossaryText";
 import { V2CalculationLayer } from "./V2CalculationLayer";
 import { V2NarrativeSectionCard } from "./V2NarrativeSectionCard";
 import { V2ReportHero } from "./V2ReportHero";
@@ -34,6 +36,11 @@ export function V2ReportReader({
   const pending =
     reportStatus === "deterministic_ready" ||
     reportStatus === "narrative_generating";
+  const [waitingForText] = useState(pending ? reportId : null);
+  const justPublished =
+    viewModel.selfCalculation &&
+    waitingForText === reportId &&
+    reportStatus === "complete";
   const loading = pending && isFollowingGeneration && !refreshFailed;
   const notice =
     reportStatus === "narrative_failed"
@@ -94,7 +101,16 @@ export function V2ReportReader({
             {viewModel.sections.map((section) => (
               <V2NarrativeSectionCard key={section.id} section={section} />
             ))}
-            <div role="status" className={notice ? undefined : "sr-only"}>
+            <div
+              role="status"
+              className={
+                notice
+                  ? undefined
+                  : justPublished
+                    ? "text-center text-text-primary"
+                    : "sr-only"
+              }
+            >
               {notice ? (
                 <p
                   data-self-narrative-status={loading ? "loading" : "notice"}
@@ -114,9 +130,80 @@ export function V2ReportReader({
             </div>
           </section>
 
-          <V2CalculationLayer layer={viewModel.calculationLayer} />
+          {viewModel.selfCalculation ? (
+            <SelfCalculation
+              key={reportId}
+              rows={viewModel.selfCalculation}
+              waiting={pending}
+            />
+          ) : (
+            <V2CalculationLayer layer={viewModel.calculationLayer} />
+          )}
         </div>
       </ReaderHelpProvider>
     </main>
   );
+}
+
+interface CalculationProps {
+  rows: NonNullable<V2ReportReaderViewModel["selfCalculation"]>;
+  waiting: boolean;
+}
+
+// Measure before React inserts the chapters, not when the request starts:
+// the reader may still be scrolling while a response is in flight.
+class SelfCalculation extends Component<CalculationProps> {
+  private readonly anchor = createRef<HTMLElement>();
+  getSnapshotBeforeUpdate(previous: CalculationProps) {
+    const node = this.anchor.current;
+    if (!node || !previous.waiting || this.props.waiting) return null;
+    const { top, bottom } = node.getBoundingClientRect();
+    if (bottom <= 0 || top >= window.innerHeight) return null;
+    const reading =
+      node.contains(document.activeElement) ||
+      document.activeElement?.closest("dialog");
+    return reading || top <= 0 ? top : null;
+  }
+  componentDidUpdate(
+    _previous: CalculationProps,
+    _state: unknown,
+    top: number | null,
+  ) {
+    const node = this.anchor.current;
+    if (node && top != null)
+      window.scrollBy({
+        top: node.getBoundingClientRect().top - top,
+        behavior: "instant",
+      });
+  }
+  render() {
+    return (
+      <section
+        ref={this.anchor}
+        id="self-calculation"
+        tabIndex={-1}
+        data-v2-reader-block="calculation_layer"
+        className={`${styles.anchor} rounded-[22px] border border-border-default bg-surface p-[var(--reader-card-padding)] text-text-primary`}
+      >
+        <h2 className="text-[21px] font-semibold md:text-[28px]">
+          Карта и ключевые показатели
+        </h2>
+        <dl className="mt-4 divide-y divide-border-default">
+          {this.props.rows.map(({ label, detail }) => (
+            <div
+              key={`${label}:${detail}`}
+              className="grid gap-2 py-4 sm:grid-cols-[minmax(10rem,1fr)_3fr]"
+            >
+              <dt className="font-medium">
+                <V2GlossaryText text={label} />
+              </dt>
+              <dd className="text-text-secondary">
+                <V2GlossaryText text={detail} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    );
+  }
 }

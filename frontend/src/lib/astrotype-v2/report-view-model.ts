@@ -1,4 +1,5 @@
 import type { AstrotypeV2FullReportResponse } from "@/lib/api/astrotype-v2";
+import { aspectTypeRu, aspectDirectionRu } from "@/lib/astrology/labels";
 import { orderPlanetPositions } from "@/lib/astrology/planet-display-order";
 
 export const CANONICAL_V2_SECTION_ORDER = [
@@ -130,6 +131,7 @@ export interface V2ReportReaderViewModel {
   hero: V2ReportHeroViewModel;
   sections: V2NarrativeSectionViewModel[];
   calculationLayer: V2CalculationLayerViewModel;
+  selfCalculation?: { label: string; detail: string }[];
   progress: AstrotypeV2FullReportResponse["progress"];
 }
 
@@ -168,6 +170,10 @@ export function buildV2ReportReaderViewModel(
     hero,
     sections,
     calculationLayer: toCalculationLayer(calculationLayer),
+    selfCalculation:
+      format === "self_v3"
+        ? selfCalculation(asRecord(report.deterministic_payload))
+        : undefined,
     progress: payload.progress,
   };
 }
@@ -280,6 +286,79 @@ function toNarrativeSection(
     evidenceIds: stringArray(section.evidence_ids),
     coveredThemeIds: stringArray(section.covered_theme_ids),
   };
+}
+
+const propertyLabels: Record<string, string> = {
+  sign: "Знак",
+  house: "Дом",
+  longitude: "Эклиптическая долгота",
+  sign_degree: "Градус в знаке",
+  retrograde: "Ретроградность",
+};
+
+function selfCalculation(payload: Record<string, unknown>) {
+  const rows: { label: string; detail: string }[] = [];
+  const positions = new Map<string, string[]>();
+  const number = (n: number) =>
+    n.toLocaleString("ru-RU", { maximumFractionDigits: 6 });
+  for (const fact of recordArray(payload.facts)) {
+    const property = stringValue(fact.property);
+    if (propertyLabels[property]) {
+      const body = localizedAstroLabel(stringValue(fact.body));
+      const value = fact.value;
+      const display =
+        typeof value === "boolean"
+          ? value
+            ? "да"
+            : "нет"
+          : typeof value === "number"
+            ? number(value) + (property === "house" ? "" : "°")
+            : localizedAstroLabel(stringValue(value));
+      const fields = positions.get(body) ?? [];
+      fields.push(`${propertyLabels[property]}: ${display}`);
+      positions.set(body, fields);
+    } else if (Array.isArray(fact.participants)) {
+      const parts = [aspectTypeRu(stringValue(fact.aspect))];
+      if (typeof fact.orb === "number") parts.push(`Орб: ${number(fact.orb)}°`);
+      if (typeof fact.applying === "boolean")
+        parts.push(aspectDirectionRu(fact.applying));
+      rows.push({
+        label: stringArray(fact.participants)
+          .map(localizedAstroLabel)
+          .join(" — "),
+        detail: `Аспект: ${parts.join(" · ")}`,
+      });
+    } else if (typeof fact.share === "number") {
+      const category =
+        fact.category === "element"
+          ? "Стихия"
+          : fact.category === "modality"
+            ? "Модальность"
+            : "Дом";
+      rows.push({
+        label: `${category}: ${localizedAstroLabel(stringValue(fact.group))}`,
+        detail: `${number(fact.share * 100)} % · ${stringArray(fact.members).map(localizedAstroLabel).join(", ")}`,
+      });
+    }
+  }
+  for (const limit of recordArray(payload.limitations)) {
+    const field = propertyLabels[stringValue(limit.unavailable)];
+    if (field)
+      rows.push({
+        label: localizedAstroLabel(stringValue(limit.body)),
+        detail: `${field}: недостаточно данных для точного расчёта`,
+      });
+  }
+  return [
+    ...orderPlanetPositions(
+      Array.from(positions, ([label, fields]) => ({
+        label,
+        detail: fields.join(" · "),
+      })),
+      (row) => row.label,
+    ),
+    ...rows,
+  ];
 }
 
 function toCalculationLayer(

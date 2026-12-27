@@ -729,3 +729,153 @@ test("e29_10_06: keyboard reaches potential and returns from help above the bott
     )
     .toBe(true);
 });
+
+test("e29_10_07: long Russian words, calculation rows, help and the historical table fit", async ({
+  page,
+  isMobile,
+}, info) => {
+  await mockThemeMatrixApi(page);
+  let historical = false;
+  const response = {
+    ...current,
+    report: {
+      ...current.report,
+      deterministic_payload: {
+        facts: [
+          { body: "Sun", property: "sign", value: "Sagittarius" },
+          { body: "Sun", property: "house", value: 11 },
+          { body: "Sun", property: "retrograde", value: false },
+          { body: "Moon", property: "sign", value: "Cancer" },
+        ],
+        limitations: [],
+      },
+    },
+  };
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${current.report.id}`,
+    (route) => route.fulfill({ json: historical ? v2ReadyReport : response }),
+  );
+  for (const width of isMobile ? [320, 360, 390] : [1440])
+    await test.step(`${width}px`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      const capture = async (
+        target: import("@playwright/test").Locator,
+        name: string,
+      ) => {
+        const path = info.outputPath(`chromium-${width}-${name}.png`);
+        await target.screenshot({
+          path,
+          scale: "css",
+          animations: "disabled",
+          style: "nextjs-portal{visibility:hidden!important}",
+        });
+        await info.attach(`chromium-${width}-${name}`, {
+          path,
+          contentType: "image/png",
+        });
+      };
+      const fits = async () =>
+        expect(
+          await page.evaluate(() => {
+            const doc = document.documentElement;
+            return [doc.clientWidth, doc.scrollWidth, window.scrollX];
+          }),
+        ).toEqual([width, width, 0]);
+      historical = false;
+      await page.goto("/report/v2/profile-1");
+      const chapter = page.locator("#self-section-potential");
+      await expect(chapter.locator("h2")).toHaveText(sections[9].title);
+      await page.evaluate(() => document.fonts.ready);
+      await fits();
+      await capture(chapter, "chapter");
+      const calculation = page.locator("#self-calculation");
+      await expect(calculation).toContainText("Стрелец");
+      await expect(calculation).toContainText("Дом: 11");
+      await capture(calculation, "rows");
+      await calculation
+        .getByRole("button", { name: "Пояснить термин: Ретроградность" })
+        .first()
+        .click();
+      const dialog = page.getByRole("dialog");
+      await expect(
+        dialog.getByRole("button", { name: "Закрыть" }),
+      ).toBeFocused();
+      await fits();
+      await capture(dialog, "help");
+      expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+      await expectWholeWords(
+        page.locator(
+          "#self-section-potential :is(h2,p), #self-calculation :is(h2,dt,dd), dialog :is(strong,dd)",
+        ),
+      );
+      await page.keyboard.press("Escape");
+      historical = true;
+      await page.reload();
+      const area = page.getByRole("region", { name: "Положения планет" });
+      await expect(area.getByText("Стрелец")).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await fits();
+      await capture(
+        page.locator('[data-v2-calculation-block="planet_positions"]'),
+        "table",
+      );
+      await expectWholeWords(area.locator("th,td"));
+      expect(await area.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+        isMobile,
+      );
+      await area.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+      });
+      await expect
+        .poll(() =>
+          area.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            const cell = el
+              .querySelector("th:last-child")!
+              .getBoundingClientRect();
+            return cell.left >= box.left - 1 && cell.right <= box.right + 1;
+          }),
+        )
+        .toBe(true);
+      await fits();
+    });
+});
+
+async function expectWholeWords(elements: import("@playwright/test").Locator) {
+  const problems = await elements.evaluateAll((nodes) => {
+    const errors: string[] = [];
+    for (const node of nodes) {
+      const box = node.getBoundingClientRect();
+      const css = getComputedStyle(node);
+      const available =
+        node.clientWidth -
+        parseFloat(css.paddingLeft) -
+        parseFloat(css.paddingRight);
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const text = walker.currentNode as Text;
+        for (const match of text.data.matchAll(/[а-яё]+/giu)) {
+          const range = document.createRange();
+          range.setStart(text, match.index);
+          range.setEnd(text, match.index + match[0].length);
+          const rects = Array.from(range.getClientRects());
+          if (
+            rects.some(
+              (rect) => rect.left < box.left - 1 || rect.right > box.right + 1,
+            )
+          )
+            errors.push(`clipped: ${match[0]}`);
+          if (
+            new Set(rects.map((rect) => rect.top)).size > 1 &&
+            rects.reduce((total, rect) => total + rect.width, 0) <= available
+          )
+            errors.push(`split: ${match[0]}`);
+        }
+      }
+    }
+    return errors;
+  });
+  expect(problems).toEqual([]);
+}

@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.config import settings
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
@@ -332,7 +333,8 @@ async def resumable_chapters(
 ) -> list[Attempt]:
     """Only a cleared supplier halt permits a new reader decision. Never consume a scheduled retry."""
     if (
-        not missing
+        not settings.self_v3_write_enabled
+        or not missing
         or job.stop_reason
         or job.dispatch_token not in (None, _PARKED)
         or any(a.status in ("running", "pending", "unknown") for a in history)
@@ -391,7 +393,7 @@ class Jobs:
     ) -> UUID | None:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
-            if not ed or (key and key not in ed.plan):
+            if not settings.self_v3_write_enabled or not ed or (key and key not in ed.plan):
                 return None
             if bool(key) != bool(await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))):
                 return None
@@ -502,6 +504,10 @@ class Jobs:
                 job.stop_reason = "self_context_exceeded"
             if _blocked(job, history, key, now) or _reserved(ed, job, history, key) or row.lease_until <= now:
                 row.status = "cancelled"
+                return None
+            if not settings.self_v3_write_enabled:
+                row.status = "cancelled"
+                job.stop_reason = "write_disabled"
                 return None
             row.intent_at = now
             # Stop only new sends. Already admitted results can still commit.
@@ -616,10 +622,13 @@ class Jobs:
             # on the very last allowed send. This is not proof of completeness.
             if (
                 key
+                # Rollback can restore the exact predecessor pinned by a stale job.
+                # Preserve the final in-flight result without reviving its rejected switch.
+                and job.stop_reason != "publication_rejected"
                 and "publication" in job.policy
                 and set(ed.plan) <= {a.chapter_key for a in history if a.status == "succeeded"}
             ):
-                job.stop_reason = "publication_pending"
+                job.stop_reason = "publication_pending" if settings.self_v3_write_enabled else "publication_rejected"
                 job.dispatch_token = job.dispatch_until = job.dispatched_at = None
             if not row.lease_until or row.lease_until <= await _now(db):
                 await db.rollback()

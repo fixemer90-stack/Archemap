@@ -18,11 +18,17 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.config import settings
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.profiles.models import PersonProfile
 from app.modules.profiles.service import ProfileService
 from app.modules.users.models import User
+
+
+@pytest.fixture(autouse=True)
+def _enable_candidate_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
 
 
 async def owner(db: AsyncSession) -> tuple[UUID, UUID]:

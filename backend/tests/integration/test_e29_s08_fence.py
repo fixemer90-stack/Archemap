@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.config import settings
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.outline import SELF_V3
@@ -28,7 +29,9 @@ def url(private_pg: dict[str, str]) -> str:
 
 
 @pytest.fixture
-async def factory(url: str) -> AsyncIterator[Factory]:
+async def factory(url: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Factory]:
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
+    monkeypatch.setenv("SELF_V3_WRITE_ENABLED", "true")
     engine = create_async_engine(url)
     try:
         yield async_sessionmaker(engine, expire_on_commit=False)

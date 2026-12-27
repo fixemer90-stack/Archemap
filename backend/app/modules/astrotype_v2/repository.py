@@ -13,6 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.models import BaseModel
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
@@ -447,6 +448,8 @@ class AstrotypeV2Repository:
             if saved is None or {k: v for k, v in saved.items() if k != "publication"} != policy:
                 raise ValueError("request_conflict")
             return existing
+        if not settings.self_v3_write_enabled:
+            raise ValueError("self_v3_write_disabled")
         used = await self.session.scalar(select(func.count()).select_from(debit).where(debit.user_id == user_id))
         if type(quota) is not int or (used or 0) >= quota:
             raise ValueError("quota_exhausted")
@@ -495,7 +498,7 @@ class AstrotypeV2Repository:
             .with_for_update(skip_locked=True)
             .execution_options(populate_existing=True)
         )
-        if pending is None:
+        if pending is None or not settings.self_v3_write_enabled:
             return None
         token = uuid.uuid4()
         pending.dispatch_token = token
@@ -589,6 +592,8 @@ class AstrotypeV2Repository:
             if (existing.snapshot_id, existing.plan_version, existing.plan) != (snapshot_id, plan_version, plan):
                 raise ValueError("request_conflict")
             return cast(uuid.UUID, existing.id)
+        if not settings.self_v3_write_enabled:
+            raise ValueError("self_v3_write_disabled")
         snapshot = models.SelfSnapshotV3
         source = await self.session.scalar(
             select(snapshot)

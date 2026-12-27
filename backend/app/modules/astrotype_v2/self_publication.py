@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from app.config import settings
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.report_assembler import load_self_payload_v3
@@ -86,6 +87,8 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
     # after assembly as well as locking any existing legacy pointer above.
     if active is None and pin != await publication_pin(AstrotypeV2Repository(db), uid, pid, ed.snapshot_id):
         return False
+    if not settings.self_v3_write_enabled:
+        return False
     db.add(m.SelfPublicationV3(user_id=uid, profile_id=pid, edition_id=ed.id, result=payload))
     await db.flush()
     if active is None:
@@ -128,7 +131,9 @@ async def publish_self(factory: async_sessionmaker[AsyncSession], eid: UUID) -> 
         )
         if not ed or not job:
             return
-        published = owner.is_active and owner.is_verified and await _switch(db, ed, job)
+        published = (
+            settings.self_v3_write_enabled and owner.is_active and owner.is_verified and await _switch(db, ed, job)
+        )
         job.stop_reason = None if published else "publication_rejected"
         job.dispatch_token = job.dispatch_until = None
         job.dispatched_at = func.clock_timestamp()

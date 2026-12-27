@@ -17,6 +17,7 @@ import respx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.config import settings
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2 import segment_inputs as si
@@ -87,7 +88,9 @@ def worker_url(private_pg: dict[str, str]) -> str:
 
 
 @pytest.fixture
-async def factory(worker_url: str) -> AsyncIterator[Factory]:
+async def factory(worker_url: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Factory]:
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
+    monkeypatch.setenv("SELF_V3_WRITE_ENABLED", "true")
     engine = create_async_engine(worker_url)
     try:
         yield async_sessionmaker(engine, expire_on_commit=False)
@@ -736,6 +739,13 @@ async def assert_private(factory: Factory, eid: UUID, *markers: str) -> None:
         for table in (m.SelfAttemptV3, m.SelfJobV3, m.SelfSynthesisV3, m.SelfChapterV3, m.SelfQuotaDebitV3):
             rows = (await db.execute(select(table.__table__).where(table.edition_id == eid))).all()
             assert rows and all(marker not in repr(tuple(row)) for row in rows for marker in markers)
+
+
+@pytest.fixture(autouse=True)
+def _enable_worker_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Wake and restart probes also construct their own factories in child processes.
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
+    monkeypatch.setenv("SELF_V3_WRITE_ENABLED", "true")
 
 
 @pytest.fixture

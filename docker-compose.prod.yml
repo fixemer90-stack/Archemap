@@ -92,6 +92,7 @@ services:
       FRONTEND_URL: https://astrotype.ru
       ALLOWED_ORIGINS: '["https://astrotype.ru","https://www.astrotype.ru"]'
       YANDEX_REDIRECT_URI: https://astrotype.ru/api/v1/auth/oauth/yandex/callback
+      SELF_V3_WRITE_ENABLED: ${SELF_V3_WRITE_ENABLED:-false}
       CHILD_REPORT_ENABLED: ${CHILD_REPORT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_ENABLED: ${BIRTH_DATA_REFINEMENT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES: ${BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES:-20}
@@ -127,6 +128,7 @@ services:
       FRONTEND_URL: https://astrotype.ru
       ALLOWED_ORIGINS: '["https://astrotype.ru","https://www.astrotype.ru"]'
       YANDEX_REDIRECT_URI: https://astrotype.ru/api/v1/auth/oauth/yandex/callback
+      SELF_V3_WRITE_ENABLED: ${SELF_V3_WRITE_ENABLED:-false}
       CHILD_REPORT_ENABLED: ${CHILD_REPORT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_ENABLED: ${BIRTH_DATA_REFINEMENT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES: ${BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES:-20}
@@ -158,6 +160,7 @@ services:
       YANDEX_REDIRECT_URI: https://astrotype.ru/api/v1/auth/oauth/yandex/callback
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-astrotype-production}-refinement-monitor
       BIRTH_DATA_REFINEMENT_MONITOR_EXPORTER: "true"
+      SELF_V3_WRITE_ENABLED: ${SELF_V3_WRITE_ENABLED:-false}
       CHILD_REPORT_ENABLED: ${CHILD_REPORT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_ENABLED: ${BIRTH_DATA_REFINEMENT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES: ${BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES:-20}
@@ -187,6 +190,7 @@ services:
       FRONTEND_URL: https://astrotype.ru
       ALLOWED_ORIGINS: '["https://astrotype.ru","https://www.astrotype.ru"]'
       YANDEX_REDIRECT_URI: https://astrotype.ru/api/v1/auth/oauth/yandex/callback
+      SELF_V3_WRITE_ENABLED: ${SELF_V3_WRITE_ENABLED:-false}
       CHILD_REPORT_ENABLED: ${CHILD_REPORT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_ENABLED: ${BIRTH_DATA_REFINEMENT_ENABLED:-false}
       BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES: ${BIRTH_DATA_REFINEMENT_STUCK_AFTER_MINUTES:-20}

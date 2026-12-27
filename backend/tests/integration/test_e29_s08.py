@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.config import settings
 from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.outline import SELF_V3
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
@@ -31,7 +32,8 @@ def jobs_template(private_pg: dict[str, str]) -> dict[str, str]:
 
 
 @pytest.fixture
-async def sessions(jobs_template: dict[str, str]) -> AsyncIterator[Sessions]:
+async def sessions(jobs_template: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Sessions]:
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
     name = "jobs_" + uuid4().hex
     command(jobs_template, "createdb", "-T", "jobs_template", name)
     engine = create_async_engine(f"postgresql+asyncpg://e29@/{name}?host={jobs_template['PGHOST']}")
@@ -87,7 +89,8 @@ async def test_e29_08_01_admission(sessions: Sessions) -> None:
         assert await db.scalar(select(func.count()).select_from(m.SelfEditionV3)) == 1
 
 
-async def test_e29_08_01_roundtrip(private_pg: dict[str, str]) -> None:
+async def test_e29_08_01_roundtrip(private_pg: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
     env = fresh(private_pg, "jobs_roundtrip")
     migrate(env, "e29s080001")
     migrate(env, "e29s060001", down=True)

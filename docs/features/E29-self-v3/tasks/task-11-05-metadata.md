@@ -1,7 +1,7 @@
 ---
 id: E29-11.05
 parent: S11
-status: pending
+status: verified_local
 kind: Интеграция
 depends_on: ["11.02"]
 ---
@@ -16,6 +16,6 @@ depends_on: ["11.02"]
 
 На одноразовом PostgreSQL из фикстуры, из backend: `E29_REQUIRE_PG=1 LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest --noconftest -o addopts= -q tests/integration/test_e29_s09_access.py -k 'candidate and pdf'`.
 
-- [ ] У неполного кандидата 409 и только запросы идентификаторов. Опубликованное издание доступно владельцу.
+- [x] У неполного кандидата 409 и только запросы идентификаторов. Опубликованное издание доступно владельцу.
 
-Подтверждение: ожидается.
+Подтверждение: [11.05](../S11-pdf.md#подтверждение). `test_e29_09_06_candidate` для PDF — 1/1, только идентификаторы до 409. `test_e29_11_02_access` — 1/1, опубликованный PDF доступен владельцу.

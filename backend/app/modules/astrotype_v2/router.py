@@ -211,6 +211,12 @@ async def get_v2_report_pdf(
     repository = AstrotypeV2Repository(db)
     report = await _authorized_report(repository=repository, db=db, report_id=report_id, user_id=current_user)
     if report is None:
+        # Reject unpublished candidates without loading their plans or prose.
+        publication_id = await db.scalar(
+            select(models.SelfPublicationV3.id).filter_by(edition_id=report_id, user_id=current_user)
+        )
+        if publication_id is None:
+            raise HTTPException(409, "Report operation not available")
         detail = await self_response(db, current_user, report_id, "detail")
         edition = detail["report"]
         if edition["status"] != "complete" or edition["narrative_version"] != "self_v3":

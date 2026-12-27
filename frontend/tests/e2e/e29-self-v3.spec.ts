@@ -1041,3 +1041,37 @@ test("e29_10_09: wide rail stays alongside prose through the last paragraph on a
   await page.keyboard.press("Enter");
   await expect(page.locator("#self-section-potential")).toBeFocused();
 });
+
+test("e29_10_10: passive 03 to 04 and back keeps focus, URL and history", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 650 });
+  await openPortrait(page, longPortrait);
+  const list = await outline(page);
+  const first = list.getByRole("link").first();
+  await first.focus();
+  const state = () => page.evaluate(() => [location.href, history.length]);
+  const before = await state();
+  const clicks: string[] = [];
+  page.on("request", (req) => {
+    if (req.postData()?.includes("toc_click")) clicks.push(req.url());
+  });
+  await list.evaluate((node) =>
+    node.addEventListener("click", () =>
+      node.setAttribute("data-clicked", "yes"),
+    ),
+  );
+  for (const i of [2, 3, 2]) {
+    await page
+      .locator(`#self-section-${sections[i].key} h2`)
+      .evaluate((el) => el.scrollIntoView());
+    const active = list.locator('[aria-current="location"]');
+    await expect(active).toHaveCount(1, { timeout: 2500 });
+    await expect(active).toHaveText(sections[i].title);
+    await expect(active).toHaveAttribute("data-number", String(i + 1));
+    await expect(first).toBeFocused();
+    expect(await state()).toEqual(before);
+  }
+  await expect(list).not.toHaveAttribute("data-clicked", "yes");
+  expect(clicks).toEqual([]);
+});

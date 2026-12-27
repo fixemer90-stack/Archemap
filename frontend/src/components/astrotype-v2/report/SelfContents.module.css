@@ -38,6 +38,18 @@
   line-height: 1.35;
   border-radius: 0.65rem;
 }
+.list a[data-number]::before {
+  content: attr(data-number);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  min-width: 1.75rem;
+  font-size: 0.875rem;
+}
+.list a[aria-current="location"] {
+  background: var(--accent-gold-soft);
+  box-shadow: inset 3px 0 var(--accent-gold);
+  font-weight: 600;
+}
 .list a:hover {
   background: var(--surface-subtle);
 }

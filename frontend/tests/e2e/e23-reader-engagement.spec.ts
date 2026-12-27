@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mockCareerApi } from "./support/mock-career";
 import { mockE22Child } from "./support/mock-e22-child";
 import { mockThemeMatrixApi, v2ReadyReport } from "./support/mock-theme";
@@ -6,16 +6,35 @@ import { mockThemeMatrixApi, v2ReadyReport } from "./support/mock-theme";
 const reportId = "a23b8a77-dc19-48cf-82a5-a9e494b9a211";
 const enabled = process.env.NEXT_PUBLIC_REPORT_ENGAGEMENT_ENABLED === "true";
 
+async function mockSelf(page: Page, status: "complete" | "partial") {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const report = structuredClone(v2ReadyReport);
+  report.report.id = reportId;
+  report.report.status = status;
+  report.progress.report_id = reportId;
+  report.progress.status = status;
+  report.profile.birth_place = "PRIVATE_BIRTH_SENTINEL";
+  await page.route(`**${api}`, (route) =>
+    route.fulfill({
+      json: {
+        contract_version: "astrotype_v2_generation_job_v1",
+        status: "already_exists",
+        profile_id: "profile-1",
+        report_id: reportId,
+        links: { report: `${api}/${reportId}` },
+      },
+    }),
+  );
+  await page.route(`**${api}/${reportId}`, (route) =>
+    route.fulfill({ json: report }),
+  );
+}
+
 test("Self reader sends only a bounded first-party observation when enabled", async ({
   page,
 }) => {
-  await mockThemeMatrixApi(page);
-  const report = structuredClone(v2ReadyReport);
-  report.report.id = reportId;
-  report.profile.birth_place = "PRIVATE_BIRTH_SENTINEL";
-  await page.route("**/api/v1/astrotype-v2/reports/v2-report-1", (route) =>
-    route.fulfill({ json: report }),
-  );
+  await mockSelf(page, "complete");
   const events: unknown[] = [];
   const origins: string[] = [];
   const referrers: (string | undefined)[] = [];
@@ -148,13 +167,7 @@ for (const state of ["partial Self", "locked Career"] as const) {
     page,
   }) => {
     if (state === "partial Self") {
-      await mockThemeMatrixApi(page);
-      const report = structuredClone(v2ReadyReport);
-      report.report.id = reportId;
-      report.report.status = "partial";
-      await page.route("**/api/v1/astrotype-v2/reports/v2-report-1", (route) =>
-        route.fulfill({ json: report }),
-      );
+      await mockSelf(page, "partial");
     } else {
       await mockCareerApi(page);
       await page.route(`**/api/v1/career/reports/${reportId}`, (route) =>

@@ -1,7 +1,7 @@
 ---
 id: E29-11.04
 parent: S11
-status: pending
+status: verified_local
 kind: Интеграция
 depends_on: ["11.03"]
 ---
@@ -25,13 +25,13 @@ depends_on: ["11.03"]
 Из корня репозитория после добавления теста:
 
 ```sh
-cd backend && LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest -q tests/integration/test_e29_s11.py -k e29_11_04
+cd backend && E29_REQUIRE_PG=1 LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest --noconftest -o addopts= -q tests/integration/test_e29_s11.py -k e29_11_04
 ```
 
 Проверить, что именованный сценарий действительно выполнен без пропуска. Нужен результат по условию ниже, а не только код выхода.
 
 ## Готово, когда
 
-- [ ] Исходный экспорт совпадает по порядку и телам. Контрольная потеря обнаружена. Сравнение с DOM выполняется отдельно в S12.
+- [x] Исходный экспорт совпадает по порядку и телам. Контрольная потеря обнаружена. Сравнение с DOM выполняется отдельно в S12.
 
-Подтверждение: не получено. При закрытии заменить эту строку ссылкой на результат и синхронизировать статус в [очереди](index.md) и S11.
+Подтверждение: [результаты 11.04](../S11-pdf.md#подтверждение), `e29_11_04` без пропусков.

@@ -152,3 +152,30 @@ def test_e29_11_03_pages(publication: tuple[list[dict[str, str]], bytes]) -> Non
         assert page.endswith(f"Астротип · {number}")
     assert "Луна · Дом: недостаточно данных" in text[-1]
     assert "Луна · Знак: Лев" in text[-1]
+
+
+def test_e29_11_04_parity(publication: tuple[list[dict[str, str]], bytes]) -> None:
+    sections, data = publication
+    assert len(sections) == 10
+    body = []
+    for number, page in enumerate(pages(data), 1):
+        content = normalized(page).removesuffix(f" Астротип · {number}")
+        if content.startswith("Карта и расчёты "):
+            break
+        body.append(content)
+    else:
+        pytest.fail("missing calculation appendix")
+    actual = " ".join(body).removeprefix("Натальный портрет ")
+
+    def compare(text: str) -> None:
+        for section in sections:
+            expected = normalized(section["title"] + " " + section["body"])
+            assert text.startswith(expected), section["key"]
+            text = text[len(expected) :].lstrip()
+        assert not text
+
+    compare(actual)
+    last = normalized(sections[-1]["body"].split("\n\n")[-1])
+    assert last and actual.endswith(last)
+    with pytest.raises(AssertionError, match=sections[-1]["key"]):
+        compare(actual.removesuffix(last))

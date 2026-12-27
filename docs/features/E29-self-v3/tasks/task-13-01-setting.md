@@ -8,7 +8,7 @@ depends_on: ["S12"]
 
 # 13.01 · Объявить отдельный флаг записи V3
 
-[12.13](task-12-13-references.md) · [Очередь](index.md) · [S13](../S13-release.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [13.02](task-13-02-reject.md)
+[12.16](task-12-16-control.md) · [Очередь](index.md) · [S13](../S13-release.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [13.02](task-13-02-reject.md)
 
 **До начала:** [S12](../S12-editorial.md). **Тип:** Модуль. **Требование:** FR-E29.13 / T13.
 

@@ -229,6 +229,13 @@ _INTERNAL_REF = re.compile(
 )
 
 
+# Only V3 assigns fN labels. Keep the label case-sensitive (e.g. F1 is a key).
+_SELF_BODY_REF = re.compile(
+    r"\b(?i:солнц[еау]|солнцем|(?:лун|венер)(?:[аыуе]|ой|ою)|меркури(?:[йяюе]|ем)"
+    r"|(?:марс|юпитер|сатурн|уран|нептун|плутон)(?:[ауе]|ом)?)\s*\(\s*f[1-9][0-9]*\s*\)"
+)
+
+
 # V2 has no chapter-local rows. Match serialized fact keys, not planet names.
 # Consume assigned values before matching bare markers from the shared policy.
 _BODY_KEY = rf"(?:{'|'.join(_PLANETS.values())}|MC|North Node|Lilith|Chiron)"
@@ -271,7 +278,7 @@ def check_self_prose(
     body: str, rows: tuple[tuple[str, str], ...], *, asserted_signs: set[tuple[str, str]] | None = None
 ) -> tuple[str, ...]:
     """Optionally collect only direct positive sign statements for cross-chapter comparison."""
-    if _INTERNAL_REF.search(body) or any(key in body for key, _ in rows):
+    if _INTERNAL_REF.search(body) or _SELF_BODY_REF.search(body) or any(key in body for key, _ in rows):
         raise SelfRefusalError("privacy", "internal_reference")
     facts = {key: json.loads(raw) for key, raw in rows}
     uncertain = False

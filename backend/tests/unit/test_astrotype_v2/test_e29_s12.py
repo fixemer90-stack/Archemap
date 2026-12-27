@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001  # Russian prose with literal Latin reference labels.
 import json
 from dataclasses import replace
 from uuid import uuid4
@@ -5,6 +6,7 @@ from uuid import uuid4
 import pytest
 import respx
 from tests.unit.test_astrotype_v2.test_e29_s06 import facts, synthesis
+from tests.unit.test_astrotype_v2.test_e29_s07 import chapter
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2.outline import SELF_V3
@@ -55,3 +57,28 @@ async def test_e29_12_09_offline(key: str, repair: bool) -> None:
             assert payload["version"] == "self_author_input_v3" and payload["key"] == key
             assert ("draft" in payload) == repair
         assert route.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "body", ["Марс в трине к Луне (f1).", "Оппозиция Марса к Сатурну (f2).", "Солнце( f12 )", "К Венере (f3)."]
+)
+async def test_e29_12_13_reject(body: str) -> None:
+    with pytest.raises(SelfRefusalError, match=r"^privacy:internal_reference$"):
+        await chapter(body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Юпитер (F3)",
+        "Клавиша (f3).",
+        "Луна (фаза 1)",
+        "Марс f1",
+        "Луна (f01)",
+        "Струна (f1), полнолуние (f2).",
+        "  Луна (Moon).\n\n" + "Можно иначе. " * 1000,
+    ],
+    ids=["key", "nonplanet", "phase", "bare", "zero", "suffix", "long"],
+)
+async def test_e29_12_13_keep(body: str) -> None:
+    assert (await chapter(body)).model_dump()["body"] == body

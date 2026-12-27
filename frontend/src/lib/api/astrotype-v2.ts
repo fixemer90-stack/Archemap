@@ -76,6 +76,7 @@ export interface AstrotypeV2GenerationStatusResponse {
 export async function continueSelfReport(
   reportId: string,
   generationId: string,
+  signal: AbortSignal,
 ) {
   const owner = useAuthStore.getState().user?.id;
   if (!owner) throw new Error("Не удалось подтвердить доступ к отчёту");
@@ -96,6 +97,7 @@ export async function continueSelfReport(
         body: { scope: "failed_only", generation_id: generationId },
         headers: { "Idempotency-Key": key },
         retryOnAuthFailure: false,
+        signal,
       },
     );
     if (
@@ -110,6 +112,7 @@ export async function continueSelfReport(
     if (!(error instanceof ApiError && error.status === 409)) throw error;
     // A conflicting command may already have completed in another tab.
   }
+  signal.throwIfAborted();
   sessionStorage.removeItem(slot);
 }
 
@@ -178,32 +181,38 @@ export interface AstrotypeV2FullReportResponse {
 export function generateAstrotypeV2Report(
   profileId: string,
   force = false,
+  signal?: AbortSignal,
 ): Promise<AstrotypeV2GenerationResponse> {
-  return api.post<AstrotypeV2GenerationResponse>(
+  return apiClient<AstrotypeV2GenerationResponse>(
     "/api/v1/astrotype-v2/reports",
     {
-      profile_id: profileId,
-      force,
+      method: "POST",
+      signal,
+      body: { profile_id: profileId, force },
     },
   );
 }
 
 export function fetchAstrotypeV2Report(
   reportId: string,
+  signal?: AbortSignal,
 ): Promise<AstrotypeV2FullReportResponse> {
-  return api.get<AstrotypeV2FullReportResponse>(
+  return apiClient<AstrotypeV2FullReportResponse>(
     `/api/v1/astrotype-v2/reports/${reportId}`,
+    { signal },
   );
 }
 
 export function fetchAstrotypeV2GenerationStatus(
   generationId: string,
+  signal?: AbortSignal,
 ): Promise<AstrotypeV2GenerationStatusResponse> {
   if (!/^[a-zA-Z0-9_-]+$/.test(generationId)) {
     throw new Error("Не удалось определить задание отчёта");
   }
-  return api.get<AstrotypeV2GenerationStatusResponse>(
+  return apiClient<AstrotypeV2GenerationStatusResponse>(
     `/api/v1/astrotype-v2/reports/generations/${generationId}`,
+    { signal },
   );
 }
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useAuthStore } from "@/stores/auth-store";
 import { useParams } from "next/navigation";
 
 import { V2ReportReader } from "@/components/astrotype-v2/report/V2ReportReader";
@@ -80,6 +81,12 @@ function ReportReady({
 export default function AstrotypeV2ReportPage() {
   const params = useParams();
   const profileId = params.profileId as string;
+  const owner = useAuthStore((state) => state.user?.id);
+  if (!owner) return null;
+  return <ProfileReport key={`${owner}:${profileId}`} profileId={profileId} />;
+}
+
+function ProfileReport({ profileId }: { profileId: string }) {
   const generation = useV2ReportGeneration(profileId);
 
   if (generation.report) {

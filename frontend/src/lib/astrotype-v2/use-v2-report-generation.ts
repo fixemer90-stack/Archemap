@@ -110,6 +110,7 @@ export function useV2ReportGeneration(
   const pollTimerRef = useRef<number | null>(null);
   const pollAttemptsRef = useRef(0);
   const inFlightRef = useRef(false);
+  const session = useRef<AbortController | null>(null);
   const scheduleGenerationPollRef = useRef<((id: string) => void) | null>(null);
 
   const clearPollTimer = useCallback(() => {
@@ -122,6 +123,7 @@ export function useV2ReportGeneration(
   const fail = useCallback(
     (err: unknown) => {
       clearPollTimer();
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setState("failed");
       setError(getErrorMessage(err));
       setRefreshable(
@@ -136,7 +138,9 @@ export function useV2ReportGeneration(
   );
 
   const loadReport = useCallback(async (id: string) => {
-    const data = await fetchAstrotypeV2Report(id);
+    const signal = session.current!.signal;
+    const data = await fetchAstrotypeV2Report(id, signal);
+    signal.throwIfAborted();
     if (data.report.id !== id) throw new Error("Не удалось подтвердить отчёт");
     const reportStatus = data.report.status;
     setReport(data);
@@ -170,7 +174,9 @@ export function useV2ReportGeneration(
       const pending = pendingSelfJob(profileId);
       let status: AstrotypeV2GenerationStatusResponse;
       try {
-        status = await fetchAstrotypeV2GenerationStatus(id);
+        const signal = session.current!.signal;
+        status = await fetchAstrotypeV2GenerationStatus(id, signal);
+        signal.throwIfAborted();
       } catch (error) {
         if (error instanceof ApiError && error.status === 404)
           pending?.clear(id);
@@ -206,6 +212,7 @@ export function useV2ReportGeneration(
   const scheduleGenerationPoll = useCallback(
     (id: string) => {
       clearPollTimer();
+      if (session.current?.signal.aborted) return;
       if (pollAttemptsRef.current >= MAX_POLL_ATTEMPTS) {
         fail(new Error("Отчёт слишком долго остаётся в очереди"));
         return;
@@ -244,10 +251,12 @@ export function useV2ReportGeneration(
       setMessage(force ? "Перегенерируем отчёт..." : "Запрашиваем отчёт...");
       try {
         const pending = pendingSelfJob(profileId);
+        const signal = session.current!.signal;
         const saved = force ? null : pending?.read();
         const generation = saved
           ? null
-          : await generateAstrotypeV2Report(profileId, force);
+          : await generateAstrotypeV2Report(profileId, force, signal);
+        signal.throwIfAborted();
         const id = saved ?? generation?.generation_id;
         if (id) {
           if (!saved) pending?.save(id);
@@ -328,7 +337,8 @@ export function useV2ReportGeneration(
     try {
       if (jobId) {
         pendingSelfJob(profileId)?.save(jobId);
-        if (command && reportId) await continueSelfReport(reportId, jobId);
+        if (command && reportId)
+          await continueSelfReport(reportId, jobId, session.current!.signal);
         await pollGenerationStatus(jobId);
         if (inFlightRef.current) scheduleGenerationPoll(jobId);
       } else if (reportId) {
@@ -341,8 +351,16 @@ export function useV2ReportGeneration(
   }
 
   useEffect(() => {
-    void Promise.resolve().then(start);
-    return clearPollTimer;
+    const controller = new AbortController();
+    session.current = controller;
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) start();
+    });
+    return () => {
+      controller.abort();
+      inFlightRef.current = false;
+      clearPollTimer();
+    };
   }, [clearPollTimer, start]);
 
   return {

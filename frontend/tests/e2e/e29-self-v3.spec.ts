@@ -523,3 +523,141 @@ for (const mode of [
     expect(calls.slice(-2)).toEqual([`GET ${job}`, `GET ${report}`]);
   });
 }
+
+for (const destination of ["profile", "logout"]) {
+  for (const delayed of ["status", "detail"])
+    test(`e29_10_05: delayed ${delayed} after ${destination}`, async ({
+      page,
+    }) => {
+      const expected =
+        delayed === "status"
+          ? ["order", "status"]
+          : ["order", "status", "detail"];
+      await mockThemeMatrixApi(page);
+      const api = "/api/v1/astrotype-v2/reports";
+      const old = "profile-old";
+      const job = "00000000-0000-4000-8000-000000000051";
+      const id = "00000000-0000-4000-8000-000000000052";
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const calls: string[] = [];
+      await page.route(`**${api}**`, async (route) => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        if (path === api && req.postDataJSON().profile_id === old) {
+          calls.push("order");
+          return route.fulfill({
+            status: 202,
+            json: {
+              contract_version: "astrotype_v2_generation_job_v1",
+              status: "queued",
+              generation_id: job,
+              profile_id: old,
+            },
+          });
+        }
+        const progress = {
+          ...current.progress,
+          generation_id: job,
+          report_id: id,
+          status: "narrative_generating",
+        };
+        if (path === `${api}/generations/${job}`) {
+          calls.push("status");
+          if (delayed === "status") await gate;
+          return route.fulfill({
+            json: {
+              ...progress,
+              links: {
+                report: `${api}/${id}`,
+                progress: `${api}/${id}/progress`,
+              },
+            },
+          });
+        }
+        if (path === `${api}/${id}`) {
+          calls.push("detail");
+          if (delayed === "detail") await gate;
+          return route.fulfill({
+            json: {
+              report: {
+                ...current.report,
+                id,
+                status: progress.status,
+                narrative_payload: {
+                  sections: [
+                    {
+                      key: "core",
+                      title: "Прежний профиль",
+                      body: "Чужой текст",
+                    },
+                  ],
+                },
+              },
+              progress,
+            },
+          });
+        }
+        return route.fallback();
+      });
+      await page.goto(`/report/v2/${old}`);
+      await expect.poll(() => calls).toEqual(expected);
+      await page.evaluate(() => {
+        document.documentElement.dataset.sessionProbe = "clean";
+        new MutationObserver(() => {
+          if (document.body.innerText.includes("Чужой текст"))
+            document.documentElement.dataset.sessionProbe = "leak";
+        }).observe(document.body, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+        });
+      });
+      await page.getByRole("link", { name: "В кабинет" }).click();
+      await expect(page).toHaveURL(/\/dashboard$/);
+      if (destination === "profile") {
+        await page.locator('a[href="/report/v2/profile-1"]').first().click();
+        await expect(
+          page.locator("[data-v2-section-id] h2").first(),
+        ).toBeVisible();
+      } else {
+        await page.route("**/api/v1/auth/logout", (route) =>
+          route.fulfill({ status: 204 }),
+        );
+        const menu = page.getByRole("button", { name: "Открыть меню" });
+        if (await menu.isVisible()) await menu.click();
+        await page.getByRole("button", { name: "Выйти", exact: true }).click();
+        await expect(page).toHaveURL(/\/login/);
+        await page.route("**/api/v1/users/me", (route) =>
+          route.fulfill({ status: 401 }),
+        );
+        await page.route("**/api/v1/auth/refresh", (route) =>
+          route.fulfill({ status: 401 }),
+        );
+      }
+      release();
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      if (destination === "profile")
+        await expect(
+          page.locator("[data-v2-section-id] h2").first(),
+        ).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(
+        destination === "profile" ? /\/dashboard$/ : /\/login/,
+      );
+      await page.waitForTimeout(5500);
+      expect(calls).toEqual(expected);
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-session-probe",
+        "clean",
+      );
+      await expect(page.getByText("Чужой текст")).toHaveCount(0);
+    });
+}

@@ -4,10 +4,12 @@ import { V2GlossaryText } from "./V2GlossaryText";
 
 interface V2NarrativeSectionCardProps {
   section: V2NarrativeSectionViewModel;
+  children?: React.ReactNode;
 }
 
 export function V2NarrativeSectionCard({
   section,
+  children,
 }: V2NarrativeSectionCardProps) {
   return (
     <article
@@ -75,6 +77,7 @@ export function V2NarrativeSectionCard({
             </aside>
           )}
         </div>
+        {children}
       </div>
     </article>
   );

@@ -14,6 +14,65 @@ const topics: Record<string, string> = {
   potential: "Взгляд на себя",
 };
 type Chapter = { id: string; title: string };
+function navigate(e: React.MouseEvent<HTMLElement>) {
+  const link = (e.target as Element).closest("a");
+  if (
+    !link ||
+    e.metaKey ||
+    e.shiftKey ||
+    e.altKey ||
+    e.ctrlKey ||
+    e.button !== 0
+  )
+    return;
+  const target = document.getElementById(
+    decodeURIComponent(link.hash.slice(1)),
+  );
+  if (!target) return;
+  e.preventDefault();
+  link.closest("dialog")?.close();
+  if (location.hash !== link.hash) {
+    history.replaceState(
+      { ...history.state, selfReaderY: scrollY },
+      "",
+      location.href,
+    );
+    history.pushState({ selfReaderY: null }, "", link.hash);
+  }
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ behavior: "instant" });
+}
+export function ChapterSteps({
+  chapters,
+  index,
+}: {
+  chapters: Chapter[];
+  index: number;
+}) {
+  if (chapters.length < 2) return null;
+  return (
+    <nav
+      className={styles.steps}
+      aria-label={`Соседние главы: ${chapters[index].title}`}
+      onClick={navigate}
+    >
+      {[-1, 1].map((delta) => {
+        const target = chapters[index + delta];
+        return target ? (
+          <a
+            key={target.id}
+            href={`#self-section-${encodeURIComponent(target.id)}`}
+          >
+            <span aria-hidden="true">
+              {delta < 0 ? "← Предыдущая" : "Следующая →"}
+            </span>
+            {target.title}
+          </a>
+        ) : null;
+      })}
+    </nav>
+  );
+}
 export function SelfContents({
   chapters,
   reportId,
@@ -143,38 +202,7 @@ export function SelfContents({
   }, [ready]);
   if (!chapters.length) return null;
   const list = (
-    <nav
-      className={styles.list}
-      aria-label="Разделы отчёта"
-      onClick={(e) => {
-        const link = (e.target as Element).closest("a");
-        if (
-          !link ||
-          e.metaKey ||
-          e.shiftKey ||
-          e.altKey ||
-          e.ctrlKey ||
-          e.button !== 0
-        )
-          return;
-        const target = document.getElementById(
-          decodeURIComponent(link.hash.slice(1)),
-        );
-        if (!target) return;
-        e.preventDefault();
-        sheet.current?.close();
-        if (location.hash !== link.hash) {
-          history.replaceState(
-            { ...history.state, selfReaderY: scrollY },
-            "",
-            location.href,
-          );
-          history.pushState({ selfReaderY: null }, "", link.hash);
-        }
-        target.focus({ preventScroll: true });
-        target.scrollIntoView({ behavior: "instant" });
-      }}
-    >
+    <nav className={styles.list} aria-label="Разделы отчёта" onClick={navigate}>
       {chapters.map(({ id, title }, i) => (
         <div key={id}>
           {topics[id] !== topics[chapters[i - 1]?.id] && (

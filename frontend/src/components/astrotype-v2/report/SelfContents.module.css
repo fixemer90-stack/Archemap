@@ -1,3 +1,23 @@
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
+  margin-top: 1.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-default);
+}
+.steps a {
+  display: block;
+  min-height: 44px;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.steps span {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--accent-gold);
+  margin-bottom: 0.25rem;
+}
 .container {
   container: portrait / inline-size;
 }

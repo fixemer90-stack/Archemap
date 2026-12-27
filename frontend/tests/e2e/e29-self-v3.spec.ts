@@ -698,7 +698,9 @@ test("e29_10_06: keyboard reaches potential and returns from help above the bott
     await tabTo(contents);
     await page.keyboard.press("Enter");
   }
-  const link = page.getByRole("link", { name: sections[9].title });
+  const link = page
+    .getByRole("navigation", { name: "Разделы отчёта" })
+    .getByRole("link", { name: sections[9].title });
   await expect(link).toBeVisible();
   await tabTo(link);
   await page.keyboard.press("Enter");
@@ -1168,4 +1170,28 @@ test("e29_10_12: deep link, repeated selection and Back preserve the original pl
   });
   await expect(direct.locator("#self-section-emotions h2")).toBeInViewport();
   await direct.close();
+});
+
+test("e29_10_13: keyboard neighbors stop at edges and skip missing chapters", async ({
+  page,
+}) => {
+  await openPortrait(page, stopped);
+  const steps = (id: string) =>
+    page.locator(`#self-section-${id}`).getByRole("navigation");
+  await expect(steps("core").getByRole("link")).toHaveCount(1, {
+    timeout: 2500,
+  });
+  const activate = async (id: string, index: number) => {
+    const link = steps(id).getByRole("link", { name: sections[index].title });
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.locator(`#self-section-${sections[index].key}`),
+    ).toBeFocused();
+  };
+  await activate("core", 1);
+  await activate("emotions", 6);
+  await activate("closeness", 3);
+  await expect(steps("potential").getByRole("link")).toHaveCount(1);
+  await activate("potential", 8);
 });

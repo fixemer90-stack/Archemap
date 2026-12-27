@@ -4,7 +4,7 @@ import { Component, createRef, useState } from "react";
 import { ReaderHelpProvider } from "@/components/report/reader-help";
 import styles from "@/components/report/reader-layout.module.css";
 import layout from "./SelfContents.module.css";
-import { SelfContents } from "./SelfContents";
+import { SelfContents, ChapterSteps } from "./SelfContents";
 import { ReaderContents } from "@/components/report/reader-navigation";
 import { Button } from "@/components/ui/button";
 import type { V2ReportReaderViewModel } from "@/lib/astrotype-v2/report-view-model";
@@ -140,11 +140,15 @@ export function V2ReportReader({
                         </ul>
                       </div>
                     )}
-                  {viewModel.sections.map((section) => (
-                    <V2NarrativeSectionCard
-                      key={section.id}
-                      section={section}
-                    />
+                  {viewModel.sections.map((section, index) => (
+                    <V2NarrativeSectionCard key={section.id} section={section}>
+                      {section.plain && (
+                        <ChapterSteps
+                          chapters={viewModel.sections}
+                          index={index}
+                        />
+                      )}
+                    </V2NarrativeSectionCard>
                   ))}
                   <div
                     role="status"

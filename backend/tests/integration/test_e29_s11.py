@@ -7,15 +7,19 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pypdf import PdfReader
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import create_access_token
 from app.modules.astrotype_v2 import router
 from app.modules.astrotype_v2.self_jobs import Jobs
+from app.modules.users.models import User
 from tests.integration.test_e29_s08 import Sessions
 from tests.integration.test_e29_s08 import jobs_template as jobs_template
 from tests.integration.test_e29_s08 import private_pg as private_pg
 from tests.integration.test_e29_s08 import sessions as sessions
 from tests.integration.test_e29_s09_access import client as client
+from tests.integration.test_e29_s09_access import legacy
 from tests.integration.test_e29_s09_progress import BASE, login
 from tests.integration.test_e29_s09_switch import active, admit, generate, setup
 
@@ -56,3 +60,35 @@ async def test_e29_11_01_source(client: httpx.AsyncClient, sessions: Sessions, m
     assert str(old) in response.headers["content-disposition"]
     send.assert_not_called()
     calculate.assert_not_called()
+
+
+async def test_e29_11_02_access(client: httpx.AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> None:
+    source, _, accepted = await setup(sessions)
+    eid = await admit(sessions, source, uuid4())
+    await login(client, sessions, eid)
+    await generate(sessions, eid, accepted)
+    path = f"{BASE}/{eid}/pdf"
+    first = await client.get(path)
+    assert first.status_code == 200 and first.content.startswith(b"%PDF")
+    render = Mock(side_effect=AssertionError("protected content rendered"))
+    monkeypatch.setattr(router, "generate_self_pdf", render)
+    again = await client.get(path)
+    assert again.status_code == 200 and again.content == first.content
+    incomplete = await admit(sessions, source, uuid4())
+
+    async def denied(url: str, expected: int) -> None:
+        result = await client.get(url)
+        assert result.status_code == expected
+        assert b"%PDF" not in result.content and "content-disposition" not in result.headers
+
+    await denied(f"{BASE}/{incomplete}/pdf", 409)
+    async with sessions.begin() as db:
+        await db.execute(update(User).where(User.id == source.user_id).values(is_verified=False))
+    await denied(path, 403)
+    other, _, _, _ = await legacy(sessions)
+    client.cookies.set("access_token", create_access_token(str(other))[0])
+    await denied(path, 404)
+    client.cookies.clear()
+    await denied(path, 401)
+    render.assert_not_called()
+    assert "no-store" in first.headers.get("cache-control", "")

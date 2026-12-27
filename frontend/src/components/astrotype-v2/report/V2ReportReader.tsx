@@ -83,6 +83,7 @@ export function V2ReportReader({
 
           <V2ReportHero
             hero={viewModel.hero}
+            allowPdf={!viewModel.selfCalculation || reportStatus === "complete"}
             isDownloadingPdf={isDownloadingPdf}
             onDownloadPdf={onDownloadPdf}
           />

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import OrderedDict
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
@@ -171,6 +173,32 @@ async def get_v2_report(
     )
 
 
+# Only final, immutable publications. Never look up bytes before the current
+# access check and the reader's consistency check. No persistent or HTTP cache.
+_PdfKey = tuple[UUID, UUID, str, str]
+_pdf_cache: OrderedDict[_PdfKey, tuple[object, bytes]] = OrderedDict()
+
+
+def _published_pdf(owner: UUID, report_id: UUID, edition: dict[str, Any]) -> bytes:
+    key = (owner, report_id, "self-v3-print-1", "ru")
+    cached = _pdf_cache.get(key)
+    if cached is not None:
+        return cached[1]
+    data = generate_self_pdf(edition)
+    token = object()
+
+    def expire() -> None:
+        entry = _pdf_cache.get(key)
+        if entry and entry[0] is token:
+            del _pdf_cache[key]
+
+    if len(_pdf_cache) >= 16:
+        _pdf_cache.popitem(last=False)
+    _pdf_cache[key] = (token, data)
+    asyncio.get_running_loop().call_later(60, expire)
+    return data
+
+
 @router.get("/reports/{report_id}/pdf")
 @report_access_operation("export")
 async def get_v2_report_pdf(
@@ -187,7 +215,7 @@ async def get_v2_report_pdf(
         edition = detail["report"]
         if edition["status"] != "complete" or edition["narrative_version"] != "self_v3":
             raise HTTPException(409, "Report operation not available")
-        pdf_bytes = generate_self_pdf(edition)
+        pdf_bytes = _published_pdf(current_user, report_id, edition)
         filename = f"astrotype-self-{report_id}.pdf"
     else:
         chart = await repository.get_chart(report.chart_id)
@@ -204,7 +232,7 @@ async def get_v2_report_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"},
     )
 
 

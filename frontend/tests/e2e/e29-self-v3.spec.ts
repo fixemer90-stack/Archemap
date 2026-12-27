@@ -1516,3 +1516,17 @@ test("e29_t10: tablet path 01 to 07 to 04 to 10, calculations and back", async (
     820,
   );
 });
+
+test("e29_11_02: only complete Self publications offer PDF", async ({
+  page,
+}) => {
+  await openPortrait(page, stopped);
+  const button = page.getByRole("button", { name: /Скачать PDF/ });
+  await expect(button).toHaveCount(0);
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${current.report.id}`,
+    (route) => route.fulfill({ json: current }),
+  );
+  await page.reload();
+  await expect(button).toBeEnabled();
+});

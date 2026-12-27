@@ -5,12 +5,14 @@ import type { V2ReportHeroViewModel } from "@/lib/astrotype-v2/report-view-model
 interface V2ReportHeroProps {
   hero: V2ReportHeroViewModel;
   isDownloadingPdf: boolean;
+  allowPdf: boolean;
   onDownloadPdf: () => void;
 }
 
 export function V2ReportHero({
   hero,
   isDownloadingPdf,
+  allowPdf,
   onDownloadPdf,
 }: V2ReportHeroProps) {
   return (
@@ -60,17 +62,19 @@ export function V2ReportHero({
             </dl>
           </div>
         )}
-        <div className={`${styles.actions} flex flex-wrap gap-3 text-sm`}>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onDownloadPdf}
-            disabled={isDownloadingPdf}
-            className="rounded-full border-border-default bg-transparent text-text-primary hover:bg-surface-elevated"
-          >
-            {isDownloadingPdf ? "Готовим PDF..." : hero.pdfLabel}
-          </Button>
-        </div>
+        {allowPdf && (
+          <div className={`${styles.actions} flex flex-wrap gap-3 text-sm`}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onDownloadPdf}
+              disabled={isDownloadingPdf}
+              className="rounded-full border-border-default bg-transparent text-text-primary hover:bg-surface-elevated"
+            >
+              {isDownloadingPdf ? "Готовим PDF..." : hero.pdfLabel}
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   );

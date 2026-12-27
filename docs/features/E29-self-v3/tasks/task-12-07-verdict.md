@@ -8,7 +8,7 @@ depends_on: ["12.06"]
 
 # 12.07 · Вынести решение о качестве V3
 
-[12.06](task-12-06-source.md) · [Очередь](index.md) · [S12](../S12-editorial.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [13.01](task-13-01-setting.md)
+[12.06](task-12-06-source.md) · [Очередь](index.md) · [S12](../S12-editorial.md) · [E29](../FEATURE.md) · [Приёмка](../ACCEPTANCE.md) · [12.08](task-12-08-version.md)
 
 **До начала:** [12.06](task-12-06-source.md). **Тип:** Редактура. **Требование:** FR-E29.12 / T12.
 

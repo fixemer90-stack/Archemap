@@ -100,3 +100,22 @@ def generate_v2_report_pdf(*, report_payload: dict[str, Any], profile_name: str 
     if pdf is None:
         raise RuntimeError("WeasyPrint returned no PDF bytes")
     return bytes(pdf)
+
+
+def generate_self_pdf(edition: dict[str, Any]) -> bytes:
+    """The reader already checked this publication against its frozen plan and chapter rows."""
+    from weasyprint import HTML
+
+    chapters = []
+    for section in edition["narrative_payload"]["sections"]:
+        paragraphs = "".join(f"<p>{html.escape(p)}</p>" for p in section["body"].split("\n\n") if p.strip())
+        chapters.append(f"<section><h2>{html.escape(section['title'])}</h2>{paragraphs}</section>")
+    document = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
+    <title>Натальный портрет</title><style>
+    @page {{ size: A4; margin: 20mm; }}
+    body {{ font: 12pt/1.55 'DejaVu Sans', sans-serif; color: #172033; }}
+    </style></head><body><h1>Натальный портрет</h1>{"".join(chapters)}</body></html>"""
+    data = HTML(string=document).write_pdf()
+    if data is None:
+        raise RuntimeError("WeasyPrint returned no PDF bytes")
+    return bytes(data)

@@ -218,7 +218,7 @@ async def test_e29_09_10_published(client: httpx.AsyncClient, sessions: Sessions
     assert detail["report"]["status"] == "complete"
     check(await client.get(f"{BASE}/{eid}/progress"), PROGRESS, 200)
     check(await client.get(f"{BASE}/generations/{job.id}"), STATUS, 200)
-    check(await client.get(f"{BASE}/{eid}/pdf"), PDF, 409)
+    check(await client.get(f"{BASE}/{eid}/pdf"), PDF, 200)
     check(await client.get(f"{BASE}/{old}/pdf"), PDF, 200)
     check(await client.get(f"{BASE}/{old}"), DETAIL, 200)
     # No implicit upgrade for an old client even with a published V3.

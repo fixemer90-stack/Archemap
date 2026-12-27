@@ -29,7 +29,7 @@ from app.modules.astrotype_v2.api_runtime import (
 from app.modules.astrotype_v2.business_events import emit_self_generation_failure
 from app.modules.astrotype_v2.fact_view import build_fact_evidence_payload
 from app.modules.astrotype_v2.infographic_data import build_infographic_api_payload_v2
-from app.modules.astrotype_v2.pdf import generate_v2_report_pdf
+from app.modules.astrotype_v2.pdf import generate_self_pdf, generate_v2_report_pdf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_errors import public_error_code
 from app.modules.astrotype_v2.self_reader import accept_retry, self_response
@@ -178,26 +178,29 @@ async def get_v2_report_pdf(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[UUID, Depends(get_current_user)],
 ) -> Response:
-    """Download a generated v2 report as a PDF file."""
+    """Export only the authorized edition named by the URL."""
 
     repository = AstrotypeV2Repository(db)
-    report = await _load_basic_report_for_user(
-        repository=repository,
-        db=db,
-        report_id=report_id,
-        user_id=current_user,
-    )
-    chart = await repository.get_chart(report.chart_id)
-    profile = await _load_profile(db=db, chart=chart, user_id=current_user)
-    pdf_bytes = generate_v2_report_pdf(
-        report_payload={
-            "deterministic_payload": public_reader_copy(report.deterministic_payload),
-            "narrative_payload": public_reader_copy(report.narrative_payload),
-            "assembled_payload": public_reader_copy(report.assembled_payload),
-        },
-        profile_name=profile.name if profile is not None else "",
-    )
-    filename = f"astrotype-v2-report-{report.id}.pdf"
+    report = await _authorized_report(repository=repository, db=db, report_id=report_id, user_id=current_user)
+    if report is None:
+        detail = await self_response(db, current_user, report_id, "detail")
+        edition = detail["report"]
+        if edition["status"] != "complete" or edition["narrative_version"] != "self_v3":
+            raise HTTPException(409, "Report operation not available")
+        pdf_bytes = generate_self_pdf(edition)
+        filename = f"astrotype-self-{report_id}.pdf"
+    else:
+        chart = await repository.get_chart(report.chart_id)
+        profile = await _load_profile(db=db, chart=chart, user_id=current_user)
+        pdf_bytes = generate_v2_report_pdf(
+            report_payload={
+                "deterministic_payload": public_reader_copy(report.deterministic_payload),
+                "narrative_payload": public_reader_copy(report.narrative_payload),
+                "assembled_payload": public_reader_copy(report.assembled_payload),
+            },
+            profile_name=profile.name if profile is not None else "",
+        )
+        filename = f"astrotype-v2-report-{report.id}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

@@ -256,13 +256,13 @@ paths:
     get:
       operationId: downloadSelfReportPdf
       tags: [Reports]
-      summary: Download a legacy Self PDF
+      summary: Download the requested Self edition as PDF
       security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/SelfReportId'
       responses:
         '200':
-          description: V2 PDF from the stored report
+          description: Stored V2 report or published Self V3 edition
           content:
             application/pdf:
               schema: { type: string, format: binary }
@@ -270,7 +270,7 @@ paths:
         '403': { description: Access denied }
         '404': { description: Report not found }
         '409':
-          description: PDF unavailable for V3, including published editions
+          description: Self edition is incomplete or inconsistent
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SelfUnavailableError' }

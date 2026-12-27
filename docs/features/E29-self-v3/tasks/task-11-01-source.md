@@ -1,7 +1,7 @@
 ---
 id: E29-11.01
 parent: S11
-status: pending
+status: verified_local
 kind: Интеграция
 depends_on: ["S09"]
 ---
@@ -25,13 +25,13 @@ depends_on: ["S09"]
 Из корня репозитория после добавления теста:
 
 ```sh
-cd backend && LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest -q tests/integration/test_e29_s11.py -k e29_11_01
+cd backend && E29_REQUIRE_PG=1 LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=console .venv/bin/python -m pytest --noconftest -o addopts= -q tests/integration/test_e29_s11.py -k e29_11_01
 ```
 
 Проверить, что именованный сценарий действительно выполнен без пропуска. Нужен результат по условию ниже, а не только код выхода.
 
 ## Готово, когда
 
-- [ ] PDF содержит только прежний текст. Обращений к модели или повторному расчёту нет.
+- [x] PDF содержит только прежний текст. Обращений к модели или повторному расчёту нет.
 
-Подтверждение: не получено. При закрытии заменить эту строку ссылкой на результат и синхронизировать статус в [очереди](index.md) и S11.
+Подтверждение: [результаты 11.01](../S11-pdf.md#подтверждение), `e29_11_01` без пропусков.

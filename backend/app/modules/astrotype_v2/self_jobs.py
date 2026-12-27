@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -24,8 +27,36 @@ from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.astrotype_v2.self_publication import publication_pin
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
+from app.modules.llm.usage import ProviderUsageCapture, capture_provider_usage
 from app.modules.profiles.models import PersonProfile
 from app.modules.users.models import User
+
+_usage: ContextVar[tuple[UUID, ProviderUsageCapture] | None] = ContextVar("self_attempt_usage", default=None)
+
+
+@contextmanager
+def capture_self_usage(token: UUID) -> Iterator[None]:
+    with capture_provider_usage() as capture:
+        previous = _usage.set((token, capture))
+        try:
+            yield
+        finally:
+            _usage.reset(previous)
+
+
+def _save_usage(row: Attempt) -> None:
+    current = _usage.get()
+    if current is None or current[0] != row.lease_token:
+        return
+    capture = current[1]
+    # One admitted HTTP call per intent. Link to the existing analytics event,
+    # never emit a second event or attribute a multi-call sum to one attempt.
+    if len(capture.attempts) == 1:
+        row.usage = {
+            **(row.usage or {}),
+            "transport_attempt_id": str(capture.attempts[0].attempt_id),
+            "provider_usage": capture.to_payload(),
+        }
 
 
 async def _lock(db: AsyncSession, eid: UUID) -> Edition | None:
@@ -498,6 +529,7 @@ class Jobs:
             row = await _owned(db, ed, key, token)
             if not row or not row.intent_at:
                 return False
+            _save_usage(row)
             row.status = "unknown" if unknown else "failed"
             row.error_code = "outcome_unknown" if unknown else code
             job = await _job(db, eid)
@@ -547,6 +579,7 @@ class Jobs:
             row = await _owned(db, ed, key, token)
             if not row or not row.intent_at:
                 return False
+            _save_usage(row)
             row.status = "succeeded"
             await db.flush()
             job = await _job(db, eid)

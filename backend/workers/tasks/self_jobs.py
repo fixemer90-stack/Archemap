@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 async def run_self_job(
     edition_id: UUID, jobs: Jobs, provider: DeepSeekProvider, *, retry_after: dict[str, UUID] | None = None
 ) -> None:
+    from app.modules.astrotype_v2.self_jobs import capture_self_usage
+
     retries = dict(retry_after or {})
     policy, missing = await jobs.prepare(edition_id)
     if provider.max_retries != 0 or provider.model_name != policy["model"]:
@@ -36,6 +38,10 @@ async def run_self_job(
         if request is None:
             return False
         sent = True
+        with capture_self_usage(token):
+            return await send(key, token, request)
+
+    async def send(key: str, token: UUID, request: ll.SelfRequest) -> bool:
         failures: list[ll.CapacityFailure] = []
         repairs: list[ll.ChapterRepair] = []
         try:

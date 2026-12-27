@@ -661,3 +661,71 @@ for (const destination of ["profile", "logout"]) {
       await expect(page.getByText("Чужой текст")).toHaveCount(0);
     });
 }
+
+test("e29_10_06: keyboard reaches potential and returns from help above the bottom bar", async ({
+  page,
+}) => {
+  await page.setViewportSize({
+    width: page.viewportSize()!.width,
+    height: 480,
+  });
+  await mockThemeMatrixApi(page);
+  const response = structuredClone(current);
+  response.report.narrative_payload.sections[9].body = [
+    "Вы умеете замечать возможности, которые другие пропускают. ".repeat(18),
+    "Асцендент помогает понять, как вы проявляете эту силу.",
+  ].join("\n\n");
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${response.report.id}`,
+    (route) => route.fulfill({ json: response }),
+  );
+  await page.goto("/report/v2/profile-1");
+  const contents = page.getByText("Содержание отчёта", { exact: true });
+  await expect(contents).toBeVisible();
+  const tabTo = async (target: typeof contents) => {
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press("Tab");
+      if (await target.evaluate((node) => node === document.activeElement))
+        return;
+    }
+    await expect(target).toBeFocused();
+  };
+  await tabTo(contents);
+  await page.keyboard.press("Enter");
+  const link = page.getByRole("link", { name: sections[9].title });
+  await expect(link).toBeVisible();
+  await tabTo(link);
+  await page.keyboard.press("Enter");
+  const chapter = page.locator("#self-section-potential");
+  await expect(chapter).toBeFocused();
+  const source = chapter.getByRole("button", {
+    name: "Пояснить термин: Асцендент",
+  });
+  await page.keyboard.press("Tab");
+  await expect(source).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Закрыть" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport({ ratio: 1 });
+  const last = chapter.locator("p").last();
+  await expect(last).toHaveText(/эту силу\.$/);
+  await expect
+    .poll(() =>
+      last.evaluate((p) => {
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const line = Array.from(range.getClientRects()).at(-1)!;
+        return (
+          line.top >= 0 &&
+          line.bottom <= innerHeight &&
+          [line.left + 1, line.right - 1].every((x) =>
+            p.contains(document.elementFromPoint(x, line.bottom - 1)),
+          )
+        );
+      }),
+    )
+    .toBe(true);
+});

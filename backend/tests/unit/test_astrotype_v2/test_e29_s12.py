@@ -33,9 +33,12 @@ def test_e29_12_08_version() -> None:
 
 @pytest.mark.parametrize("key", [topic.key for topic in SELF_V3])
 @pytest.mark.parametrize("repair", [False, True])
-async def test_e29_12_09_offline(key: str, repair: bool) -> None:
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_e29_12_09_offline(key: str, repair: bool, legacy: bool) -> None:
     packet = self_packet(uuid4(), facts(), ())
     request = ll.self_request(ll.accept_self(packet, synthesis(packet)), key)
+    if legacy:
+        request = replace(request, chapter_prompt="self_chapter_v3_wording")
     if repair:
         request = replace(request, repair=ll.ChapterRepair("internal_reference", draft="draft"))
     body = "  Вы можете взять паузу.\n\nИ продолжить позже.  "
@@ -54,7 +57,12 @@ async def test_e29_12_09_offline(key: str, repair: bool) -> None:
             system, user = json.loads(route.calls.last.request.content)["messages"]
             assert '"version": "self_chapter_v3"' in system["content"]
             payload = json.loads(user["content"])
-            assert payload["version"] == "self_author_input_v3" and payload["key"] == key
+            assert payload["key"] == key
+            if legacy:
+                assert payload["version"] == "self_author_input_v3"
+            else:
+                assert b"self_author_input_v3" not in route.calls.last.request.content
+                assert "version" not in payload
             assert ("draft" in payload) == repair
         assert route.call_count == 2
 
@@ -103,7 +111,7 @@ _ANGLES = {
 async def test_e29_12_14_wire(key: str, repair: bool) -> None:
     packet = self_packet(uuid4(), facts(), ())
     accepted = ll.accept_self(packet, synthesis(packet))
-    request = ll.self_request(accepted, key)
+    request = ll.SelfRequest(accepted, key, "self_chapter_v3_wording")
     legacy = ll.SelfRequest(accepted, key, "self_chapter_v3_explicit")
     if repair:
         correction = ll.ChapterRepair("internal_reference")
@@ -143,10 +151,31 @@ def test_e29_12_17_wording(body: str, repair: bool) -> None:
         request = replace(request, repair=ll.ChapterRepair("internal_reference"))
     old, materials = replace(request, chapter_prompt="self_chapter_v3_depth").messages()
     system, user = request.messages()
-    assert user == materials
+    previous = json.loads(materials["content"])
+    assert previous.pop("version") == "self_author_input_v3"
+    assert json.loads(user["content"]) == previous
     assert any(f.get("body") == body and f.get("value") == "Aries" for f in json.loads(user["content"])["facts"])
     assert "в Овне" not in old["content"] and "в Овне" in system["content"]
     assert "в Овне" not in ll.self_request(accepted, "perception").messages()[0]["content"]
     assert (
         check_self_prose("В сказке речь об овце. Луна в Овне." if body == "Moon" else "Узел в Овне.", packet.rows) == ()
     )
+
+
+@pytest.mark.parametrize("key", [topic.key for topic in SELF_V3])
+@pytest.mark.parametrize("repair", [False, True])
+def test_e29_12_20_wire(key: str, repair: bool) -> None:
+    packet = self_packet(uuid4(), facts(), ())
+    request = ll.self_request(ll.accept_self(packet, synthesis(packet)), key)
+    if repair:
+        request = replace(request, repair=ll.ChapterRepair("internal_reference", draft="Черновик."))
+    old = replace(request, chapter_prompt="self_chapter_v3_wording")
+    prior, original = old.messages()
+    materials = json.loads(original["content"])
+    copied = materials.pop("version")
+    assert copied == "self_author_input_v3"
+    system, user = request.messages()
+    assert copied not in system["content"] and json.loads(user["content"]) == materials
+    assert '"version": "self_chapter_v3"' in system["content"]
+    assert system["content"].split("Ответь на вопрос")[1] == prior["content"].split("Ответь на вопрос")[1]
+    assert request.input_bytes < old.input_bytes

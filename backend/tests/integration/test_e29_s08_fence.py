@@ -321,3 +321,26 @@ asyncio.run(claim())
             while await db.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted")) != 2:  # noqa: ASYNC110
                 await asyncio.sleep(0.02)
     assert sorted(await asyncio.gather(*tasks)) == [b"False", b"True"]
+
+
+@pytest.mark.parametrize("revision", ["self_chapter_v3_wording", "self_chapter_v3_output"])
+async def test_e29_12_20_restart(factory: Factory, revision: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await ready(factory, prompt=revision)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "potential")
+    assert token
+    first = await jobs.intent(eid, "potential", token)
+    assert first and first.chapter_prompt == revision
+    assert await jobs.fail(eid, "potential", token, unknown=False, code="wrong_version")
+    resumed = Jobs(factory)
+    assert not await resumed.claim(eid, "potential")
+    retry = await resumed.claim(eid, "potential", automatic=True)
+    assert retry and retry != token
+    second = await resumed.intent(eid, "potential", retry)
+    assert second and second.chapter_prompt == revision and second.messages() == first.messages()
+    assert ("self_author_input_v3" in str(second.messages())) == (revision == "self_chapter_v3_wording")
+    chapter = ll.SelfChapter(version="self_chapter_v3", key="potential", body="Можно попробовать иначе.")
+    assert await resumed.finish(eid, "potential", retry, chapter)
+    assert not await Jobs(factory).claim(eid, "potential")

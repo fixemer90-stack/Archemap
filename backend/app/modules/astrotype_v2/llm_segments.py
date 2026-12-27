@@ -311,7 +311,8 @@ class SelfRequest:
         "self_chapter_v3_explicit",
         "self_chapter_v3_depth",
         "self_chapter_v3_wording",
-    ] = "self_chapter_v3_wording"
+        "self_chapter_v3_output",
+    ] = "self_chapter_v3_output"
 
     repair: ChapterRepair | None = None
 
@@ -325,9 +326,13 @@ class SelfRequest:
         elif isinstance(self.source, AcceptedSelf) and self.key is not None:
             payload = self_chapter(self.source, self.key)
             facts = cast(list[dict[str, object]], payload["facts"])
-            if self.chapter_prompt in ("self_chapter_v3_depth", "self_chapter_v3_wording"):
-                prompt = depth_prompt(self.key)
-                if self.chapter_prompt == "self_chapter_v3_wording" and any(
+            if self.chapter_prompt in ("self_chapter_v3_depth", "self_chapter_v3_wording", "self_chapter_v3_output"):
+                output_only = self.chapter_prompt == "self_chapter_v3_output"
+                if output_only:
+                    # Keep the input schema tag internal; the author only emits the chapter schema.
+                    payload = {field: value for field, value in payload.items() if field != "version"}
+                prompt = depth_prompt(self.key, output_only=output_only)
+                if self.chapter_prompt != "self_chapter_v3_depth" and any(
                     f.get("property") == "sign" and f.get("value") == "Aries" for f in facts
                 ):
                     prompt += "\n" + ARIES_WORDING

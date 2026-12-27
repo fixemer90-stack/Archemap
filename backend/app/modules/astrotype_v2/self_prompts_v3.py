@@ -87,8 +87,18 @@ _ANGLES = {
 }
 
 
-def depth_prompt(key: str) -> str:
-    return "\n".join((CHAPTER_V3_EXPLICIT, _DEPTH_CONTEXT, _ANGLES[key]))
+CHAPTER_V3_OUTPUT = (
+    """Верни только JSON с полями version, key и body.
+В ответе всегда указывай "version": "self_chapter_v3".
+Из задания скопируй только key. В body напиши непустой текст главы на русском.
+"""
+    + _FREE_PROSE
+)
+
+
+def depth_prompt(key: str, *, output_only: bool = False) -> str:
+    intro = CHAPTER_V3_OUTPUT if output_only else CHAPTER_V3_EXPLICIT
+    return "\n".join((intro, _DEPTH_CONTEXT, _ANGLES[key]))
 
 
 ARIES_WORDING = "Справка для русского текста, если упоминаешь знак: Aries — Овен, в Овне. Называть знак необязательно."

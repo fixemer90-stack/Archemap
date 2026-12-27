@@ -58,7 +58,13 @@ async def _owned(db: AsyncSession, ed: Edition, key: str, token: UUID) -> Attemp
     return None
 
 
-_JOB_PROMPTS = ("self_chapter_v3_free", "self_chapter_v3_explicit", "self_chapter_v3_depth", "self_chapter_v3_wording")
+_JOB_PROMPTS = (
+    "self_chapter_v3_free",
+    "self_chapter_v3_explicit",
+    "self_chapter_v3_depth",
+    "self_chapter_v3_wording",
+    "self_chapter_v3_output",
+)
 
 
 async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.SelfRequest:

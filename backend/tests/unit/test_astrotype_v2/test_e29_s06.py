@@ -142,6 +142,8 @@ async def capture_wire(accepted: ll.AcceptedSelf, key: str | None) -> list[dict[
         messages: list[dict[str, str]] = json.loads(route.calls[0].request.content)["messages"]
     assert messages == expected and [x["role"] for x in messages] == ["system", "user"]
     payload = si.self_chapter(accepted, key) if key else accepted.packet.payload()
+    if key:
+        assert payload.pop("version") == "self_author_input_v3"
     assert json.loads(messages[1]["content"]) == payload
     assert "local caveat" not in messages[0]["content"]
     assert str(accepted.packet.snapshot_id) not in json.dumps(messages)

@@ -184,7 +184,9 @@ async def test_e29_07_05_voice() -> None:
     assert "Начни с узнаваемой ситуации" not in request.messages()[0]["content"]
     legacy = ll.SelfRequest(request.source, request.key, "self_chapter_v3_initial")
     assert "Начни с узнаваемой ситуации" in legacy.messages()[0]["content"]
-    assert legacy.messages()[1] == request.messages()[1]
+    materials = json.loads(legacy.messages()[1]["content"])
+    assert materials.pop("version") == "self_author_input_v3"
+    assert json.loads(request.messages()[1]["content"]) == materials
 
 
 def test_e29_07_01_null_is_json_not_chapter() -> None:

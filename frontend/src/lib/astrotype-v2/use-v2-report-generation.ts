@@ -106,6 +106,7 @@ export function useV2ReportGeneration(
   );
   const [message, setMessage] = useState("Готовим натальный отчёт...");
   const [error, setError] = useState<string | null>(null);
+  const [refreshable, setRefreshable] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
   const pollAttemptsRef = useRef(0);
   const inFlightRef = useRef(false);
@@ -123,6 +124,12 @@ export function useV2ReportGeneration(
       clearPollTimer();
       setState("failed");
       setError(getErrorMessage(err));
+      setRefreshable(
+        !(err instanceof ApiError) ||
+          err.status >= 500 ||
+          err.status === 408 ||
+          err.status === 429,
+      );
       inFlightRef.current = false;
     },
     [clearPollTimer],
@@ -309,7 +316,8 @@ export function useV2ReportGeneration(
     reportId === progress.report_id &&
     report.report.status === progress.status &&
     ["partial", "narrative_failed"].includes(progress.status);
-  const canRefresh = state === "failed" && Boolean(jobId || reportId);
+  const canRefresh =
+    state === "failed" && refreshable && Boolean(jobId || reportId);
 
   async function resume(command: boolean) {
     if (inFlightRef.current || !(command ? canRetry : canRefresh)) return;

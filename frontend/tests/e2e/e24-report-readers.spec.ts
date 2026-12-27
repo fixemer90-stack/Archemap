@@ -261,6 +261,9 @@ for (const width of widths) {
       await expect(
         page.getByText("Доступ к натальному портрету закрыт", { exact: true }),
       ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Обновить статус" }),
+      ).toHaveCount(0);
       await expect(page.locator("[data-v2-reader]")).toHaveCount(0);
       await returnIsReachable(page, "В кабинет");
       await noOverflow(page);

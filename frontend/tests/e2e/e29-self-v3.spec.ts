@@ -680,7 +680,7 @@ test("e29_10_06: keyboard reaches potential and returns from help above the bott
     (route) => route.fulfill({ json: response }),
   );
   await page.goto("/report/v2/profile-1");
-  const contents = page.getByText("Содержание отчёта", { exact: true });
+  const contents = page.getByRole("button", { name: /^Главы/ });
   await expect(page.locator("#self-section-potential")).toBeAttached();
   const tabTo = async (target: typeof contents) => {
     for (let i = 0; i < 60; i++) {
@@ -946,7 +946,11 @@ const stopped = {
 async function outline(page: BrowserPage) {
   const list = page.getByRole("navigation", { name: "Разделы отчёта" });
   if (!(await list.isVisible()))
-    await page.getByText("Содержание отчёта", { exact: true }).click();
+    await page
+      .getByText("Содержание отчёта", { exact: true })
+      .or(page.getByRole("button", { name: /^Главы/ }))
+      .filter({ visible: true })
+      .click();
   await expect(list).toBeVisible();
   return list;
 }
@@ -1074,4 +1078,47 @@ test("e29_10_10: passive 03 to 04 and back keeps focus, URL and history", async 
   }
   await expect(list).not.toHaveAttribute("data-clicked", "yes");
   expect(clicks).toEqual([]);
+});
+
+test("e29_10_11: compact contents locks background and cancels three ways", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await openPortrait(page, longPortrait);
+  const paragraph = page.locator("#self-section-closeness p").nth(4);
+  await paragraph.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const trigger = page.getByRole("button", { name: /Главы.*7.*10/ });
+  await expect(trigger).toBeInViewport({ ratio: 1, timeout: 2500 });
+  const position = () => page.evaluate(() => scrollY);
+  const y = await position();
+  for (const mode of ["escape", "button", "backdrop"]) {
+    await trigger.click();
+    const sheet = page.getByRole("dialog", { name: "Содержание отчёта" });
+    const close = sheet.getByRole("button", { name: "Закрыть" });
+    await expect(close).toBeFocused();
+    await expect(sheet.locator('[aria-current="location"]')).toBeInViewport({
+      ratio: 1,
+    });
+    await trigger.evaluate((el) => el.focus());
+    await expect(close).toBeFocused();
+    await page.mouse.move(8, 8);
+    await page.mouse.wheel(0, 540);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => getComputedStyle(document.documentElement).overflowY,
+        ),
+      )
+      .toBe("hidden");
+    await sheet
+      .locator("nav")
+      .evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(close).toBeInViewport({ ratio: 1 });
+    if (mode === "escape") await page.keyboard.press("Escape");
+    else if (mode === "button") await close.click();
+    else await page.mouse.click(8, 8);
+    await expect(sheet).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(await position()).toBe(y);
+  }
 });

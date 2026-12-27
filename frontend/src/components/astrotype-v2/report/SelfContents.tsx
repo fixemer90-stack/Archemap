@@ -27,6 +27,34 @@ export function SelfContents({
       : undefined;
   useReportOpened(observation);
   const [active, setActive] = useState(0);
+  const sheet = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  function show() {
+    const dialog = sheet.current;
+    if (!dialog) return;
+    dialog.showModal();
+    const link = dialog.querySelector<HTMLElement>('[aria-current="location"]');
+    const list = link?.closest("nav");
+    if (link && list)
+      list.scrollTop +=
+        link.getBoundingClientRect().top -
+        list.getBoundingClientRect().top -
+        (list.clientHeight - link.offsetHeight) / 2;
+  }
+  useEffect(() => {
+    const button = trigger.current;
+    if (!button) return;
+    const resize = new ResizeObserver(() => {
+      if (!button.clientWidth && sheet.current?.open) {
+        sheet.current.close();
+        rail.current
+          ?.querySelector<HTMLElement>('[aria-current="location"]')
+          ?.focus({ preventScroll: true });
+      }
+    });
+    resize.observe(button);
+    return () => resize.disconnect();
+  }, [chapters.length]);
   const rail = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!chapters.length) return;
@@ -82,7 +110,14 @@ export function SelfContents({
   }, [active]);
   if (!chapters.length) return null;
   const list = (
-    <nav className={styles.list} aria-label="Разделы отчёта">
+    <nav
+      className={styles.list}
+      aria-label="Разделы отчёта"
+      onClick={(e) => {
+        if (sheet.current?.open && (e.target as Element).closest("a"))
+          sheet.current.close();
+      }}
+    >
       {chapters.map(({ id, title }, i) => (
         <div key={id}>
           {topics[id] !== topics[chapters[i - 1]?.id] && (
@@ -109,10 +144,38 @@ export function SelfContents({
       <div ref={rail} className={styles.rail}>
         {list}
       </div>
-      <details className={styles.compact}>
-        <summary>Содержание отчёта</summary>
-        {list}
-      </details>
+      <div className={styles.compact}>
+        <button
+          ref={trigger}
+          type="button"
+          aria-haspopup="dialog"
+          onClick={show}
+        >
+          Главы · {active + 1}/{chapters.length}
+        </button>
+        <a href="#self-calculation">Карта и расчёты</a>
+        <dialog
+          className={styles.sheet}
+          aria-label="Содержание отчёта"
+          ref={sheet}
+          onClick={(event) => {
+            const el = event.currentTarget;
+            if (
+              event.target === el &&
+              event.clientY < el.getBoundingClientRect().top
+            )
+              el.close();
+          }}
+        >
+          <header>
+            <strong>Содержание отчёта</strong>
+            <button type="button" onClick={() => sheet.current?.close()}>
+              Закрыть
+            </button>
+          </header>
+          {list}
+        </dialog>
+      </div>
     </>
   );
 }

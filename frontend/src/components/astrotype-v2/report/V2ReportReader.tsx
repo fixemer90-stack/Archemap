@@ -6,6 +6,7 @@ import styles from "@/components/report/reader-layout.module.css";
 import layout from "./SelfContents.module.css";
 import {
   SelfContents,
+  Resume,
   ChapterSteps,
   type Place,
   readFrom,
@@ -92,6 +93,13 @@ export function V2ReportReader({
             </div>
           )}
 
+          {viewModel.selfCalculation && !!viewModel.sections.length && (
+            <Resume
+              key={reportId}
+              edition={reportId}
+              chapters={viewModel.sections}
+            />
+          )}
           <div
             className={viewModel.selfCalculation ? layout.container : undefined}
           >

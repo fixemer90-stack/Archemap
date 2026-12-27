@@ -1,3 +1,4 @@
+import { clearPlaces } from "@/lib/astrotype-v2/reading-place";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -40,6 +41,7 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: () => {
+        clearPlaces();
         set({ user: null, isAuthenticated: false, isLoadingSession: false });
       },
 

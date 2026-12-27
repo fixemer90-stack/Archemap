@@ -1221,3 +1221,86 @@ test("e29_10_14: calculations return to the same paragraph after reflow; direct 
   await expect(direct.locator("#self-section-core")).toBeFocused();
   await direct.close();
 });
+
+test("e29_10_15: resume is optional, scoped and cleared at logout", async ({
+  page,
+}) => {
+  await openPortrait(page, longPortrait);
+  const source = page.locator("#self-section-closeness p").nth(7);
+  await source.evaluate((el) =>
+    window.scrollBy(0, el.getBoundingClientRect().top - 10),
+  );
+  const bookmarks = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("self:place:"))
+        .map((k) => JSON.parse(localStorage[k])),
+    );
+  await expect
+    .poll(bookmarks, { timeout: 3500 })
+    .toEqual([{ key: "closeness", paragraph: 7 }]);
+  await page.goto("/report/v2/profile-1");
+  const resume = page.getByRole("button", {
+    name: `Продолжить · ${sections[6].title}`,
+  });
+  await expect(resume).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await resume.click();
+  await expect(source).toBeFocused();
+  await page.goto("/report/v2/profile-1#self-section-emotions");
+  await expect(page.locator("#self-section-emotions")).toBeFocused();
+  await expect(resume).toHaveCount(0);
+  await page.goto("/report/v2/profile-2");
+  await expect(page.locator("#self-section-core")).toBeAttached();
+  await expect(page.getByRole("button", { name: /Продолжить ·/ })).toHaveCount(
+    0,
+  );
+  await page.route("**/api/v1/astrotype-v2/reports", (route) =>
+    route.fulfill({
+      json: {
+        contract_version: "astrotype_v2_generation_job_v1",
+        status: "already_exists",
+        report_id: "second",
+        links: { report: "/api/v1/astrotype-v2/reports/second" },
+      },
+    }),
+  );
+  await page.route("**/api/v1/astrotype-v2/reports/second", (route) =>
+    route.fulfill({
+      json: {
+        report: { ...longPortrait.report, id: "second" },
+        progress: { ...current.progress, report_id: "second" },
+      },
+    }),
+  );
+  await page.goto("/report/v2/profile-1");
+  await expect(page.locator("#self-section-core")).toBeAttached();
+  await expect(page.getByRole("button", { name: /Продолжить ·/ })).toHaveCount(
+    0,
+  );
+  await page.getByRole("link", { name: "В кабинет" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.route("**/api/v1/auth/logout", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  const menu = page.getByRole("button", { name: "Открыть меню" });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(await bookmarks()).toEqual([]);
+});
+test("e29_10_15: blocked bookmark storage does not prevent navigation", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    for (const method of ["getItem", "setItem"] as const) {
+      const original = Storage.prototype[method];
+      Storage.prototype[method] = function (key: string, value?: string) {
+        if (key.startsWith("self:place:")) throw new Error("denied");
+        return Reflect.apply(original, this, [key, value]);
+      };
+    }
+  });
+  await openPortrait(page, longPortrait);
+  await pick(page, 6);
+});

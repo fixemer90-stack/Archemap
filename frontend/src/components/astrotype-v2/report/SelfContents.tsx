@@ -1,5 +1,8 @@
 import { recordReportTocClick, useReportOpened } from "@/lib/report-engagement";
 import { useEffect, useRef, useState } from "react";
+import { useParams } from "next/navigation";
+import { useAuthStore } from "@/stores/auth-store";
+import { readingPlace, type Place } from "@/lib/astrotype-v2/reading-place";
 import styles from "./SelfContents.module.css";
 const topics: Record<string, string> = {
   core: "Личность",
@@ -73,7 +76,65 @@ export function ChapterSteps({
     </nav>
   );
 }
-export type Place = { key: string; paragraph: number };
+export type { Place } from "@/lib/astrotype-v2/reading-place";
+export function Resume({
+  edition,
+  chapters,
+}: {
+  edition: string;
+  chapters: Chapter[];
+}) {
+  const owner = useAuthStore((state) => state.user?.id);
+  const { profileId } = useParams<{ profileId: string }>();
+  const [saved, dismiss] = useState(() =>
+    owner && typeof window !== "undefined" && !location.hash
+      ? readingPlace(owner, profileId, edition).load()
+      : undefined,
+  );
+
+  useEffect(() => {
+    if (!owner) return;
+    const store = readingPlace(owner, profileId, edition);
+    let frame = 0;
+    let previous = "";
+    function save() {
+      frame = 0;
+      if (
+        !useAuthStore.getState().user ||
+        useAuthStore.getState().user?.id !== owner
+      )
+        return;
+      const place = visiblePlace();
+      if (!place) return;
+      const id = JSON.stringify(place);
+      if (previous === id) return;
+      previous = id;
+      store.save(place);
+    }
+    function scroll() {
+      if (!frame) frame = requestAnimationFrame(save);
+    }
+    window.addEventListener("scroll", scroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", scroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [owner, profileId, edition]);
+  const chapter = chapters.find((c) => c.id === saved?.key);
+  if (!saved || !chapter) return null;
+  return (
+    <button
+      type="button"
+      className="min-h-11 rounded-xl border border-border-default px-4 py-2 text-left text-text-primary"
+      onClick={() => {
+        dismiss(undefined);
+        requestAnimationFrame(() => readFrom(saved));
+      }}
+    >
+      Продолжить · {chapter.title}
+    </button>
+  );
+}
 function visiblePlace() {
   const edge =
     document.querySelector<HTMLElement>("[data-self-toolbar]")?.offsetHeight ??

@@ -109,6 +109,7 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
 
     # ── LLM narrative layer ───────────────────────────────────────────
+    self_v3_write_enabled: bool = False
     LLM_ENABLED: bool = False
     LLM_PROVIDER: str = "mock"
     LLM_MODEL: str = "mock-self-v1"

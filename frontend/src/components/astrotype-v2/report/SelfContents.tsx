@@ -64,7 +64,7 @@ export function SelfContents({
     let frame = 0;
     function measure() {
       frame = 0;
-      const top = rail.current?.clientWidth ? 32 : 84;
+      const top = (trigger.current?.parentElement?.offsetHeight ?? 0) + 32;
       let index = 0;
       headings.forEach((heading, i) => {
         if (heading && heading.getBoundingClientRect().top <= top) index = i;
@@ -108,14 +108,71 @@ export function SelfContents({
     if (rect.top < box.top || rect.bottom > box.bottom)
       list.scrollTop += rect.top - box.top - (box.height - rect.height) / 2;
   }, [active]);
+  const initialized = useRef(false);
+  const ready = chapters.length > 0;
+  useEffect(() => {
+    if (!ready) return;
+    function target() {
+      return [
+        ...document.querySelectorAll<HTMLElement>(
+          "[data-v2-section-id],#self-calculation",
+        ),
+      ].find((el) => `#${encodeURIComponent(el.id)}` === location.hash);
+    }
+    function restore() {
+      const el = target();
+      const y = history.state?.selfReaderY;
+      if (!el && !Number.isFinite(y)) return;
+      const url = location.href;
+      requestAnimationFrame(() => {
+        if (!rail.current || location.href !== url) return;
+        el?.focus({ preventScroll: true });
+        if (Number.isFinite(y))
+          window.scrollTo({ top: y, behavior: "instant" });
+        else el?.scrollIntoView();
+      });
+    }
+    if (!initialized.current) {
+      initialized.current = true;
+      const el = target();
+      el?.focus({ preventScroll: true });
+      el?.scrollIntoView();
+    }
+    window.addEventListener("hashchange", restore);
+    return () => window.removeEventListener("hashchange", restore);
+  }, [ready]);
   if (!chapters.length) return null;
   const list = (
     <nav
       className={styles.list}
       aria-label="Разделы отчёта"
       onClick={(e) => {
-        if (sheet.current?.open && (e.target as Element).closest("a"))
-          sheet.current.close();
+        const link = (e.target as Element).closest("a");
+        if (
+          !link ||
+          e.metaKey ||
+          e.shiftKey ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.button !== 0
+        )
+          return;
+        const target = document.getElementById(
+          decodeURIComponent(link.hash.slice(1)),
+        );
+        if (!target) return;
+        e.preventDefault();
+        sheet.current?.close();
+        if (location.hash !== link.hash) {
+          history.replaceState(
+            { ...history.state, selfReaderY: scrollY },
+            "",
+            location.href,
+          );
+          history.pushState({ selfReaderY: null }, "", link.hash);
+        }
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ behavior: "instant" });
       }}
     >
       {chapters.map(({ id, title }, i) => (

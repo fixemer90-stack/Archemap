@@ -110,12 +110,15 @@
   overflow: hidden;
 }
 .book :is(article, section[id]) {
-  scroll-margin-block-start: 5rem;
+  scroll-margin-block-start: 3.5rem;
 }
 /* 20rem index + 2rem gap + 46rem reading column including card padding. */
 @container portrait (min-width:68rem) {
   .book {
     grid-template-columns: 20rem minmax(0, 1fr);
+  }
+  .book :is(article, section[id]) {
+    scroll-margin-block-start: 0;
   }
   .rail {
     display: block;

@@ -1122,3 +1122,50 @@ test("e29_10_11: compact contents locks background and cancels three ways", asyn
     expect(await position()).toBe(y);
   }
 });
+
+async function pick(page: BrowserPage, i: number) {
+  const list = await outline(page);
+  await list.getByRole("link", { name: sections[i].title }).click();
+  const article = page.locator(`#self-section-${sections[i].key}`);
+  await expect(article).toBeFocused();
+  await expect(article.locator("h2")).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      article.locator("h2").evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(box.left + 2, box.top + 2),
+        );
+      }),
+    )
+    .toBe(true);
+}
+test("e29_10_12: deep link, repeated selection and Back preserve the original place", async ({
+  page,
+  context,
+}) => {
+  await openPortrait(page, longPortrait);
+  await pick(page, 6);
+  const source = page.locator("#self-section-closeness p").nth(6);
+  await source.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const position = await page.evaluate(() => scrollY);
+  await pick(page, 3);
+  await expect(page).toHaveURL(/#self-section-emotions$/);
+  const count = await page.evaluate(() => history.length);
+  await page.evaluate(() => window.scrollBy(0, 350));
+  await expect(page.locator("#self-section-emotions h2")).not.toBeInViewport();
+  await pick(page, 3);
+  expect(await page.evaluate(() => history.length)).toBe(count);
+  await page.goBack();
+  await expect(page).toHaveURL(/#self-section-closeness$/);
+  await expect
+    .poll(() => page.evaluate(() => scrollY), { timeout: 3000 })
+    .toBe(position);
+  const direct = await context.newPage();
+  await openPortrait(direct, longPortrait, "#self-section-emotions");
+  await expect(direct.locator("#self-section-emotions")).toBeFocused({
+    timeout: 3000,
+  });
+  await expect(direct.locator("#self-section-emotions h2")).toBeInViewport();
+  await direct.close();
+});

@@ -1368,3 +1368,132 @@ for (const theme of ["dark", "light"] as const)
       await page.keyboard.press("Escape");
     }
   });
+
+test("e29_t10: compare the previous edition, jump 07 to 04 and return after reflow", async ({
+  page,
+  isMobile,
+}) => {
+  const width = isMobile ? 360 : 1440;
+  await page.setViewportSize({ width, height: 720 });
+  let old = true;
+  await mockThemeMatrixApi(page);
+  const orders: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/astrotype-v2/reports"))
+      orders.push(req.url());
+  });
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${current.report.id}`,
+    (route) => route.fulfill({ json: old ? v2ReadyReport : longPortrait }),
+  );
+  const paragraph = page.locator("[data-v2-section-id] p").first();
+  const measure = async () => {
+    await expect(paragraph).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    return paragraph.evaluate((el) => el.getBoundingClientRect().width);
+  };
+  await page.goto("/report/v2/profile-1");
+  const previous = await measure();
+  old = false;
+  await page.reload();
+  await expect(page.locator("#self-section-closeness")).toBeAttached();
+  const present = await measure();
+  console.log("T10 CSS px", { width, previous, present });
+  const count = orders.length;
+  const toMiddle = async (key: string) => {
+    const p = page.locator(`#self-section-${key} p`).nth(7);
+    await p.evaluate((el) =>
+      window.scrollBy(0, el.getBoundingClientRect().top - 10),
+    );
+    await expect(p).toBeInViewport();
+    return p;
+  };
+  await toMiddle("closeness");
+  const bar = page.locator("[data-self-toolbar]");
+  const active = page
+    .getByRole("navigation", { name: "Разделы отчёта" })
+    .locator('[aria-current="location"]');
+  if (isMobile) await expect(bar.getByRole("button")).toHaveText(/7\/10/);
+  else await expect(active).toHaveText(sections[6].title);
+  await pick(page, 3);
+  if (isMobile) await expect(bar.getByRole("button")).toHaveText(/4\/10/);
+  else await expect(active).toHaveText(sections[3].title);
+  const source = await toMiddle("emotions");
+  await page.getByRole("link", { name: "Карта и расчёты" }).click();
+  const back = page.getByRole("button", { name: "Вернуться к тексту" });
+  await expect(back).toBeInViewport();
+  await page.setViewportSize({ width: isMobile ? 1440 : 360, height: 720 });
+  await back.click();
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport();
+  expect(orders).toHaveLength(count);
+});
+
+test("e29_t10: an interrupted upgrade does not mix drafts with the reopened publication", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const generation_id = "00000000-0000-4000-8000-000000000091";
+  const report_id = "00000000-0000-4000-8000-000000000092";
+  let reopen = false;
+  const progress = {
+    ...current.progress,
+    generation_id,
+    report_id,
+    status: "partial",
+    ready_segments: 9,
+    failed_segments: 1,
+  };
+  await page.route(`**${api}`, (route) =>
+    route.fulfill({
+      status: reopen ? 200 : 202,
+      json: {
+        contract_version: "astrotype_v2_generation_job_v1",
+        profile_id: "profile-1",
+        ...(reopen
+          ? {
+              status: "already_exists",
+              report_id: v2ReadyReport.report.id,
+              links: { report: `${api}/${v2ReadyReport.report.id}` },
+            }
+          : { status: "queued", generation_id }),
+      },
+    }),
+  );
+  await page.route(`**${api}/generations/${generation_id}`, (route) =>
+    route.fulfill({ json: progress }),
+  );
+  await page.route(`**${api}/${report_id}`, (route) =>
+    route.fulfill({
+      json: {
+        report: {
+          ...current.report,
+          id: report_id,
+          status: "partial",
+          narrative_payload: null,
+        },
+        progress,
+      },
+    }),
+  );
+  await page.goto("/report/v2/profile-1");
+  await expect(
+    page.getByText("Часть текстовых разделов недоступна"),
+  ).toBeVisible();
+  await expect(page.locator("[data-v2-section-id]")).toHaveCount(0);
+  reopen = true;
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Ваш внутренний рисунок" }),
+  ).toBeVisible();
+  await expect(page.getByText(/Вы соединяете внимательность/)).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /Подготовить недостающую|Продолжить подготовку/,
+    }),
+  ).toHaveCount(0);
+});

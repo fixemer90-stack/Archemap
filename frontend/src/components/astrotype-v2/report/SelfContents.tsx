@@ -73,11 +73,47 @@ export function ChapterSteps({
     </nav>
   );
 }
+export type Place = { key: string; paragraph: number };
+function visiblePlace() {
+  const edge =
+    document.querySelector<HTMLElement>("[data-self-toolbar]")?.offsetHeight ??
+    0;
+  for (const article of document.querySelectorAll<HTMLElement>(
+    "[data-v2-section-id]",
+  )) {
+    const box = article.getBoundingClientRect();
+    if (box.bottom <= edge || box.top >= innerHeight) continue;
+    const paragraph = Array.from(article.querySelectorAll("p")).findIndex(
+      (p) => {
+        const rect = p.getBoundingClientRect();
+        return rect.bottom > edge && rect.top < innerHeight;
+      },
+    );
+    if (paragraph !== -1)
+      return { key: article.dataset.v2SectionId!, paragraph };
+  }
+}
+export function readFrom(place: Place) {
+  const article = document.getElementById(`self-section-${place.key}`);
+  if (!article) return;
+  const el = article.querySelectorAll("p")[place.paragraph] ?? article;
+  el.tabIndex = -1;
+  const hash = `#${encodeURIComponent(article.id)}`;
+  if (location.hash !== hash)
+    history.pushState({ selfReaderY: null }, "", hash);
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({
+    block: el === article ? "start" : "center",
+    behavior: "instant",
+  });
+}
 export function SelfContents({
   chapters,
+  onLeave,
   reportId,
 }: {
   chapters: Chapter[];
+  onLeave: (place: Place) => void;
   reportId?: string;
 }) {
   const observation =
@@ -201,6 +237,11 @@ export function SelfContents({
     return () => window.removeEventListener("hashchange", restore);
   }, [ready]);
   if (!chapters.length) return null;
+  function remember(e: React.MouseEvent) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const place = visiblePlace();
+    if (place) onLeave(place);
+  }
   const list = (
     <nav className={styles.list} aria-label="Разделы отчёта" onClick={navigate}>
       {chapters.map(({ id, title }, i) => (
@@ -221,7 +262,9 @@ export function SelfContents({
           </a>
         </div>
       ))}
-      <a href="#self-calculation">Карта и расчёты</a>
+      <a href="#self-calculation" onClick={remember}>
+        Карта и расчёты
+      </a>
     </nav>
   );
   return (
@@ -229,7 +272,7 @@ export function SelfContents({
       <div ref={rail} className={styles.rail}>
         {list}
       </div>
-      <div className={styles.compact}>
+      <div data-self-toolbar className={styles.compact}>
         <button
           ref={trigger}
           type="button"
@@ -238,7 +281,15 @@ export function SelfContents({
         >
           Главы · {active + 1}/{chapters.length}
         </button>
-        <a href="#self-calculation">Карта и расчёты</a>
+        <a
+          href="#self-calculation"
+          onClick={(e) => {
+            remember(e);
+            navigate(e);
+          }}
+        >
+          Карта и расчёты
+        </a>
         <dialog
           className={styles.sheet}
           aria-label="Содержание отчёта"

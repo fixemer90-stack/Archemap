@@ -4,7 +4,12 @@ import { Component, createRef, useState } from "react";
 import { ReaderHelpProvider } from "@/components/report/reader-help";
 import styles from "@/components/report/reader-layout.module.css";
 import layout from "./SelfContents.module.css";
-import { SelfContents, ChapterSteps } from "./SelfContents";
+import {
+  SelfContents,
+  ChapterSteps,
+  type Place,
+  readFrom,
+} from "./SelfContents";
 import { ReaderContents } from "@/components/report/reader-navigation";
 import { Button } from "@/components/ui/button";
 import type { V2ReportReaderViewModel } from "@/lib/astrotype-v2/report-view-model";
@@ -39,6 +44,7 @@ export function V2ReportReader({
   onDownloadPdf,
   pdfError,
 }: V2ReportReaderProps) {
+  const [place, setPlace] = useState<Place>();
   const pending =
     reportStatus === "deterministic_ready" ||
     reportStatus === "narrative_generating";
@@ -98,6 +104,7 @@ export function V2ReportReader({
             >
               {viewModel.selfCalculation ? (
                 <SelfContents
+                  onLeave={setPlace}
                   chapters={viewModel.sections}
                   reportId={reportStatus === "complete" ? reportId : undefined}
                 />
@@ -200,6 +207,8 @@ export function V2ReportReader({
                     key={reportId}
                     rows={viewModel.selfCalculation}
                     waiting={pending}
+                    first={viewModel.sections[0]?.id}
+                    place={place}
                   />
                 ) : (
                   <V2CalculationLayer layer={viewModel.calculationLayer} />
@@ -214,6 +223,8 @@ export function V2ReportReader({
 }
 
 interface CalculationProps {
+  first?: string;
+  place?: Place;
   rows: NonNullable<V2ReportReaderViewModel["selfCalculation"]>;
   waiting: boolean;
 }
@@ -271,6 +282,19 @@ class SelfCalculation extends Component<CalculationProps> {
             </div>
           ))}
         </dl>
+        {this.props.first && (
+          <Button
+            variant="outline"
+            className="mt-4 min-h-11"
+            onClick={() =>
+              readFrom(
+                this.props.place ?? { key: this.props.first!, paragraph: -1 },
+              )
+            }
+          >
+            {this.props.place ? "Вернуться к тексту" : "К началу портрета"}
+          </Button>
+        )}
       </section>
     );
   }

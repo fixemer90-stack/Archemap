@@ -1195,3 +1195,29 @@ test("e29_10_13: keyboard neighbors stop at edges and skip missing chapters", as
   await expect(steps("potential").getByRole("link")).toHaveCount(1);
   await activate("potential", 8);
 });
+
+test("e29_10_14: calculations return to the same paragraph after reflow; direct entry offers start", async ({
+  page,
+  context,
+}) => {
+  await openPortrait(page, longPortrait);
+  const source = page.locator("#self-section-closeness p").nth(7);
+  await source.evaluate((el) =>
+    window.scrollBy(0, el.getBoundingClientRect().top - 10),
+  );
+  await page.getByRole("link", { name: "Карта и расчёты" }).click();
+  const back = page.getByRole("button", { name: "Вернуться к тексту" });
+  await expect(back).toBeInViewport({ timeout: 2000 });
+  await page.setViewportSize({
+    width: page.viewportSize()!.width < 800 ? 1440 : 360,
+    height: 720,
+  });
+  await back.click();
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport();
+  const direct = await context.newPage();
+  await openPortrait(direct, longPortrait, "#self-calculation");
+  await direct.getByRole("button", { name: "К началу портрета" }).click();
+  await expect(direct.locator("#self-section-core")).toBeFocused();
+  await direct.close();
+});

@@ -26,7 +26,14 @@ from app.modules.astrotype_v2.segment_validation import (
     placement_hint,
     validate_segment_output_v2,
 )
-from app.modules.astrotype_v2.self_prompts_v3 import CHAPTER_V3, CHAPTER_V3_FREE, REPAIR_ADVICE, REPAIR_V3, SYNTHESIS_V3
+from app.modules.astrotype_v2.self_prompts_v3 import (
+    CHAPTER_V3,
+    CHAPTER_V3_EXPLICIT,
+    CHAPTER_V3_FREE,
+    REPAIR_ADVICE,
+    REPAIR_V3,
+    SYNTHESIS_V3,
+)
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 DEFAULT_SEGMENT_PROMPT_VERSION = "astrotype_v2_segment_v2_depth"
@@ -296,7 +303,9 @@ class ChapterRepair:
 class SelfRequest:
     source: SelfPacket | AcceptedSelf
     key: str | None
-    chapter_prompt: Literal["self_chapter_v3_initial", "self_chapter_v3_free"] = "self_chapter_v3_free"
+    chapter_prompt: Literal["self_chapter_v3_initial", "self_chapter_v3_free", "self_chapter_v3_explicit"] = (
+        "self_chapter_v3_explicit"
+    )
 
     repair: ChapterRepair | None = None
 
@@ -308,9 +317,11 @@ class SelfRequest:
         if isinstance(self.source, SelfPacket) and self.key is None:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
         elif isinstance(self.source, AcceptedSelf) and self.key is not None:
-            prompt = {"self_chapter_v3_initial": CHAPTER_V3, "self_chapter_v3_free": CHAPTER_V3_FREE}[
-                self.chapter_prompt
-            ]
+            prompt = {
+                "self_chapter_v3_initial": CHAPTER_V3,
+                "self_chapter_v3_free": CHAPTER_V3_FREE,
+                "self_chapter_v3_explicit": CHAPTER_V3_EXPLICIT,
+            }[self.chapter_prompt]
             payload = self_chapter(self.source, self.key)
             if self.repair:
                 facts = cast(list[dict[str, object]], payload["facts"])

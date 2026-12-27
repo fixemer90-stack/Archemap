@@ -58,13 +58,16 @@ async def _owned(db: AsyncSession, ed: Edition, key: str, token: UUID) -> Attemp
     return None
 
 
-async def _request(db: AsyncSession, ed: Edition, key: str) -> ll.SelfRequest:
+_JOB_PROMPTS = ("self_chapter_v3_free", "self_chapter_v3_explicit")
+
+
+async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.SelfRequest:
     repo = AstrotypeV2Repository(db)
     if key:
         accepted = await repo.load_self_synthesis(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
         if not accepted:
             raise ValueError("missing_synthesis")
-        return ll.self_request(accepted, key)
+        return ll.SelfRequest(accepted, key, job.policy["prompt"])
     source = await repo.load_self_edition(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
     if not source:
         raise ValueError("missing_self_edition")
@@ -106,7 +109,7 @@ async def _job(db: AsyncSession, eid: UUID) -> Job:
     job: Job | None = await db.scalar(select(Job).where(Job.edition_id == eid).with_for_update(key_share=True))
     if not job:
         raise ValueError("missing_self_job")
-    if job.policy["prompt"] != "self_chapter_v3_free":
+    if job.policy["prompt"] not in _JOB_PROMPTS:
         raise ValueError("incompatible_prompt")
     return job
 
@@ -253,7 +256,7 @@ def _rearm(
 
 async def retry_source_current(db: AsyncSession, ed: Edition, job: Job) -> bool:
     """Use the admission pin, not the current profile as a replacement source."""
-    if job.policy.get("prompt") != "self_chapter_v3_free" or not job.policy.get("publication"):
+    if job.policy.get("prompt") not in _JOB_PROMPTS or not job.policy.get("publication"):
         return False
     pin = await publication_pin(AstrotypeV2Repository(db), ed.user_id, ed.profile_id, ed.snapshot_id)
     return bool(pin["revision"]) and pin == job.policy["publication"]
@@ -333,7 +336,9 @@ async def resumable_chapters(
     accepted = await AstrotypeV2Repository(db).load_self_synthesis(
         user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id
     )
-    if not accepted or any(ll.self_request(accepted, key).input_bytes > job.policy["input_bytes"] for key in runnable):
+    if not accepted or any(
+        ll.SelfRequest(accepted, key, job.policy["prompt"]).input_bytes > job.policy["input_bytes"] for key in runnable
+    ):
         return []
     return halted if await _now(db) < job.deadline else []
 
@@ -430,11 +435,11 @@ class Jobs:
                     manual_job.stop_reason = "retry_unavailable"
                     row.status = "cancelled"
                     return None
-            request = await _request(db, ed, key)
+            job = await _job(db, eid)
+            request = await _request(db, ed, key, job)
             now = await _now(db)
             if not row.lease_until or row.lease_until <= now:
                 return None
-            job = await _job(db, eid)
             history = await _history(db, eid)
             prior = [a for a in history if a.chapter_key == key and a.intent_at is not None]
             if key and len(prior) == 1:
@@ -540,7 +545,7 @@ class Jobs:
             await db.flush()
             job = await _job(db, eid)
             if isinstance(result, ll.AcceptedSelf):
-                if key or result.packet != (await _request(db, ed, key)).source:
+                if key or result.packet != (await _request(db, ed, key, job)).source:
                     raise ValueError("wrong_self_source")
                 await AstrotypeV2Repository(db).save_self_synthesis(
                     user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid, attempt_id=row.id, accepted=result

@@ -36,7 +36,7 @@ async def factory(url: str) -> AsyncIterator[Factory]:
         await engine.dispose()
 
 
-async def seed(factory: Factory, *, calls: int = 25) -> UUID:
+async def seed(factory: Factory, *, calls: int = 25, prompt: str = "self_chapter_v3_free") -> UUID:
     async with factory.begin() as db:
         source = snapshot(await owner(db))
         source.facts = facts()
@@ -53,7 +53,7 @@ async def seed(factory: Factory, *, calls: int = 25) -> UUID:
                 calls=calls,
                 parallel=2,
                 lease=30,
-                prompt="self_chapter_v3_free",
+                prompt=prompt,
                 model="mock",
                 input_bytes=100000,
                 attempts=3,
@@ -144,10 +144,10 @@ async def test_e29_08_05_crash(factory: Factory) -> None:
         ) == ["cancelled", "unknown"]
 
 
-async def ready(factory: Factory) -> UUID:
+async def ready(factory: Factory, *, prompt: str = "self_chapter_v3_free") -> UUID:
     from app.modules.astrotype_v2.self_jobs import Jobs
 
-    eid = await seed(factory)
+    eid = await seed(factory, prompt=prompt)
     jobs = Jobs(factory)
     token = await jobs.claim(eid, "")
     assert token
@@ -156,6 +156,21 @@ async def ready(factory: Factory) -> UUID:
     result = ll.accept_self(req.source, synthesis(req.source))
     assert await jobs.finish(eid, "", token, result)
     return eid
+
+
+@pytest.mark.parametrize("revision", ["self_chapter_v3_free", "self_chapter_v3_explicit"])
+async def test_e29_12_08_pinned(factory: Factory, revision: str) -> None:
+    from app.modules.astrotype_v2.self_jobs import Jobs
+
+    eid = await ready(factory, prompt=revision)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "core")
+    assert token
+    request = await jobs.intent(eid, "core", token)
+    assert request and request.chapter_prompt == revision
+    assert ('"version": "self_chapter_v3"' in request.messages()[0]["content"]) == (
+        revision == "self_chapter_v3_explicit"
+    )
 
 
 async def test_e29_08_06_late(factory: Factory) -> None:

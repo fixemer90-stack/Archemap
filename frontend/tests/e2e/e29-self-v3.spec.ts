@@ -1,4 +1,8 @@
-import { mockThemeMatrixApi, v2ReadyReport } from "./support/mock-theme";
+import {
+  mockThemeMatrixApi,
+  v2ReadyReport,
+  setStoredTheme,
+} from "./support/mock-theme";
 import { expect, test } from "./support/test";
 
 const legacyOrder = [
@@ -1304,3 +1308,63 @@ test("e29_10_15: blocked bookmark storage does not prevent navigation", async ({
   await openPortrait(page, longPortrait);
   await pick(page, 6);
 });
+
+for (const theme of ["dark", "light"] as const)
+  test(`e29_10_16: ${theme} actual container boundary and resized modal`, async ({
+    page,
+  }) => {
+    await setStoredTheme(page, theme);
+    await openPortrait(page, longPortrait);
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+    const size = (width: number) =>
+      page.setViewportSize({ width, height: 640 });
+    const bar = page.locator("[data-self-toolbar]");
+    const list = page.getByRole("navigation", { name: "Разделы отчёта" });
+    for (const scale of [100, 125]) {
+      await page.evaluate(
+        (percent) => (document.documentElement.style.fontSize = `${percent}%`),
+        scale,
+      );
+      let low = 820,
+        high = 1600;
+      while (high - low > 1) {
+        const mid = Math.floor((high + low) / 2);
+        await size(mid);
+        if (await bar.isVisible()) low = mid;
+        else high = mid;
+      }
+      console.log(theme, scale, low, high);
+      for (const width of [low, high, low]) {
+        await size(width);
+        if (width === low) {
+          await expect(list).toHaveCount(0);
+          await bar.getByRole("button").click();
+          await expect(page.getByRole("dialog")).toBeVisible();
+        } else {
+          await expect(page.getByRole("dialog")).toBeHidden();
+          await expect(bar).toBeHidden();
+          await expect(page.locator("html")).not.toHaveCSS(
+            "overflow-y",
+            "hidden",
+          );
+        }
+        await expect(list).toHaveCount(1);
+        const links = list.locator("a[data-number]");
+        await expect(links).toHaveText(sections.map((s) => s.title));
+        expect(
+          await links.evaluateAll((nodes) =>
+            nodes.every(
+              (el) =>
+                el.clientHeight >= 44 &&
+                el.scrollHeight <= el.clientHeight + 1 &&
+                el.scrollWidth <= el.clientWidth + 1,
+            ),
+          ),
+        ).toBe(true);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+      }
+      await page.keyboard.press("Escape");
+    }
+  });

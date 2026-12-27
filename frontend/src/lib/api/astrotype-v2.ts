@@ -1,4 +1,4 @@
-import { api } from "@/lib/api-client";
+import { api, apiClient, ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 
 // A tab remembers only the pending job, never the report or its contents.
@@ -72,7 +72,51 @@ export interface AstrotypeV2GenerationStatusResponse {
   };
 }
 
+// Retain the same command across a lost response and a tab reload.
+export async function continueSelfReport(
+  reportId: string,
+  generationId: string,
+) {
+  const owner = useAuthStore.getState().user?.id;
+  if (!owner) throw new Error("Не удалось подтвердить доступ к отчёту");
+  const slot = `self:retry:${owner}:${reportId}:${generationId}`;
+  const key = sessionStorage.getItem(slot) ?? crypto.randomUUID();
+  sessionStorage.setItem(slot, key);
+  try {
+    const receipt = await apiClient<{
+      report_id: string;
+      generation_id: string;
+      narrative_version: string;
+      retry_id: string;
+      status: string;
+    }>(
+      `/api/v1/astrotype-v2/reports/${encodeURIComponent(reportId)}/regenerate`,
+      {
+        method: "POST",
+        body: { scope: "failed_only", generation_id: generationId },
+        headers: { "Idempotency-Key": key },
+        retryOnAuthFailure: false,
+      },
+    );
+    if (
+      receipt.generation_id !== generationId ||
+      receipt.report_id !== reportId ||
+      receipt.narrative_version !== "self_v3" ||
+      !receipt.retry_id ||
+      receipt.status !== "queued"
+    )
+      throw new Error("Не удалось подтвердить продолжение");
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409)) throw error;
+    // A conflicting command may already have completed in another tab.
+  }
+  sessionStorage.removeItem(slot);
+}
+
 export interface AstrotypeV2ProgressResponse {
+  narrative_version?: string;
+  generation_id?: string;
+  can_retry?: boolean;
   contract_version: "astrotype_v2_report_progress_v1";
   report_id: string;
   chart_id: string;
@@ -105,6 +149,7 @@ export interface AstrotypeV2FullReportResponse {
     longitude: number;
   } | null;
   report: {
+    narrative_version?: string;
     id: string;
     chart_id: string;
     status: string;

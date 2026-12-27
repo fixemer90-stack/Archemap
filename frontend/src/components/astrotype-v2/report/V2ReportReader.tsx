@@ -18,6 +18,8 @@ interface V2ReportReaderProps {
   reportId: string;
   isFollowingGeneration: boolean;
   refreshFailed: boolean;
+  onRefresh?: () => void;
+  onRetry?: () => void;
   isDownloadingPdf: boolean;
   onDownloadPdf: () => void;
   pdfError?: string | null;
@@ -29,6 +31,8 @@ export function V2ReportReader({
   reportId,
   isFollowingGeneration,
   refreshFailed,
+  onRefresh,
+  onRetry,
   isDownloadingPdf,
   onDownloadPdf,
   pdfError,
@@ -122,12 +126,27 @@ export function V2ReportReader({
                       className="mt-0.5 size-5 shrink-0 animate-spin text-accent-gold motion-reduce:animate-none"
                     />
                   )}
-                  <span>{notice}</span>
+                  <span>
+                    {onRefresh
+                      ? "Не удалось проверить готовность отчёта."
+                      : notice}
+                  </span>
                 </p>
               ) : reportStatus === "complete" ? (
                 "Текст отчёта готов"
               ) : null}
             </div>
+            {onRefresh ? (
+              <Button variant="outline" onClick={onRefresh}>
+                Обновить статус
+              </Button>
+            ) : onRetry ? (
+              <Button onClick={onRetry}>
+                {viewModel.progress.failed_segments === 1
+                  ? "Подготовить недостающую главу"
+                  : "Продолжить подготовку отчёта"}
+              </Button>
+            ) : null}
           </section>
 
           {viewModel.selfCalculation ? (

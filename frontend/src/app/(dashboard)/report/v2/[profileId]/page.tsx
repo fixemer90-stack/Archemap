@@ -35,7 +35,11 @@ function ReportReady({
   report,
   isFollowingGeneration,
   refreshFailed,
+  onRefresh,
+  onRetry,
 }: {
+  onRefresh?: () => void;
+  onRetry?: () => void;
   report: AstrotypeV2FullReportResponse;
   isFollowingGeneration: boolean;
   refreshFailed: boolean;
@@ -64,6 +68,8 @@ function ReportReady({
       reportId={report.report.id}
       isFollowingGeneration={isFollowingGeneration}
       refreshFailed={refreshFailed}
+      onRefresh={onRefresh}
+      onRetry={onRetry}
       isDownloadingPdf={isDownloadingPdf}
       onDownloadPdf={handleDownloadPdf}
       pdfError={pdfError}
@@ -80,6 +86,8 @@ export default function AstrotypeV2ReportPage() {
     return (
       <ReportReady
         report={generation.report}
+        onRefresh={generation.canRefresh ? generation.refreshStatus : undefined}
+        onRetry={generation.canRetry ? generation.retry : undefined}
         isFollowingGeneration={
           generation.state === "polling" && Boolean(generation.generationId)
         }
@@ -101,7 +109,16 @@ export default function AstrotypeV2ReportPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-sm leading-6 text-text-secondary">
-          <p>{generation.error || generation.message}</p>
+          <p>
+            {generation.canRefresh
+              ? "Не удалось проверить готовность отчёта."
+              : generation.error || generation.message}
+          </p>
+          {generation.canRefresh && (
+            <Button variant="outline" onClick={generation.refreshStatus}>
+              Обновить статус
+            </Button>
+          )}
           {generation.progress ? (
             <p className="text-xs text-muted-foreground">
               Готово разделов: {generation.progress.ready_segments}/

@@ -350,3 +350,176 @@ async function checkCalculationHelp(
     sections.map((s) => s.title),
   );
 }
+
+for (const mode of [
+  "allowed",
+  "blocked",
+  "offline",
+  "lost",
+  "conflict",
+  "active",
+  "mismatch",
+]) {
+  test(`e29_10_04: ${mode}`, async ({ page }) => {
+    await mockThemeMatrixApi(page);
+    const api = "/api/v1/astrotype-v2/reports";
+    const generation_id = "00000000-0000-4000-8000-000000000041";
+    const report_id = "00000000-0000-4000-8000-000000000042";
+    const report = `${api}/${report_id}`;
+    const job = `${api}/generations/${generation_id}`;
+    const calls: string[] = [];
+    const commands: { key: string; body: unknown }[] = [];
+    let active = false;
+    let offline = mode === "offline";
+    let complete = false;
+    const progress = () => ({
+      ...current.progress,
+      generation_id,
+      report_id,
+      ...(complete
+        ? {}
+        : {
+            status: "partial",
+            ready_segments: 9,
+            failed_segments: 1,
+            can_retry: mode !== "blocked",
+            ...(active
+              ? {
+                  status: "narrative_generating",
+                  failed_segments: 0,
+                  can_retry: false,
+                }
+              : {}),
+            error_code: "chapter_unavailable",
+          }),
+    });
+    await page.route(`**${api}**`, async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      calls.push(`${req.method()} ${path}`);
+      if (path === api)
+        return route.fulfill({
+          status: 202,
+          json: {
+            contract_version: "astrotype_v2_generation_job_v1",
+            status: "queued",
+            profile_id: "profile-1",
+            generation_id,
+          },
+        });
+      if (path === job) {
+        if (offline) return route.abort("connectionreset");
+        return route.fulfill({
+          json: {
+            ...progress(),
+            links: { report, progress: `${report}/progress` },
+          },
+        });
+      }
+      if (path === report)
+        return route.fulfill({
+          json: {
+            progress: {
+              ...progress(),
+              ...(mode === "mismatch" ? { generation_id: report_id } : {}),
+            },
+            report: {
+              ...current.report,
+              id: report_id,
+              status: progress().status,
+              ...(complete
+                ? {}
+                : {
+                    narrative_payload: { sections: sections.slice(0, 9) },
+                    ...(active ? { narrative_payload: null } : {}),
+                    missing_sections: [
+                      { key: sections[9].key, title: sections[9].title },
+                    ],
+                  }),
+            },
+          },
+        });
+      if (path === `${report}/regenerate`) {
+        commands.push({
+          key: req.headers()["idempotency-key"],
+          body: req.postDataJSON(),
+        });
+        if (mode === "lost" && commands.length === 1)
+          return route.abort("connectionreset");
+        active = mode === "active";
+        complete = !active;
+        if (mode === "conflict")
+          return route.fulfill({
+            status: 409,
+            json: { detail: "Retry not available" },
+          });
+        return route.fulfill({
+          status: 202,
+          json: {
+            generation_id,
+            report_id,
+            status: "queued",
+            narrative_version: "self_v3",
+            retry_id: "00000000-0000-4000-8000-000000000043",
+          },
+        });
+      }
+      return route.abort();
+    });
+    await page.goto("/report/v2/profile-1");
+    const refresh = page.getByRole("button", { name: "Обновить статус" });
+    const retry = page.getByRole("button", {
+      name: "Подготовить недостающую главу",
+    });
+    const headings = page.locator("[data-v2-section-id] h2");
+    if (offline) {
+      await expect(refresh).toBeVisible();
+      offline = false;
+      await refresh.click();
+    }
+    await expect(headings).toHaveCount(9);
+    expect(calls).toEqual([
+      `POST ${api}`,
+      `GET ${job}`,
+      ...(mode === "offline" ? [`GET ${job}`] : []),
+      `GET ${report}`,
+    ]);
+    if (mode === "blocked" || mode === "mismatch") {
+      await expect(retry).toHaveCount(0);
+      return;
+    }
+    await expect(retry).toBeVisible();
+    if (mode === "offline") return;
+    await retry.evaluate((el: HTMLElement) => {
+      el.click();
+      el.click();
+    });
+    if (mode === "active") {
+      await expect(
+        page.locator('[data-self-narrative-status="loading"]'),
+      ).toBeVisible();
+      await expect(retry).toHaveCount(0);
+      active = false;
+      complete = true;
+    }
+    if (mode === "lost") {
+      await expect(refresh).toBeVisible();
+      await expect(retry).toHaveCount(0);
+      await expect(headings).toHaveCount(9);
+      await page.reload();
+      await expect(retry).toBeVisible();
+      expect(commands).toHaveLength(1);
+      await retry.click();
+    }
+    await expect(headings).toHaveCount(10, { timeout: 15000 });
+    await expect(retry).toHaveCount(0);
+    expect(commands).toHaveLength(mode === "lost" ? 2 : 1);
+    expect(commands[0].key).toMatch(
+      /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,
+    );
+    expect(commands[0].body).toEqual({ scope: "failed_only", generation_id });
+    if (mode === "lost") expect(commands[1]).toEqual(commands[0]);
+    expect(calls.filter((x) => x === `POST ${api}`)).toHaveLength(1);
+    expect(calls.slice(-2)).toEqual([`GET ${job}`, `GET ${report}`]);
+  });
+}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import {
+  continueSelfReport,
   fetchAstrotypeV2GenerationStatus,
   fetchAstrotypeV2Report,
   generateAstrotypeV2Report,
@@ -50,6 +51,8 @@ export interface UseV2ReportGenerationResult {
   error: string | null;
   isRegenerating: boolean;
   canRetry: boolean;
+  canRefresh: boolean;
+  refreshStatus: () => void;
   start: () => void;
   regenerate: () => void;
   retry: () => void;
@@ -127,12 +130,17 @@ export function useV2ReportGeneration(
 
   const loadReport = useCallback(async (id: string) => {
     const data = await fetchAstrotypeV2Report(id);
+    if (data.report.id !== id) throw new Error("Не удалось подтвердить отчёт");
     const reportStatus = data.report.status;
     setReport(data);
     setProgress(data.progress);
     setReportId(data.report.id);
 
-    if (reportStatus === "complete" || reportStatus === "partial") {
+    if (
+      reportStatus === "complete" ||
+      reportStatus === "partial" ||
+      reportStatus === "narrative_failed"
+    ) {
       setState("ready");
       setMessage("Отчёт готов.");
       inFlightRef.current = false;
@@ -239,6 +247,7 @@ export function useV2ReportGeneration(
           setGenerationId(id);
         }
         if (generation?.report_id) {
+          setReportId(generation.report_id);
           const ready = await loadReport(generation.report_id);
           if (id && ready) pending?.clear(id);
           if (id && !ready) scheduleGenerationPoll(id);
@@ -289,9 +298,39 @@ export function useV2ReportGeneration(
     void requestGeneration(true);
   }, [requestGeneration]);
 
-  const retry = useCallback(() => {
-    void requestGeneration(state === "ready");
-  }, [requestGeneration, state]);
+  const jobId = generationId ?? progress?.generation_id;
+  const canRetry =
+    state === "ready" &&
+    report?.report.narrative_version === "self_v3" &&
+    progress?.narrative_version === "self_v3" &&
+    progress.can_retry === true &&
+    !!jobId &&
+    jobId === progress.generation_id &&
+    reportId === progress.report_id &&
+    report.report.status === progress.status &&
+    ["partial", "narrative_failed"].includes(progress.status);
+  const canRefresh = state === "failed" && Boolean(jobId || reportId);
+
+  async function resume(command: boolean) {
+    if (inFlightRef.current || !(command ? canRetry : canRefresh)) return;
+    inFlightRef.current = true;
+    pollAttemptsRef.current = 0;
+    setError(null);
+    setState(command ? "regenerating" : "loading");
+    try {
+      if (jobId) {
+        pendingSelfJob(profileId)?.save(jobId);
+        if (command && reportId) await continueSelfReport(reportId, jobId);
+        await pollGenerationStatus(jobId);
+        if (inFlightRef.current) scheduleGenerationPoll(jobId);
+      } else if (reportId) {
+        await loadReport(reportId);
+        inFlightRef.current = false;
+      }
+    } catch (err) {
+      fail(err);
+    }
+  }
 
   useEffect(() => {
     void Promise.resolve().then(start);
@@ -308,9 +347,11 @@ export function useV2ReportGeneration(
     message,
     error,
     isRegenerating: state === "regenerating",
-    canRetry: state === "failed" || state === "queued" || state === "polling",
+    canRetry,
+    canRefresh,
+    refreshStatus: () => void resume(false),
     start,
     regenerate,
-    retry,
+    retry: () => void resume(true),
   };
 }

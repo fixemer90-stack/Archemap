@@ -1497,3 +1497,22 @@ test("e29_t10: an interrupted upgrade does not mix drafts with the reopened publ
     }),
   ).toHaveCount(0);
 });
+
+test("e29_t10: tablet path 01 to 07 to 04 to 10, calculations and back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 980 });
+  await openPortrait(page, longPortrait);
+  for (const i of [0, 6, 3, 9]) await pick(page, i);
+  const source = page.locator("#self-section-potential p").nth(7);
+  await source.evaluate((el) =>
+    scrollBy(0, el.getBoundingClientRect().top - 10),
+  );
+  await page.getByRole("link", { name: "Карта и расчёты" }).click();
+  await page.getByRole("button", { name: "Вернуться к тексту" }).click();
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    820,
+  );
+});

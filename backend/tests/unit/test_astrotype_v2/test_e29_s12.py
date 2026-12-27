@@ -1,10 +1,16 @@
 import json
+from dataclasses import replace
 from uuid import uuid4
 
+import pytest
+import respx
 from tests.unit.test_astrotype_v2.test_e29_s06 import facts, synthesis
 
 from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2.outline import SELF_V3
 from app.modules.astrotype_v2.segment_inputs import self_packet
+from app.modules.astrotype_v2.segment_validation import SelfRefusalError
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 
 def test_e29_12_08_version() -> None:
@@ -21,3 +27,31 @@ def test_e29_12_08_version() -> None:
     assert "version, key из задания" in archived["content"]
     assert original == user
     assert archived["content"].split("Ответь на вопрос")[1] == system["content"].split("Ответь на вопрос")[1]
+
+
+@pytest.mark.parametrize("key", [topic.key for topic in SELF_V3])
+@pytest.mark.parametrize("repair", [False, True])
+async def test_e29_12_09_offline(key: str, repair: bool) -> None:
+    packet = self_packet(uuid4(), facts(), ())
+    request = ll.self_request(ll.accept_self(packet, synthesis(packet)), key)
+    if repair:
+        request = replace(request, repair=ll.ChapterRepair("internal_reference", draft="draft"))
+    body = "  Вы можете взять паузу.\n\nИ продолжить позже.  "
+    provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post("https://api.deepseek.com/chat/completions")
+        for version in ("self_author_input_v3", "self_chapter_v3"):
+            content = json.dumps({"version": version, "key": key, "body": body})
+            route.respond(200, json={"choices": [{"finish_reason": "stop", "message": {"content": content}}]})
+            if version == "self_author_input_v3":
+                with pytest.raises(SelfRefusalError, match="contract:wrong_version"):
+                    await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=lambda _: None)
+            else:
+                result = await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=lambda _: None)
+                assert isinstance(result, ll.SelfChapter) and result.key == key and result.body == body
+            system, user = json.loads(route.calls.last.request.content)["messages"]
+            assert '"version": "self_chapter_v3"' in system["content"]
+            payload = json.loads(user["content"])
+            assert payload["version"] == "self_author_input_v3" and payload["key"] == key
+            assert ("draft" in payload) == repair
+        assert route.call_count == 2

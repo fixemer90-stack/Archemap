@@ -6,6 +6,7 @@ import {
   fetchAstrotypeV2GenerationStatus,
   fetchAstrotypeV2Report,
   generateAstrotypeV2Report,
+  pendingSelfJob,
   type AstrotypeV2FullReportResponse,
   type AstrotypeV2GenerationStatusResponse,
   type AstrotypeV2ProgressResponse,
@@ -151,7 +152,21 @@ export function useV2ReportGeneration(
 
   const pollGenerationStatus = useCallback(
     async (id: string) => {
-      const status = await fetchAstrotypeV2GenerationStatus(id);
+      const pending = pendingSelfJob(profileId);
+      let status: AstrotypeV2GenerationStatusResponse;
+      try {
+        status = await fetchAstrotypeV2GenerationStatus(id);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404)
+          pending?.clear(id);
+        throw error;
+      }
+      if (
+        status.generation_id !== id ||
+        (status.profile_id && status.profile_id !== profileId)
+      ) {
+        throw new Error("Не удалось подтвердить задание для этого профиля");
+      }
       setGenerationStatus(status);
       setGenerationId(status.generation_id);
       setMessage(getGenerationMessage(status.status));
@@ -162,6 +177,7 @@ export function useV2ReportGeneration(
       }
 
       if (reportIsTerminal || isTerminalGenerationStatus(status.status)) {
+        pending?.clear(id);
         if (!status.report_id && status.status !== "already_exists") {
           throw new Error("Генерация завершилась без готового отчёта");
         }
@@ -169,7 +185,7 @@ export function useV2ReportGeneration(
         return;
       }
     },
-    [loadReport],
+    [loadReport, profileId],
   );
 
   const scheduleGenerationPoll = useCallback(
@@ -212,27 +228,34 @@ export function useV2ReportGeneration(
       setError(null);
       setMessage(force ? "Перегенерируем отчёт..." : "Запрашиваем отчёт...");
       try {
-        const generation = await generateAstrotypeV2Report(profileId, force);
-        if (generation.generation_id) {
-          setGenerationId(generation.generation_id);
+        const pending = pendingSelfJob(profileId);
+        const saved = force ? null : pending?.read();
+        const generation = saved
+          ? null
+          : await generateAstrotypeV2Report(profileId, force);
+        const id = saved ?? generation?.generation_id;
+        if (id) {
+          if (!saved) pending?.save(id);
+          setGenerationId(id);
         }
-        if (generation.report_id) {
+        if (generation?.report_id) {
           const ready = await loadReport(generation.report_id);
-          if (generation.generation_id && !ready) {
-            scheduleGenerationPoll(generation.generation_id);
-          }
+          if (id && ready) pending?.clear(id);
+          if (id && !ready) scheduleGenerationPoll(id);
           return;
         }
-        if (generation.generation_id) {
+        if (id) {
           setState("queued");
-          setMessage("Отчёт поставлен в очередь. Проверяем готовность...");
-          await pollGenerationStatus(generation.generation_id);
-          if (inFlightRef.current) {
-            scheduleGenerationPoll(generation.generation_id);
-          }
+          setMessage(
+            saved
+              ? "Проверяем готовность отчёта..."
+              : "Отчёт поставлен в очередь. Проверяем готовность...",
+          );
+          await pollGenerationStatus(id);
+          if (inFlightRef.current) scheduleGenerationPoll(id);
           return;
         }
-        if (generation.links?.report) {
+        if (generation?.links?.report) {
           const id = generation.links.report.split("/").filter(Boolean).at(-1);
           if (id) {
             const ready = await loadReport(id);
@@ -274,18 +297,6 @@ export function useV2ReportGeneration(
     void Promise.resolve().then(start);
     return clearPollTimer;
   }, [clearPollTimer, start]);
-
-  useEffect(() => {
-    if (
-      (state === "queued" || state === "polling") &&
-      generationId &&
-      inFlightRef.current &&
-      pollTimerRef.current === null
-    ) {
-      scheduleGenerationPoll(generationId);
-    }
-    return undefined;
-  }, [generationId, scheduleGenerationPoll, state]);
 
   return {
     state,

@@ -106,3 +106,98 @@ for (const [name, response, titles] of [
     }
   });
 }
+
+test("e29_10_02: reload before report ID resumes the same job and stops at publication", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const generation_id = "00000000-0000-4000-8000-000000000029";
+  const report_id = "00000000-0000-4000-8000-000000000030";
+  const job = `${api}/generations/${generation_id}`;
+  const report = `${api}/${report_id}`;
+  const requests: string[] = [];
+  let reloaded = false;
+  await page.route(`**${api}**`, async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    requests.push(`${req.method()} ${path}`);
+    if (path === api)
+      return route.fulfill({
+        status: 202,
+        json: {
+          contract_version: "astrotype_v2_generation_job_v1",
+          status: "queued",
+          profile_id: "profile-1",
+          generation_id,
+        },
+      });
+    const progress = { ...current.progress, generation_id, report_id };
+    if (path === job) {
+      if (!reloaded) return route.abort("connectionreset");
+      return route.fulfill({
+        json: {
+          ...progress,
+          links: { report, progress: `${report}/progress` },
+        },
+      });
+    }
+    if (path === report)
+      return route.fulfill({
+        json: { report: { ...current.report, id: report_id }, progress },
+      });
+    return route.abort();
+  });
+  await page.goto("/report/v2/profile-1");
+  await expect.poll(() => requests).toEqual([`POST ${api}`, `GET ${job}`]);
+  reloaded = true;
+  await page.reload();
+  await expect(page.locator("[data-v2-section-id] h2:visible")).toHaveText(
+    sections.map((s) => s.title),
+  );
+  expect(
+    await page.evaluate(() => Object.values(sessionStorage)),
+  ).not.toContain(generation_id);
+  // Wait beyond the five-second polling interval to catch a leftover timer.
+  await page.waitForTimeout(5500);
+  expect(requests).toEqual([
+    `POST ${api}`,
+    `GET ${job}`,
+    `GET ${job}`,
+    `GET ${report}`,
+  ]);
+});
+
+test("e29_10_02: a removed job stops observation without a replacement order", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const generation_id = "00000000-0000-4000-8000-000000000031";
+  const methods: string[] = [];
+  await page.route(`**${api}`, (route) => {
+    methods.push(route.request().method());
+    return route.fulfill({
+      status: 202,
+      json: {
+        contract_version: "astrotype_v2_generation_job_v1",
+        status: "queued",
+        profile_id: "profile-1",
+        generation_id,
+      },
+    });
+  });
+  await page.route(`**${api}/generations/${generation_id}`, (route) => {
+    methods.push(route.request().method());
+    return route.fulfill({
+      status: 404,
+      json: { detail: "Задание недоступно" },
+    });
+  });
+  await page.goto("/report/v2/profile-1");
+  await expect(page.getByText("Не удалось подготовить отчёт")).toBeVisible();
+  expect(methods).toEqual(["POST", "GET"]);
+  expect(
+    await page.evaluate(() => Object.values(sessionStorage)),
+  ).not.toContain(generation_id);
+});

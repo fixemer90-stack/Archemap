@@ -1,4 +1,29 @@
 import { api } from "@/lib/api-client";
+import { useAuthStore } from "@/stores/auth-store";
+
+// A tab remembers only the pending job, never the report or its contents.
+export function pendingSelfJob(profileId: string) {
+  const owner = useAuthStore.getState().user?.id;
+  const key = `self:pending:${owner}:${profileId}`;
+  try {
+    const storage = owner ? window.sessionStorage : null;
+    return {
+      read: () => storage?.getItem(key),
+      save: (id: string) => {
+        try {
+          storage?.setItem(key, id);
+        } catch {
+          /* Storage quota must not interrupt polling. */
+        }
+      },
+      clear: (id: string) => {
+        if (storage?.getItem(key) === id) storage.removeItem(key);
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 export interface AstrotypeV2GenerationResponse {
   contract_version: "astrotype_v2_generation_job_v1";
@@ -129,6 +154,9 @@ export function fetchAstrotypeV2Report(
 export function fetchAstrotypeV2GenerationStatus(
   generationId: string,
 ): Promise<AstrotypeV2GenerationStatusResponse> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(generationId)) {
+    throw new Error("Не удалось определить задание отчёта");
+  }
   return api.get<AstrotypeV2GenerationStatusResponse>(
     `/api/v1/astrotype-v2/reports/generations/${generationId}`,
   );

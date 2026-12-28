@@ -511,12 +511,18 @@ def validate_self_chapters(
             raise ValueError("self_chapter_empty")
 
 
-def _check_self_facts(accepted: AcceptedSelf, chapters: Sequence[models.SelfChapterV3]) -> None:
+def check_manuscript(accepted: AcceptedSelf, bodies: dict[str, str]) -> None:
+    if bodies.keys() != set(accepted.plan.keys):
+        raise ValueError("self_chapter_set")
+    if len(set(bodies.values())) != len(bodies):
+        raise ValueError("self_duplicate_body")
     previous: set[tuple[str, str]] = set()
-    for row in chapters:
+    for body in bodies.values():
+        if not body.strip():
+            raise ValueError("self_chapter_empty")
         signs: set[tuple[str, str]] = set()
         try:
-            check_self_prose(row.body, accepted.packet.rows, asserted_signs=signs)
+            check_self_prose(body, accepted.packet.rows, asserted_signs=signs)
         except SelfRefusalError as error:
             raise ValueError("self_fact_conflict" if error.stage == "fact" else "self_chapter_invalid") from None
         # A single unsupported placement stays nonblocking. Only compare explicit
@@ -534,10 +540,8 @@ def assemble_self_v3(
 ) -> dict[str, list[dict[str, str]]]:
     """Return only the public narrative payload, in frozen outline order."""
     validate_self_chapters(edition, job, accepted, chapters)
-    _check_self_facts(accepted, chapters)
     bodies = {row.chapter_key: row.body for row in chapters}
-    if len(set(bodies.values())) != len(bodies):
-        raise ValueError("self_duplicate_body")
+    check_manuscript(accepted, bodies)
     return {
         "sections": [
             {"key": c.topic.key, "title": c.topic.title, "body": bodies[c.topic.key]} for c in accepted.plan.chapters

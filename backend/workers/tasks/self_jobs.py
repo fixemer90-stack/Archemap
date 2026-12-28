@@ -120,4 +120,12 @@ async def run_self_job(
             return
     # Publication locks the mode in its own transaction. Never nest shared
     # mode locks from two connections across a queued exclusive transition.
+    if policy.get("editor") == "self_edit_v1":
+        from app.modules.astrotype_v2.self_edit_stage import process_edit
+
+        async with admission() as allowed:
+            if not allowed:
+                return
+        # The edit intent rechecks and locks the mode in its own transaction.
+        await process_edit(jobs.factory, edition_id, provider)
     await jobs.publish(edition_id)

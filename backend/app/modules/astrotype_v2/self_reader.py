@@ -134,6 +134,20 @@ async def _detail(db: AsyncSession, state: Reading, progress: dict[str, Any]) ->
     if state.plan and (state.published or (progress["status"] == "partial" and await _first(db, ed))):
         chapters = await db.scalars(select(m.SelfChapterV3).filter_by(edition_id=ed.id))
         bodies = {c.chapter_key: c.body for c in chapters}
+        if state.published and state.job.policy.get("editor") == "self_edit_v1":
+            chosen = await db.scalar(
+                select(m.SelfEditV1.bodies).filter_by(
+                    edition_id=ed.id,
+                    user_id=ed.user_id,
+                    profile_id=ed.profile_id,
+                    snapshot_id=ed.snapshot_id,
+                    version="self_edit_v1",
+                    status="accepted",
+                )
+            )
+            if not chosen or chosen.keys() != bodies.keys():
+                raise ValueError("invalid_editorial_decision")
+            bodies = chosen
         sections = []
         for row in state.plan.chapters:
             key = row.topic.key

@@ -82,6 +82,12 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
         return False
     try:
         payload = await load_self_payload_v3(db, user_id=uid, profile_id=pid, edition_id=ed.id)
+        if job.policy.get("editor"):
+            from app.modules.astrotype_v2.self_edit_stage import accepted_bodies
+
+            chosen = await accepted_bodies(db, ed, job)
+            for section in payload["sections"]:
+                section["body"] = chosen[section["key"]]
     except ValueError:
         return False
     # NO KEY UPDATE permits a concurrent first V2 insert. Recheck the fallback
@@ -139,9 +145,9 @@ async def publish_self(factory: async_sessionmaker[AsyncSession], eid: UUID) -> 
         )
         # A late checkpoint must not replace the report after settings has
         # already returned a terminal failure for an expired correction.
-        expired = (
-            revision is not None and job.deadline <= (await db.execute(select(func.clock_timestamp()))).scalar_one()
-        )
+        expired = (revision is not None or "editor" in job.policy) and job.deadline <= (
+            await db.execute(select(func.clock_timestamp()))
+        ).scalar_one()
         published = (
             not expired
             and settings.self_v3_write_enabled

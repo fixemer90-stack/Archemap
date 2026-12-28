@@ -24,6 +24,7 @@ configure_worker_observability()
 
 app = Celery(
     "archemap_workers",
+    include=["workers.tasks.self_dispatch"],
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
 )
@@ -41,6 +42,8 @@ app.conf.update(
     task_soft_time_limit=300,
     task_time_limit=600,
     task_routes={
+        "self_v3.dispatch": {"queue": "celery"},
+        "self_v3.generate": {"queue": "celery"},
         "profiles.monitor_birth_data_refinements": {"queue": "birth-data-monitor"},
         "analytics.project_business_events": {"queue": "celery"},
         "analytics.evaluate_business_operations": {"queue": "celery"},
@@ -48,6 +51,7 @@ app.conf.update(
         "tarot.reconcile": {"queue": "celery"},
     },
     beat_schedule={
+        "dispatch-self-v3": {"task": "self_v3.dispatch", "schedule": 5.0, "options": {"expires": 10}},
         **(
             {"reconcile-tarot-attempts": {"task": "tarot.reconcile", "schedule": 30.0, "options": {"expires": 60}}}
             if settings.TAROT_ENABLED

@@ -25,6 +25,7 @@ from app.modules.astrotype_v2.models import SelfJobV3 as Job
 from app.modules.astrotype_v2.outline import accepts_self_core
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
+from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.astrotype_v2.self_publication import publication_pin
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
@@ -628,7 +629,8 @@ class Jobs:
                 and "publication" in job.policy
                 and set(ed.plan) <= {a.chapter_key for a in history if a.status == "succeeded"}
             ):
-                job.stop_reason = "publication_pending" if settings.self_v3_write_enabled else "publication_rejected"
+                enabled = settings.self_v3_write_enabled and await self_mode(db) in {"legacy", "v3_only"}
+                job.stop_reason = "publication_pending" if enabled else "publication_rejected"
                 job.dispatch_token = job.dispatch_until = job.dispatched_at = None
             if not row.lease_until or row.lease_until <= await _now(db):
                 await db.rollback()

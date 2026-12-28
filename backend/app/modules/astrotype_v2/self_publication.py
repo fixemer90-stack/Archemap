@@ -15,6 +15,7 @@ from app.modules.astrotype_v2 import models as m
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.report_assembler import load_self_payload_v3
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
@@ -87,7 +88,7 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
     # after assembly as well as locking any existing legacy pointer above.
     if active is None and pin != await publication_pin(AstrotypeV2Repository(db), uid, pid, ed.snapshot_id):
         return False
-    if not settings.self_v3_write_enabled:
+    if not settings.self_v3_write_enabled or await self_mode(db) not in {"legacy", "v3_only"}:
         return False
     db.add(m.SelfPublicationV3(user_id=uid, profile_id=pid, edition_id=ed.id, result=payload))
     await db.flush()

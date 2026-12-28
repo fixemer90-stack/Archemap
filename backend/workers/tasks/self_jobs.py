@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -13,12 +15,21 @@ from app.modules.astrotype_v2.segment_validation import SelfRefusalError
 from app.modules.llm.exceptions import LLMError, LLMInvalidResponseError
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
+# The worker package imports this module during task autodiscovery.
+from workers.tasks.self_dispatch import dispatch as dispatch
+from workers.tasks.self_dispatch import generate as generate
+
 if TYPE_CHECKING:
     from app.modules.astrotype_v2.self_jobs import Jobs
 
 
 async def run_self_job(
-    edition_id: UUID, jobs: Jobs, provider: DeepSeekProvider, *, retry_after: dict[str, UUID] | None = None
+    edition_id: UUID,
+    jobs: Jobs,
+    provider: DeepSeekProvider,
+    *,
+    retry_after: dict[str, UUID] | None = None,
+    admission: Callable[[], AbstractAsyncContextManager[bool]] = lambda: nullcontext(True),
 ) -> None:
     from app.modules.astrotype_v2.self_jobs import capture_self_usage
 
@@ -31,10 +42,13 @@ async def run_self_job(
 
     async def execute(key: str) -> bool:
         nonlocal sent
-        token = await jobs.claim(edition_id, key, retry_after=retries.get(key), automatic=retry_after is None)
-        if token is None:
-            return False
-        request = await jobs.intent(edition_id, key, token)
+        async with admission() as allowed:
+            if not allowed:
+                return False
+            token = await jobs.claim(edition_id, key, retry_after=retries.get(key), automatic=retry_after is None)
+            if token is None:
+                return False
+            request = await jobs.intent(edition_id, key, token)
         if request is None:
             return False
         sent = True
@@ -104,4 +118,6 @@ async def run_self_job(
         refreshed, missing = await jobs.prepare(edition_id)
         if refreshed != policy or "" in missing:
             return
+    # Publication locks the mode in its own transaction. Never nest shared
+    # mode locks from two connections across a queued exclusive transition.
     await jobs.publish(edition_id)

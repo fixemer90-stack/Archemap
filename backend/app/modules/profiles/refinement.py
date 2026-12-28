@@ -55,6 +55,17 @@ class BirthDataSnapshot:
         payload["birth_time"] = self.birth_time.isoformat() if self.birth_time is not None else None
         return payload
 
+    def calculation_inputs(self) -> tuple[time | None, str, float, float, str]:
+        # Match the chart's civil-second and signed geocode precision. A place
+        # label is presentation, not a change to the calculation.
+        return (
+            self.birth_time.replace(microsecond=0) if self.birth_time else None,
+            self.birth_time_accuracy,
+            round(self.latitude, 6),
+            round(self.longitude, 6),
+            self.timezone,
+        )
+
     def changed_fields(self, other: BirthDataSnapshot) -> list[str]:
         return [field for field in _BIRTH_DATA_FIELDS if getattr(self, field) != getattr(other, field)]
 
@@ -188,7 +199,9 @@ class BirthDataRevisionRepository:
             timezone=profile.timezone,
         )
         changed_fields = previous_snapshot.changed_fields(new_snapshot)
-        if not changed_fields:
+        if not changed_fields or (
+            mode == "v3_only" and previous_snapshot.calculation_inputs() == new_snapshot.calculation_inputs()
+        ):
             raise BirthDataNoChangesError
 
         latest_created_at = await self.session.scalar(

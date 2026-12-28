@@ -121,7 +121,10 @@ async def test_refine_v3(client: httpx.AsyncClient, sessions: Sessions, outcome:
         assert await db.scalar(select(ProfileBirthDataRevision.status)) == final["status"]
 
 
-async def test_refine_after_v3_order(client: httpx.AsyncClient, sessions: Sessions) -> None:
+async def test_refine_after_v3_order(
+    client: httpx.AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.profiles.refinement import create_geocode_selection_token
     from tests.integration.test_e29_s09_switch import generate
 
     _, pid = await profile(client, sessions)
@@ -135,6 +138,34 @@ async def test_refine_after_v3_order(client: httpx.AsyncClient, sessions: Sessio
     previous = (await client.get(f"{BASE}/{old}")).json()["report"]
     assert previous["status"] == "complete"
     path = f"/api/v1/profiles/{pid}/birth-data-refinements"
+    for clock in ("10:00", "10:00:00.123"):
+        unchanged = await client.post(
+            path, json={**BODY, "birth_time": clock}, headers={"Idempotency-Key": str(uuid4())}
+        )
+        assert unchanged.status_code == 400 and unchanged.json()["code"] == "birth_data_unchanged"
+    # Even a valid place token cannot turn a label or sub-precision jitter into new inputs.
+    monkeypatch.setattr("app.modules.profiles.router.get_redis_client", Mock())
+    monkeypatch.setattr("app.modules.profiles.router.TimezoneResolver.resolve", AsyncMock(return_value="UTC"))
+    token = create_geocode_selection_token(
+        secret=settings.SECRET_KEY, place="Alias", latitude=50, longitude=10, timezone="UTC"
+    )
+    alias = {
+        **BODY,
+        "birth_time": "10:00",
+        "birth_place": "Alias",
+        "latitude": 50.0000001,
+        "geocode_selection_token": token,
+    }
+    unchanged = await client.post(path, json=alias, headers={"Idempotency-Key": str(uuid4())})
+    assert unchanged.status_code == 400 and unchanged.json()["code"] == "birth_data_unchanged"
+    # A previous failed correction may have moved the profile away from the active snapshot.
+    async with sessions.begin() as db:
+        await db.execute(update(PersonProfile).where(PersonProfile.id == pid).values(birth_time=time(12)))
+    back = await client.post(path, json={**BODY, "birth_time": "10:00"}, headers={"Idempotency-Key": str(uuid4())})
+    assert back.status_code == 400 and back.json()["code"] == "birth_data_unchanged"
+    async with sessions() as db:
+        assert await db.scalar(select(PersonProfile.birth_time)) == time(12)
+        assert await db.scalar(select(ProfileBirthDataRevision.id)) is None
     response = await client.post(path, json=BODY, headers={"Idempotency-Key": str(uuid4())})
     assert response.status_code == 202
     async with sessions() as db:
@@ -149,6 +180,8 @@ async def test_refine_after_v3_order(client: httpx.AsyncClient, sessions: Sessio
     assert (await client.get(path + "/" + response.json()["revision_id"])).json()["status"] == "failed"
     reader = (await client.get(f"{BASE}/{old}")).json()
     assert reader["active_report_id"] == str(old) and reader["report"] == previous
+    assert reader["can_upgrade"] is False and reader["candidate_report_id"] == str(job.edition_id)
+    assert (await client.post(BASE, json={"profile_id": str(pid), "upgrade": True})).status_code == 409
 
 
 async def test_stalled_refinement(client: httpx.AsyncClient, sessions: Sessions) -> None:

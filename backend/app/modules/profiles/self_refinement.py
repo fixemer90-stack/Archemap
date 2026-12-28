@@ -9,13 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.exceptions import AuthorizationError, ConflictError, ValidationError
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
-from app.modules.astrotype_v2.models import SelfActiveV3, SelfJobV3
+from app.modules.astrotype_v2.models import SelfActiveV3, SelfEditionV3, SelfJobV3, SelfSnapshotV3
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.self_admission import SelfLimits, _calculate
 from app.modules.astrotype_v2.self_reader import read_state
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
 from app.modules.profiles.models import PersonProfile, ProfileBirthDataRevision
+from app.modules.profiles.refinement import BirthDataNoChangesError
 
 
 async def admit_refinement(db: AsyncSession, profile: PersonProfile) -> UUID:
@@ -40,6 +41,16 @@ async def admit_refinement(db: AsyncSession, profile: PersonProfile) -> UUID:
         }:
             code = "birth_time_clarification_required"
         raise ValidationError("Birth data requires clarification", code=code) from None
+    # A failed correction may have changed the profile but left its prior
+    # publication active. Compare frozen birth inputs, not timestamps or engine versions.
+    active = await db.scalar(
+        select(SelfSnapshotV3.chart["context"])
+        .join(SelfEditionV3, SelfEditionV3.snapshot_id == SelfSnapshotV3.id)
+        .join(SelfActiveV3, SelfActiveV3.edition_id == SelfEditionV3.id)
+        .where(SelfActiveV3.user_id == uid, SelfActiveV3.profile_id == pid)
+    )
+    if active and all(active.get(key) == source.chart["context"][key] for key in ("source", "zone", "accuracy", "utc")):
+        raise BirthDataNoChangesError
     db.add(source)
     await db.flush()
     repo = AstrotypeV2Repository(db)

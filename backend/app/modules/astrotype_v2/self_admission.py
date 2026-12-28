@@ -87,7 +87,11 @@ async def reader_navigation(repo: AstrotypeV2Repository, uid: UUID, rid: UUID, m
         previous_report_id=previous if any(x["report_id"] == previous for x in history) else None,
         history=sorted(history, key=lambda item: item["created_at"], reverse=True),
         candidate_report_id=str(candidate) if candidate else None,
-        can_upgrade=mode == "v3_only" and settings.self_v3_write_enabled and active == rid,
+        can_upgrade=mode == "v3_only"
+        and settings.self_v3_write_enabled
+        and active == rid
+        and candidate is None
+        and any(row["report_id"] == str(rid) and row["narrative_version"] == "self_v2" for row in history),
     )
 
 
@@ -130,7 +134,13 @@ async def open_self(
     existing = await repo.get_self_publication(user_id=uid, profile_id=pid, include_unfinished=True)
     if existing and not upgrade:
         return JSONResponse(self_receipt(pid, existing))
-    if upgrade and (not existing or (target and target != existing)):
+    # Both POST routes hold the publication owner's lock. Replay accepted keys
+    # first, but never treat an active V3 (even with force) as an upgrade source.
+    if upgrade and (
+        not existing
+        or (target and target != existing)
+        or await repo.get_owned_report_chart_id(report_id=existing, user_id=uid) is None
+    ):
         raise HTTPException(409, "Upgrade not available")
     latest = (await db.execute(jobs.order_by(ed.version.desc()).limit(1))).first()
     if latest and latest[0] != existing and (not existing or latest[2] == str(existing)):

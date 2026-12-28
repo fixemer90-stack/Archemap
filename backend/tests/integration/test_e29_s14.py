@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import respx
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app.config import settings
 from app.core.security import create_access_token
@@ -115,7 +115,18 @@ async def test_e29_14_04_upgrade_e29_14_07_failure(client: httpx.AsyncClient, se
     assert ambiguous.status_code == 409 and ambiguous.json()["detail"] == "new_edition_required"
     create = {"profile_id": str(pid)}
     command = {"upgrade": True, "request_id": str(uuid4())}
-    response = await client.post(path + "/regenerate", json=command)
+    assert (await client.get(path)).json()["can_upgrade"] is True
+    async with asyncio.timeout(30), asyncio.TaskGroup() as group, sessions.begin() as holder:
+        await holder.scalar(select(User.id).where(User.id == uid).with_for_update())
+        targeted = group.create_task(client.post(path + "/regenerate", json=command))
+        alternate = group.create_task(client.post(BASE, json={**create, **command, "force": True}))
+        waits = text(
+            "SELECT count(distinct pid) FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid','tuple')"
+        )
+        while await holder.scalar(waits) != 2:  # noqa: ASYNC110 - prove both requests contend
+            await asyncio.sleep(0.01)
+    response = targeted.result()
+    assert alternate.result().json() == response.json()
     assert response.status_code == 202
     new = check(response, RETRY, 202)
     eid = UUID(new["report_id"])
@@ -178,8 +189,29 @@ async def test_e29_14_04_upgrade_e29_14_07_failure(client: httpx.AsyncClient, se
     assert (await client.post(BASE, json=create)).json()["report_id"] == current
     assert (await client.post(path + "/regenerate", json=command)).json() == new
     assert result["previous_report_id"] == str(old)
+    if outcome == "success":
+        assert (await client.post(BASE, json={**create, **command})).json() == new
+        again = {"upgrade": True, "request_id": str(uuid4())}
+        requests = [
+            client.post(BASE, json={**create, **again}),
+            client.post(BASE, json={**create, "upgrade": True, "force": True}),
+            client.post(f"{BASE}/{eid}/regenerate", json=again),
+            client.post(f"{BASE}/{eid}/regenerate", json={"upgrade": True, "force": False}),
+            client.post(path + "/regenerate", json=again),
+        ]
+        denied = await asyncio.wait_for(asyncio.gather(*requests), timeout=15)
+        assert all(res.status_code == 409 for res in denied), [res.status_code for res in denied]
+        assert result["can_upgrade"] is False
+        async with sessions() as db:
+            for model in (m.SelfQuotaDebitV3, m.SelfSnapshotV3, m.SelfEditionV3):
+                assert await db.scalar(select(func.count()).select_from(model)) == 1
+            assert await db.scalar(select(m.SelfActiveV3.edition_id)) == eid
     old_data = (await client.get(path)).json()
     assert old_data["report"] == previous and old_data["active_report_id"] == current
+    assert old_data["can_upgrade"] is False
+    if outcome != "success":
+        assert old_data["candidate_report_id"] == str(eid)
+        assert (await client.post(BASE, json={**create, "upgrade": True})).json() == new
     assert {row["report_id"] for row in result["history"]} == {str(old), current}
     async with sessions() as db:
         assert await db.scalar(select(func.count()).select_from(m.SelfJobV3)) == 1

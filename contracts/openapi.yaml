@@ -47,7 +47,7 @@ paths:
       operationId: createSelfReport
       tags: [Reports]
       summary: Open a saved Self edition or queue generation
-      description: After cutover, only explicit upgrade creates a new edition for an existing report.
+      description: After cutover, upgrade explicitly replaces a V2 report with one V3 edition. A fresh upgrade against active V3 returns 409 even with force. Use birth-data refinement for corrections.
       security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
       requestBody:
         required: true
@@ -179,7 +179,7 @@ paths:
       operationId: regenerateSelfReport
       tags: [Reports]
       summary: Confirm a new Self edition or resume missing V3 work
-      description: An omitted body is a legacy command, never permission to start or resume V3.
+      description: An omitted body is a legacy command. Only V2 can be upgraded. Active V3 rejects new upgrades (409) even with force; accepted requests remain replayable and failed_only resumes compatible missing work.
       security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/SelfReportId'

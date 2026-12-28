@@ -94,3 +94,88 @@ async def test_editor_after_final_chapter(factory: Factory) -> None:
     async with factory() as db:
         assert await ed.load_manuscript(db, **scope) == source
         assert not await db.scalar(select(m.SelfPublicationV3).filter_by(edition_id=eid))
+
+
+async def test_unknown_clock_context_after_restart(factory: Factory) -> None:
+    from datetime import date
+
+    from app.modules.astrotype_v2.outline import SELF_V3
+    from app.modules.astrotype_v2.repository import AstrotypeV2Repository
+    from app.modules.astrotype_v2.self_admission import _calculate
+    from app.modules.profiles.models import PersonProfile
+    from tests.integration.test_e29_s04 import owner
+    from tests.integration.test_e29_s08_worker import POLICY
+
+    prompt = "self_chapter_v3_portrait"
+    async with factory.begin() as db:
+        uid, pid = await owner(db)
+        profile = await db.get(PersonProfile, pid)
+        assert profile
+        profile.birth_date = date(2000, 1, 2)
+        profile.birth_time = None
+        profile.birth_time_accuracy = "unknown"
+        profile.birth_place = "PRIVATE_CITY"
+        profile.latitude, profile.longitude = 52.0, 12.0
+        await db.flush()
+        await db.refresh(profile)
+        source = _calculate(profile)
+        db.add(source)
+        await db.flush()
+        eid = await AstrotypeV2Repository(db).admit_self_job(
+            user_id=uid,
+            profile_id=pid,
+            snapshot_id=source.id,
+            request_id=uuid4(),
+            quota=1,
+            policy={**POLICY, "prompt": prompt},
+        )
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "")
+    assert token
+    req = await jobs.intent(eid, "", token)
+    assert req and isinstance(req.source, SelfPacket)
+    packet = req.source
+    refs = {v: k for k, v in packet.refs.items()}
+    assert "Moon.sign" not in refs and "Moon.retrograde" in refs and not any(k.endswith(".house") for k in refs)
+    assert {("Moon", "house"), ("Moon", "sign")} <= set(packet.limits)
+    raw = dict(
+        version="self_portrait_v1",
+        portrait="A possible interpretation.",
+        threads=[
+            dict(
+                id="a",
+                idea="Choice",
+                supports=[refs["Sun.sign"], refs["Mars.sign"]],
+                counterpoints=[refs["Mercury.sign"]],
+                limits="Conditional",
+            )
+        ],
+        chapter_plan=[dict(key=t.key, idea=f"Angle {t.key}", threads=["a"]) for t in SELF_V3],
+    )
+    accepted = ll.accept_self(packet, raw, prompt=prompt)
+    assert await jobs.finish(eid, "", token, accepted)
+    for key in accepted.plan.keys:
+        lease = await jobs.claim(eid, key)
+        assert lease
+        chapter = await jobs.intent(eid, key, lease)
+        assert chapter and chapter.source == accepted
+        messages = chapter.messages()
+        data = json.loads(messages[1]["content"])
+        assert data["facts"] == [dict(json.loads(row), ref=f"f{i}") for i, (_, row) in enumerate(packet.rows, 1)]
+        assert data["limits"] == packet.payload()["limits"]
+        assert all(
+            str(secret) not in str(messages)
+            for secret in (uid, pid, eid, source.id, "PRIVATE_CITY", "2000-01-02", packet.scope)
+        )
+        if key != "potential":
+            assert await jobs.finish(
+                eid, key, lease, ll.SelfChapter(version="self_chapter_v3", key=key, body=f"Text {key}.")
+            )
+        else:
+            assert await jobs.fail(eid, key, lease, unknown=False, code="wrong_version")
+            restarted = Jobs(factory)
+            assert (await restarted.prepare(eid))[1] == ("potential",)
+            retry = await restarted.claim(eid, key, automatic=True)
+            assert retry
+            again = await restarted.intent(eid, key, retry)
+            assert again and again.messages() == messages

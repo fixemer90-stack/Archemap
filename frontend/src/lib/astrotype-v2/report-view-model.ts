@@ -1,3 +1,4 @@
+import { availableFacts, selfLayer } from "./self-calculation";
 import type { AstrotypeV2FullReportResponse } from "@/lib/api/astrotype-v2";
 import { aspectTypeRu, aspectDirectionRu } from "@/lib/astrology/labels";
 import { orderPlanetPositions } from "@/lib/astrology/planet-display-order";
@@ -54,7 +55,7 @@ export interface V2PlanetPositionViewModel {
   houseNumber: number | null;
   signDegree: number | null;
   degreeLabel: string;
-  retrograde: boolean;
+  retrograde: boolean | null;
   sampledAspects: V2AspectViewModel[];
 }
 
@@ -100,6 +101,7 @@ export interface V2AspectViewModel {
 }
 
 export interface V2CalculationLayerViewModel {
+  summaryNote?: string;
   readerBlocks: string[];
   keyIndicators: {
     ascendant?: V2ChartIndicatorViewModel;
@@ -163,7 +165,14 @@ export function buildV2ReportReaderViewModel(
     hero.intro =
       "Эту версию отчёта пока нельзя открыть. Обновите страницу или попробуйте позже.";
   }
-  const calculationLayer = asRecord(payload.infographic?.calculation_layer);
+  const saved = asRecord(report.deterministic_payload);
+  const facts =
+    format === "self_v3"
+      ? availableFacts(recordArray(saved.facts), recordArray(saved.limitations))
+      : undefined;
+  const calculationLayer = facts
+    ? selfLayer(facts)
+    : asRecord(payload.infographic?.calculation_layer);
 
   return {
     reportId: report.id,
@@ -180,9 +189,7 @@ export function buildV2ReportReaderViewModel(
           )
         : undefined,
     selfCalculation:
-      format === "self_v3"
-        ? selfCalculation(asRecord(report.deterministic_payload))
-        : undefined,
+      format === "self_v3" ? selfCalculation({ ...saved, facts }) : undefined,
     progress: payload.progress,
   };
 }
@@ -385,6 +392,7 @@ function toCalculationLayer(
     selectedAspects,
   );
   return {
+    summaryNote: optionalString(layer.summary_note) || undefined,
     readerBlocks: stringArray(layer.reader_blocks),
     keyIndicators: {
       ascendant: toIndicator(keyIndicators.ascendant),
@@ -560,7 +568,7 @@ function toPlanetPosition(
       stringValue(record.degree_label),
       record.sign,
     ),
-    retrograde: Boolean(record.retrograde),
+    retrograde: record.retrograde === null ? null : Boolean(record.retrograde),
     sampledAspects: recordArray(record.sampled_aspects).map(toAspect),
   };
 }
@@ -604,6 +612,7 @@ function localizedAstroLabel(value: string): string {
       Uranus: "Уран",
       Neptune: "Нептун",
       Pluto: "Плутон",
+      Chiron: "Хирон",
       Lilith: "Лилит",
       Ascendant: "Асцендент",
       MC: "MC",

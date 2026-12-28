@@ -350,3 +350,79 @@ for (const nested of [false, true]) {
 console.log(
   "Planet display ordering: legacy direct/nested calculation VM PASS",
 );
+
+// Self uses only the opened edition, even if a stale legacy infographic is present.
+{
+  const facts = main
+    .flatMap((body, i) => [
+      { body, property: "sign", value: i % 2 ? "Leo" : "Taurus" },
+      { body, property: "house", value: i + 1 },
+      { body, property: "sign_degree", value: i },
+    ])
+    .reverse();
+  facts.push(
+    { body: "Ascendant", property: "sign", value: "Aries" },
+    { body: "MC", property: "sign", value: "Capricorn" },
+    { body: "Sun", property: "retrograde", value: false },
+    { participants: ["Sun", "Moon"], aspect: "trine", orb: 0, applying: false },
+    { participants: ["Mars", "Sun"], aspect: "square", orb: null },
+  );
+  function project(facts, limitations = []) {
+    const data = {
+      ...payload,
+      report: {
+        ...payload.report,
+        narrative_version: "self_v3",
+        deterministic_payload: { facts, limitations },
+        narrative_payload: { sections: [] },
+      },
+    };
+    const copy = structuredClone(data);
+    const result = buildV2ReportReaderViewModel(data);
+    assert.deepEqual(data, copy);
+    return result.calculationLayer;
+  }
+  const layer = project(facts);
+  assert.deepEqual(
+    layer.planetPositions.map((row) => row.body),
+    russian,
+  );
+  assert.equal(layer.keyIndicators.ascendantRuler.planet, "Марс");
+  assert.equal(layer.keyIndicators.mc.sign, "Козерог");
+  assert.equal(layer.planetPositions[0].degreeLabel, "0°");
+  assert.equal(layer.planetPositions[0].retrograde, false);
+  assert.equal(layer.planetPositions[1].retrograde, null);
+  assert.equal(layer.houseEmphasis.bars.length, 12);
+  assert.equal(layer.houseEmphasis.bars[11].bodyCount, 0);
+  assert.deepEqual(
+    layer.balanceBars.elements.map((row) => row.value),
+    [0.5, 0.5, 0, 0],
+  );
+  assert.equal(
+    layer.balanceBars.modalities.find((row) => row.key === "fixed").value,
+    1,
+  );
+  assert.equal(layer.aspectNetwork.edges.length, 2);
+  assert.equal(layer.keyAspects[0].orbDegrees, 0);
+  assert.equal(layer.keyAspects[1].orbDegrees, null);
+  assert.equal(layer.calculationMatrix.aspectProfile.counts.trine, 1);
+  assert.equal(layer.calculationMatrix.houseMode.angular, 4);
+  const limited = project(facts, [
+    { body: "Moon", unavailable: "house" },
+    { body: "Sun", unavailable: "sign" },
+  ]);
+  assert.equal(limited.planetPositions[1].houseNumber, null);
+  assert.deepEqual(limited.houseEmphasis.bars, []);
+  assert.deepEqual(limited.balanceBars, {});
+  assert.deepEqual(limited.calculationMatrix.houseMode, {});
+  assert.equal(limited.keyAspects.length, 2);
+  assert.deepEqual(
+    project([
+      { body: "Sun", property: "house", value: 13 },
+      { body: "invalid", property: "sign", value: "Leo" },
+    ]).planetPositions,
+    [],
+  );
+  assert.deepEqual(project([]).planetPositions, []);
+  console.log("Self V3 saved graphics and uncertainty PASS");
+}

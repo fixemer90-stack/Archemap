@@ -149,6 +149,7 @@ export function useV2ReportGeneration(
 
     if (
       reportStatus === "complete" ||
+      reportStatus === "ready" ||
       reportStatus === "partial" ||
       reportStatus === "narrative_failed"
     ) {

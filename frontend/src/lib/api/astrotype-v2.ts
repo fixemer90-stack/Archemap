@@ -1,4 +1,4 @@
-import { api, apiClient, ApiError } from "@/lib/api-client";
+import { apiClient, ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 
 // A tab remembers only the pending job, never the report or its contents.
@@ -26,6 +26,8 @@ export function pendingSelfJob(profileId: string) {
 }
 
 export interface AstrotypeV2GenerationResponse {
+  previous_report_id?: string;
+  narrative_version?: string;
   contract_version: "astrotype_v2_generation_job_v1";
   status: "queued" | "already_exists" | string;
   profile_id: string;
@@ -49,6 +51,10 @@ export type AstrotypeV2GenerationStatus =
   | string;
 
 export interface AstrotypeV2GenerationStatusResponse {
+  narrative_version?: string;
+  can_retry?: boolean;
+  total_segments?: number | null;
+  ready_segments?: number | null;
   contract_version: "astrotype_v2_generation_status_v1";
   generation_id: string;
   status: AstrotypeV2GenerationStatus;
@@ -139,6 +145,15 @@ export interface AstrotypeV2ProgressResponse {
 }
 
 export interface AstrotypeV2FullReportResponse {
+  candidate_report_id?: string | null;
+  active_report_id?: string | null;
+  previous_report_id?: string | null;
+  history?: Array<{
+    report_id: string;
+    narrative_version: string;
+    created_at: string;
+  }>;
+  can_upgrade?: boolean;
   contract_version: "astrotype_v2_report_api_v1";
   profile: {
     id: string;
@@ -182,13 +197,21 @@ export function generateAstrotypeV2Report(
   profileId: string,
   force = false,
   signal?: AbortSignal,
+  upgradeRequestId?: string,
 ): Promise<AstrotypeV2GenerationResponse> {
   return apiClient<AstrotypeV2GenerationResponse>(
     "/api/v1/astrotype-v2/reports",
     {
       method: "POST",
       signal,
-      body: { profile_id: profileId, force },
+      body: upgradeRequestId
+        ? {
+            profile_id: profileId,
+            force: false,
+            upgrade: true,
+            request_id: upgradeRequestId,
+          }
+        : { profile_id: profileId, force },
     },
   );
 }
@@ -218,9 +241,11 @@ export function fetchAstrotypeV2GenerationStatus(
 
 export function fetchAstrotypeV2Progress(
   reportId: string,
+  signal?: AbortSignal,
 ): Promise<AstrotypeV2ProgressResponse> {
-  return api.get<AstrotypeV2ProgressResponse>(
+  return apiClient<AstrotypeV2ProgressResponse>(
     `/api/v1/astrotype-v2/reports/${reportId}/progress`,
+    { signal },
   );
 }
 

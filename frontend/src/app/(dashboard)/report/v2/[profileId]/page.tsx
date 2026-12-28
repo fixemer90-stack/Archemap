@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { useParams } from "next/navigation";
 
+import { SelfEditions } from "@/components/astrotype-v2/report/SelfEditions";
 import { V2ReportReader } from "@/components/astrotype-v2/report/V2ReportReader";
 import styles from "@/components/report/reader-layout.module.css";
 import {
@@ -33,21 +34,29 @@ function ReportReturnAction() {
 }
 
 function ReportReady({
-  report,
+  profileId,
+  report: source,
   isFollowingGeneration,
   refreshFailed,
   onRefresh,
   onRetry,
 }: {
+  profileId: string;
   onRefresh?: () => void;
   onRetry?: () => void;
   report: AstrotypeV2FullReportResponse;
   isFollowingGeneration: boolean;
   refreshFailed: boolean;
 }) {
+  const [selection, select] = useState<AstrotypeV2FullReportResponse>();
+  const report = selection ?? source;
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
+  const changeEdition = useCallback((next: AstrotypeV2FullReportResponse) => {
+    setPdfError(null);
+    select(next);
+  }, []);
   async function handleDownloadPdf() {
     setIsDownloadingPdf(true);
     setPdfError(null);
@@ -64,6 +73,16 @@ function ReportReady({
   const viewModel = buildV2ReportReaderViewModel(report);
   return (
     <V2ReportReader
+      key={report.report.id}
+      editions={
+        report.active_report_id && (
+          <SelfEditions
+            profileId={profileId}
+            data={report}
+            onSelect={changeEdition}
+          />
+        )
+      }
       viewModel={viewModel}
       reportStatus={report.report.status}
       reportId={report.report.id}
@@ -92,6 +111,7 @@ function ProfileReport({ profileId }: { profileId: string }) {
   if (generation.report) {
     return (
       <ReportReady
+        profileId={profileId}
         report={generation.report}
         onRefresh={generation.canRefresh ? generation.refreshStatus : undefined}
         onRetry={generation.canRetry ? generation.retry : undefined}

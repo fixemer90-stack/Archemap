@@ -1530,3 +1530,278 @@ test("e29_11_02: only complete Self publications offer PDF", async ({
   await page.reload();
   await expect(button).toBeEnabled();
 });
+
+test("e29_14_08: explicit separate edition, resume and retry without losing the publication", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const generation_id = "00000000-0000-4000-8000-000000000081";
+  const report_id = "00000000-0000-4000-8000-000000000082";
+  const writes: unknown[] = [];
+  let complete = false;
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**${api}**`, async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname;
+    if (req.method() === "POST") {
+      const body = req.postDataJSON();
+      writes.push(body);
+      if (path === api && !body.upgrade)
+        return route.fulfill({
+          json: {
+            status: "already_exists",
+            profile_id: "profile-1",
+            report_id: legacy.report.id,
+          },
+        });
+      if (path === api) {
+        await slow;
+        return route.fulfill({
+          status: 202,
+          json: {
+            profile_id: "profile-1",
+            previous_report_id: legacy.report.id,
+            narrative_version: "self_v3",
+            generation_id,
+            report_id,
+            status: "queued",
+          },
+        });
+      }
+      if (path === `${api}/${report_id}/regenerate`) {
+        complete = true;
+        return route.fulfill({
+          json: {
+            generation_id,
+            report_id,
+            retry_id: "retry",
+            narrative_version: "self_v3",
+            status: "queued",
+          },
+        });
+      }
+    }
+    if (path === `${api}/${legacy.report.id}`)
+      return route.fulfill({
+        json: {
+          ...legacy,
+          can_upgrade: true,
+          candidate_report_id: writes.length > 1 ? report_id : null,
+          active_report_id: legacy.report.id,
+        },
+      });
+    const progress = {
+      ...current.progress,
+      generation_id,
+      report_id,
+      ...(!complete
+        ? {
+            status: "partial",
+            ready_segments: 9,
+            failed_segments: 1,
+            can_retry: true,
+          }
+        : {}),
+    };
+    if (
+      path === `${api}/generations/${generation_id}` ||
+      path === `${api}/${report_id}/progress`
+    )
+      return route.fulfill({ json: progress });
+    if (path === `${api}/${report_id}`)
+      return route.fulfill({
+        json: {
+          active_report_id: report_id,
+          report: { ...current.report, id: report_id, status: progress.status },
+          progress,
+        },
+      });
+    return route.abort();
+  });
+  await page.goto("/report/v2/profile-1");
+  const old = page.getByText("Текст главы 6.");
+  await expect(old).toBeVisible();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Обновить портрет").click({ timeout: 4000 });
+  await expect(page.getByText(/отдельную редакцию/)).toBeVisible();
+  await button("Отмена").click();
+  expect(writes).toHaveLength(1);
+  await button("Обновить портрет").click();
+  await button("Создать новую редакцию").evaluate((b) => {
+    (b as HTMLElement).click();
+    (b as HTMLElement).click();
+  });
+  await expect.poll(() => writes.length).toBe(2);
+  await expect(old).toBeVisible();
+  expect(writes[1]).toEqual({
+    profile_id: "profile-1",
+    force: false,
+    upgrade: true,
+    request_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+  });
+  release();
+  await expect(page.getByText(/Готово 9 из 10/)).toBeVisible();
+  await expect(old).toBeVisible();
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await expect(old).toBeVisible();
+  await expect(page.getByText(/Готово 9 из 10/)).toBeVisible();
+  expect(
+    writes.filter((w) => (w as { upgrade?: boolean }).upgrade),
+  ).toHaveLength(1);
+  await button("Продолжить подготовку редакции").click();
+  await expect(page.getByText(sections[9].body)).toBeVisible();
+  expect(writes.at(-1)).toEqual({ scope: "failed_only", generation_id });
+  await expect(old).toHaveCount(0);
+});
+test("e29_14_09: history switches saved web and PDF identities using only GET", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const active_report_id = "00000000-0000-4000-8000-000000000091";
+  const previous_report_id = legacy.report.id;
+  const navigation = {
+    active_report_id,
+    previous_report_id,
+    history: [
+      {
+        report_id: previous_report_id,
+        narrative_version: "self_v2",
+        created_at: "2026-03-01T10:00:00Z",
+      },
+      {
+        report_id: active_report_id,
+        narrative_version: "self_v3",
+        created_at: "2026-03-02T10:00:00Z",
+      },
+    ],
+  };
+  const calls: string[] = [];
+  await page.route(`**${api}**`, (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname;
+    calls.push(`${req.method()} ${path}`);
+    if (path === api)
+      return route.fulfill({
+        json: {
+          status: "already_exists",
+          profile_id: "profile-1",
+          report_id: active_report_id,
+        },
+      });
+    if (path.endsWith("/pdf"))
+      return route.fulfill({
+        contentType: "application/pdf",
+        body: "%PDF-1.4",
+      });
+    if (path === `${api}/${previous_report_id}`)
+      return route.fulfill({
+        json: { ...legacy, ...navigation, can_upgrade: false },
+      });
+    if (path === `${api}/${active_report_id}`)
+      return route.fulfill({
+        json: {
+          ...navigation,
+          report: { ...current.report, id: active_report_id },
+          progress: { ...current.progress, report_id: active_report_id },
+        },
+      });
+    return route.abort();
+  });
+  await page.goto("/report/v2/profile-1");
+  const last = page.getByText(sections[9].body);
+  await expect(last).toBeVisible();
+  calls.length = 0;
+  await page
+    .getByText("История редакций", { exact: true })
+    .click({ timeout: 4000 });
+  await page.getByRole("button", { name: /Предыдущая редакция/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Глава 1", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Текст главы 6.")).toBeVisible();
+  await expect(last).toHaveCount(0);
+  const pdf = page.getByRole("button", { name: /Скачать PDF/ });
+  await pdf.click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toBe(`GET ${api}/${previous_report_id}/pdf`);
+  await page.getByRole("button", { name: "К текущей редакции" }).click();
+  await expect(last).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: sections[0].title, exact: true }),
+  ).toBeVisible();
+  await pdf.click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toBe(`GET ${api}/${active_report_id}/pdf`);
+  expect(calls).toEqual([
+    `GET ${api}/${previous_report_id}`,
+    `GET ${api}/${previous_report_id}/pdf`,
+    `GET ${api}/${active_report_id}`,
+    `GET ${api}/${active_report_id}/pdf`,
+  ]);
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+});
+test("e29_14_08: lost receipt keeps the old PDF and reuses consent key only after confirmation", async ({
+  page,
+}) => {
+  await mockThemeMatrixApi(page);
+  const api = "/api/v1/astrotype-v2/reports";
+  const keys: string[] = [];
+  const id = legacy.report.id;
+  await page.route(`**${api}`, (route) => {
+    const body = route.request().postDataJSON();
+    if (!body.upgrade)
+      return route.fulfill({
+        json: {
+          status: "already_exists",
+          profile_id: "profile-1",
+          report_id: id,
+        },
+      });
+    keys.push(body.request_id);
+    return keys.length === 1
+      ? route.abort()
+      : route.fulfill({
+          status: 409,
+          json: { detail: "Upgrade not available" },
+        });
+  });
+  await page.route(`**${api}/${id}`, (route) =>
+    route.fulfill({
+      json: { ...legacy, active_report_id: id, can_upgrade: true },
+    }),
+  );
+  await page.route(`**${api}/${id}/pdf`, (route) =>
+    route.fulfill({ contentType: "application/pdf", body: "%PDF-1.4" }),
+  );
+  await page.goto("/report/v2/profile-1");
+  for (const count of [0, 1]) {
+    await page.getByRole("button", { name: "Обновить портрет" }).click();
+    expect(keys).toHaveLength(count);
+    await page.getByRole("button", { name: "Создать новую редакцию" }).click();
+    await expect(
+      page.getByText(/Не удалось подтвердить статус новой редакции/),
+    ).toBeVisible();
+    await expect(page.getByText("Текст главы 6.")).toBeVisible();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: /Скачать PDF/ }).click();
+    expect((await download).suggestedFilename()).toContain(id);
+    if (!count) await page.reload();
+  }
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+});

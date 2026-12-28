@@ -21,6 +21,7 @@ import { V2NarrativeSectionCard } from "./V2NarrativeSectionCard";
 import { V2ReportHero } from "./V2ReportHero";
 
 interface V2ReportReaderProps {
+  editions?: React.ReactNode;
   viewModel: V2ReportReaderViewModel;
   reportStatus: string;
   reportId: string;
@@ -34,6 +35,7 @@ interface V2ReportReaderProps {
 }
 
 export function V2ReportReader({
+  editions,
   viewModel,
   reportStatus,
   reportId,
@@ -88,6 +90,7 @@ export function V2ReportReader({
             onDownloadPdf={onDownloadPdf}
           />
 
+          {editions}
           {pdfError && (
             <div className="rounded-2xl border border-red-300/30 bg-red-950/30 px-4 py-3 text-sm text-red-100">
               {pdfError}

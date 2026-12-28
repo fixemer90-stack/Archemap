@@ -33,7 +33,7 @@ async def test_e29_14_07_shutoff_fences_publication(sessions: Sessions, stop_at:
     class Delayed(Interrupted):
         completed = 0
 
-        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfResult) -> bool:
             if key:
                 self.completed += 1
             if self.completed == len(accepted.plan.keys) and stop_at == "last_result":

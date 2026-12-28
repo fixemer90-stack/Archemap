@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.models import BaseModel
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
 from app.modules.astrotype_v2.outline import SELF_V3, restore_self_outline
 from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
@@ -413,8 +414,10 @@ class AstrotypeV2Repository:
         """Reserve one owner allowance and enqueue atomically in the caller's transaction."""
         numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
         labels = {"prompt", "model"}
+        if policy.get("prompt") == five.PROMPT and "editor" not in policy:
+            raise ValueError("invalid_policy")
         if "editor" in policy:
-            if policy["editor"] != "self_edit_v1" or policy.get("prompt") not in PORTRAIT_PROMPTS:
+            if policy["editor"] != "self_edit_v1" or policy.get("prompt") not in (*PORTRAIT_PROMPTS, five.PROMPT):
                 raise ValueError("invalid_policy")
             labels.add("editor")
         policy = dict(policy)
@@ -806,4 +809,4 @@ class AstrotypeV2Repository:
             or (edition.plan_version, edition.plan) != (plan.version, plan.keys)
         ):
             raise ValueError("self_synthesis_mismatch")
-        return AcceptedSelf(packet, accepted.synthesis_json, plan, accepted.revised)
+        return accepted

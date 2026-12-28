@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,14 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
-from app.modules.astrotype_v2.models import SelfChapterV3, SelfSnapshotV3, SelfSynthesisV3
+from app.modules.astrotype_v2.models import SelfChapterV3, SelfResearchV1, SelfSnapshotV3, SelfSynthesisV3
 from app.modules.astrotype_v2.models import SelfEditionV3 as Edition
 from app.modules.astrotype_v2.models import SelfJobV3 as Job
 from app.modules.astrotype_v2.outline import accepts_self_core
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
-from app.modules.astrotype_v2.segment_inputs import self_packet
+from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_packet
 from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.astrotype_v2.self_prompts_v3 import PORTRAIT_PROMPTS
 from app.modules.astrotype_v2.self_publication import publication_pin
@@ -93,6 +95,7 @@ async def _owned(db: AsyncSession, ed: Edition, key: str, token: UUID) -> Attemp
 
 
 _JOB_PROMPTS = (
+    five.PROMPT,
     "self_chapter_v3_free",
     "self_chapter_v3_explicit",
     "self_chapter_v3_depth",
@@ -104,7 +107,7 @@ _JOB_PROMPTS = (
 
 async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.SelfRequest:
     repo = AstrotypeV2Repository(db)
-    if key:
+    if key and key != "research":
         accepted = await repo.load_self_synthesis(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
         if not accepted:
             raise ValueError("missing_synthesis")
@@ -112,7 +115,14 @@ async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.Self
     source = await repo.load_self_edition(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
     if not source:
         raise ValueError("missing_self_edition")
-    first = (await _history(db, ed.id))[0]
+    research = None
+    if job.policy["prompt"] == five.PROMPT and not key:
+        research = await db.scalar(
+            select(SelfResearchV1).filter_by(edition_id=ed.id, user_id=ed.user_id, profile_id=ed.profile_id)
+        )
+        if not research:
+            raise ValueError("missing_research")
+    first = next(a for a in await _history(db, ed.id) if a.chapter_key == key)
     packet = self_packet(
         source.snapshot_id,
         source.facts,
@@ -120,7 +130,7 @@ async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.Self
         scope=(first.usage or {})["scope"],
         proof_snapshot=source.chart,
     )
-    return ll.SelfRequest(packet, None, job.policy["prompt"])
+    return ll.SelfRequest(packet, key or None, job.policy["prompt"], research=research.portrait if research else None)
 
 
 def _recover(job: Job, history: list[Attempt], now: datetime) -> None:
@@ -178,7 +188,10 @@ def _record_failure_limits(job: Job, history: list[Attempt], row: Attempt, now: 
 def _reserved(ed: Edition, job: Job, history: list[Attempt], key: str) -> bool:
     """Leave one call per unstarted chapter, including any claims awaiting intent."""
     sent = [a.chapter_key for a in history if a.intent_at is not None]
-    return bool(key and key in sent and job.policy["calls"] - len(sent) <= len(set(ed.plan) - set(sent)))
+    remaining = len(set(five.tasks(job.policy["prompt"], ed.plan)) - set(sent))
+    if job.policy["prompt"] == five.PROMPT:
+        remaining += 1 + int("" not in sent)
+    return bool(key and key in sent and job.policy["calls"] - len(sent) <= remaining)
 
 
 def _due(now: datetime, header: str | None, previous: int) -> datetime:
@@ -253,7 +266,13 @@ def _rearm(
     occupied = len(running) + sum(a.status == "unknown" for a in latest.values())
     if occupied < job.policy["parallel"]:
         synthesis = latest.get("")
-        keys = ed.plan if synthesis and synthesis.status == "succeeded" else [""]
+        study = latest.get("research")
+        waiting = job.policy["prompt"] == five.PROMPT and not (study and study.status == "succeeded")
+        keys = (
+            five.tasks(job.policy["prompt"], ed.plan)
+            if synthesis and synthesis.status == "succeeded"
+            else ("research" if waiting else "",)
+        )
         for key in keys:
             previous = latest.get(key)
             if previous is None:
@@ -262,7 +281,7 @@ def _rearm(
                 # spend the remaining reserve. A new claim already arms its
                 # lease; a result freeing a slot must wake work independently
                 # of any other consumer still holding a lease.
-                if (not key or claiming) and None not in delays and key not in delays:
+                if ((not key and not study) or claiming) and None not in delays and key not in delays:
                     continue
                 due = now
             else:
@@ -346,8 +365,8 @@ async def resumable_chapters(
     latest = {a.chapter_key: a for a in history if a.status != "cancelled"}
     halted = []
     runnable = []
-    for key in ed.plan:
-        if key not in missing:
+    for key in five.tasks(job.policy["prompt"], ed.plan):
+        if key not in five.tasks(job.policy["prompt"], missing):
             continue
         spent = exhaustion(history, key, calls=job.policy["calls"], attempts=job.policy["attempts"])
         if not spent:
@@ -396,12 +415,20 @@ class Jobs:
     ) -> UUID | None:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
-            if not settings.self_v3_write_enabled or not ed or (key and key not in ed.plan):
-                return None
-            if bool(key) != bool(await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))):
+            if not settings.self_v3_write_enabled or not ed:
                 return None
             history = await _history(db, eid)
             job = await _job(db, eid)
+            planned = await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))
+            if planned:
+                if key not in five.tasks(job.policy["prompt"], ed.plan):
+                    return None
+            elif job.policy["prompt"] == five.PROMPT:
+                studied = await db.scalar(select(SelfResearchV1.id).filter_by(edition_id=eid))
+                if key != ("" if studied else "research"):
+                    return None
+            elif key:
+                return None
             _recover(job, history, await _now(db))
             if awaiting_clearance(history):
                 return None
@@ -435,13 +462,13 @@ class Jobs:
                 return None
             if sum(a.status in ("running", "unknown") for a in history) >= job.policy["parallel"]:
                 return None
-            if not key:
+            if key in ("", "research"):
                 facts = await db.scalar(select(SelfSnapshotV3.facts).where(SelfSnapshotV3.id == ed.snapshot_id))
                 if not facts or not accepts_self_core(facts):
                     job.stop_reason = "birth_time_insufficient_core"
                     return None
             token = uuid4()
-            usage = {} if key else {"scope": secrets.token_hex(8)}
+            usage = {} if key not in ("", "research") else {"scope": secrets.token_hex(8)}
             if retry_after:
                 usage["predecessor"] = str(retry_after)
             claim = Attempt(
@@ -580,7 +607,7 @@ class Jobs:
             self._drafts[eid, key, token] = repair.draft
         return True
 
-    async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+    async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfResult) -> bool:
         async with self.factory.begin() as db:
             ed = await _lock(db, eid)
             if not ed:
@@ -592,8 +619,31 @@ class Jobs:
             row.status = "succeeded"
             await db.flush()
             job = await _job(db, eid)
-            if isinstance(result, ll.AcceptedSelf):
-                if key or result.packet != (await _request(db, ed, key, job)).source:
+            if isinstance(result, five.Research):
+                if key != "research" or job.policy["prompt"] != five.PROMPT:
+                    raise ValueError("wrong_research_stage")
+                packet = (await _request(db, ed, key, job)).source
+                if not isinstance(packet, SelfPacket):
+                    raise ValueError("wrong_self_source")
+                db.add(
+                    SelfResearchV1(
+                        user_id=ed.user_id,
+                        profile_id=ed.profile_id,
+                        edition_id=eid,
+                        attempt_id=row.id,
+                        stage="chapter",
+                        chapter_key=key,
+                        scope=packet.scope,
+                        portrait=five.private(result.portrait, packet),
+                    )
+                )
+            elif isinstance(result, ll.AcceptedSelf):
+                request = await _request(db, ed, key, job)
+                if (
+                    key
+                    or result.packet != request.source
+                    or (result.five and json.loads(result.synthesis_json)["portrait"] != request.research)
+                ):
                     raise ValueError("wrong_self_source")
                 await AstrotypeV2Repository(db).save_self_synthesis(
                     user_id=ed.user_id, profile_id=ed.profile_id, edition_id=eid, attempt_id=row.id, accepted=result
@@ -601,6 +651,11 @@ class Jobs:
             else:
                 if not key or result.key != key:
                     raise ValueError("wrong_self_chapter")
+                if job.policy["prompt"] == five.PROMPT:
+                    source = (await _request(db, ed, key, job)).source
+                    if not isinstance(source, ll.AcceptedSelf):
+                        raise ValueError("wrong_self_source")
+                    five.Pair.model_validate_json(result.body).checked(key, source.packet)
                 db.add(
                     SelfChapterV3(
                         user_id=ed.user_id,
@@ -629,7 +684,8 @@ class Jobs:
                 # Preserve the final in-flight result without reviving its rejected switch.
                 and job.stop_reason != "publication_rejected"
                 and "publication" in job.policy
-                and set(ed.plan) <= {a.chapter_key for a in history if a.status == "succeeded"}
+                and set(five.tasks(job.policy["prompt"], ed.plan))
+                <= {a.chapter_key for a in history if a.status == "succeeded"}
             ):
                 enabled = settings.self_v3_write_enabled and await self_mode(db) in {"legacy", "v3_only"}
                 job.stop_reason = "publication_pending" if enabled else "publication_rejected"
@@ -671,7 +727,13 @@ class Jobs:
             )
             done = set(await db.scalars(select(SelfChapterV3.chapter_key).where(SelfChapterV3.edition_id == eid)))
             frozen = {a.chapter_key for a in history if a.status in ("running", "unknown", "pending")}
-            keys = accepted.plan.keys if accepted else ("",)
+            keys = five.tasks(policy["prompt"], accepted.plan.keys) if accepted else ("",)
+            if (
+                not accepted
+                and policy["prompt"] == five.PROMPT
+                and not await db.scalar(select(SelfResearchV1.id).filter_by(edition_id=eid))
+            ):
+                keys = ("research",)
             now = await _now(db)
             eligible = [k for k in keys if k not in done and k not in frozen and not _blocked(job, history, k, now)]
             delayed = await _deferred(db, job)

@@ -10,6 +10,7 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.outline import SelfIdea, SelfOutline, plan_self
 from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_chapter
 from app.modules.astrotype_v2.segment_validation import (
@@ -71,9 +72,12 @@ class AcceptedSelf:
     synthesis_json: str
     plan: SelfOutline
     revised: bool = False
+    five: bool = False
 
 
 def accept_self(packet: SelfPacket, raw: object, *, prompt: str = "self_chapter_v3_output") -> AcceptedSelf:
+    if prompt == five.PROMPT:
+        return five.accept(packet, raw)
     if prompt in PORTRAIT_PROMPTS:
         from app.modules.astrotype_v2.self_portrait import accept_portrait
 
@@ -128,6 +132,9 @@ class SelfChapter(_SelfResponse):
     body: str = Field(min_length=1)
 
 
+SelfResult = AcceptedSelf | SelfChapter | five.Research
+
+
 @dataclass(frozen=True, slots=True)
 class ChapterRepair:
     code: str
@@ -148,15 +155,28 @@ class SelfRequest:
         "self_chapter_v3_output",
         "self_chapter_v3_portrait",
         "self_chapter_v3_portrait2",
+        "self_chapter_v3_five",
     ] = "self_chapter_v3_output"
 
     repair: ChapterRepair | None = None
+    research: str | None = None
 
     @property
     def input_bytes(self) -> int:
         return _input_bytes(self.messages())
 
     def messages(self) -> list[dict[str, str]]:
+        if self.chapter_prompt == five.PROMPT:
+            if isinstance(self.source, SelfPacket):
+                data = five.context(self.source)
+                if self.key == "research" and self.research is None:
+                    return five.messages("synthesis", data)
+                if self.key is None and self.research:
+                    data["portrait"] = self.research
+                    return five.messages("plan", data)
+            elif self.key in five.PARTS and self.key:
+                return five.messages(self.key, five.study_context(self.source))
+            raise ValueError("invalid_five_stage")
         revised = self.chapter_prompt == "self_chapter_v3_portrait2"
         if isinstance(self.source, SelfPacket) and self.key is None:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
@@ -241,7 +261,7 @@ async def send_self(
     limit_bytes: int,
     record: Callable[[CapacityFailure], None],
     rejected: Callable[[ChapterRepair], None] | None = None,
-) -> AcceptedSelf | SelfChapter:
+) -> SelfResult:
     """The caller sets the input budget after reserving output and provider overhead."""
     messages = request.messages()
     size = _input_bytes(messages)
@@ -249,6 +269,24 @@ async def send_self(
         failure = CapacityFailure(size, limit_bytes)
         record(failure)
         raise ValueError(failure.reason)
+    if request.chapter_prompt == five.PROMPT:
+        if isinstance(request.source, SelfPacket):
+            if request.key == "research":
+                research = await provider.send_messages(
+                    messages=messages, schema=five.Research, decode=lambda r: five.decode(r, five.Research)
+                )
+                five.private(research.portrait, request.source)
+                return research
+            plan = await provider.send_messages(
+                messages=messages, schema=five.Plan, decode=lambda r: five.decode(r, five.Plan)
+            )
+            return five.accept(request.source, {"portrait": request.research, **plan.model_dump()})
+        part = request.key or ""
+        pair = await provider.send_messages(
+            messages=messages, schema=five.Pair, decode=lambda r: five.decode(r, five.Pair)
+        )
+        pair.checked(part, request.source.packet)
+        return SelfChapter(version="self_chapter_v3", key=part, body=pair.model_dump_json())
     if isinstance(request.source, SelfPacket):
         if request.chapter_prompt in PORTRAIT_PROMPTS:
             from app.modules.astrotype_v2.self_portrait import Portrait

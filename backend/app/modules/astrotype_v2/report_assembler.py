@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.schemas import NatalReportSectionV2, NatalReportV2, ReportSegmentOutputV2
@@ -483,7 +484,7 @@ def validate_self_chapters(
         or not all(isinstance(job.policy.get(k), str) and job.policy[k].strip() for k in ("prompt", "model"))
     ):
         raise ValueError("self_plan_mismatch")
-    expected = Counter(plan.keys)
+    expected = Counter(five.tasks(job.policy["prompt"], plan.keys))
     actual = Counter(
         row.chapter_key if isinstance(row.chapter_key, str) and row.chapter_key in expected else "unknown"
         for row in chapters
@@ -540,7 +541,7 @@ def assemble_self_v3(
 ) -> dict[str, list[dict[str, str]]]:
     """Return only the public narrative payload, in frozen outline order."""
     validate_self_chapters(edition, job, accepted, chapters)
-    bodies = {row.chapter_key: row.body for row in chapters}
+    bodies = five.expand(job.policy["prompt"], {row.chapter_key: row.body for row in chapters})
     check_manuscript(accepted, bodies)
     return {
         "sections": [

@@ -346,7 +346,7 @@ async def test_e29_08_12_restart_after_last_success(factory: Factory, calls: int
     eid, accepted = await seed(factory, calls=calls, parallel=1)
 
     class Interrupted(Jobs):
-        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfResult) -> bool:
             ok = await super().finish(eid, key, token, result)
             if key == ("core" if calls == 2 else ""):
                 # Stop this pass before another claim can repair the reason.

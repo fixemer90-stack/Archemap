@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.llm_segments import _input_bytes
 from app.modules.astrotype_v2.self_cutover import self_mode
@@ -140,6 +141,8 @@ async def settle(
             row.status, row.reason, job.stop_reason = "unknown", "outcome_unknown", "editing_unknown"
         elif decision is None:
             row.status, row.reason, job.stop_reason = "failed", reason, "editing_failed"
+            if source.accepted.five and reason == "invalid_edit":
+                job.stop_reason = "publication_pending"
         elif decision.digest != source.digest or source.apply(decision.patch, decision.digest) != dict(decision.bodies):
             row.status, row.reason, job.stop_reason = "rejected", "source_changed", "publication_rejected"
         else:
@@ -172,10 +175,26 @@ async def accepted_bodies(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV
     from app.modules.astrotype_v2.self_editor import Edit
 
     scope = dict(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
-    row = await db.scalar(select(m.SelfEditV1).filter_by(**scope, status="accepted").with_for_update(read=True))
-    if not row or row.snapshot_id != ed.snapshot_id or row.version != job.policy["editor"] or not row.bodies:
+    row = await db.scalar(select(m.SelfEditV1).filter_by(**scope))
+    if not row or row.snapshot_id != ed.snapshot_id or row.version != job.policy["editor"]:
         raise ValueError("missing_editorial_decision")
     source = await load_manuscript(db, **scope)
-    if source.apply(Edit.model_validate(row.patch), row.digest) != row.bodies:
+    if (
+        job.policy["prompt"] == five.PROMPT
+        and source.accepted.five
+        and row.status == "failed"
+        and row.reason == "invalid_edit"
+        and row.digest == source.digest
+        and row.intent_at
+        and row.finished_at
+        and row.patch is None
+        and row.bodies is None
+    ):
+        return dict(source.bodies)
+    if (
+        row.status != "accepted"
+        or not row.bodies
+        or source.apply(Edit.model_validate(row.patch), row.digest) != row.bodies
+    ):
         raise ValueError("invalid_editorial_decision")
     return row.bodies

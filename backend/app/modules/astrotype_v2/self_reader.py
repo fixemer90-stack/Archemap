@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.outline import SelfOutline, restore_self_outline
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.astrotype_v2.segment_validation import check_self_prose
@@ -59,7 +60,9 @@ class Reading:
             and now < self.job.deadline
             and occupied < policy["parallel"]
         ):
-            for key in self.missing if self.plan else [""]:
+            study = latest.get("research")
+            waiting = policy["prompt"] == five.PROMPT and not (study and study.status == "succeeded")
+            for key in five.tasks(policy["prompt"], self.missing) if self.plan else ("research" if waiting else "",):
                 if exhaustion(self.history, key, calls=policy["calls"], attempts=policy["attempts"]):
                     continue
                 last = latest.get(key)
@@ -92,11 +95,11 @@ async def read_state(db: AsyncSession, user_id: UUID, eid: UUID) -> Reading:
         prompt=job.policy["prompt"],
         model=job.policy["model"],
     )
-    ready = set()
+    ready: set[str] = set()
     for key, origin in await db.execute(select(chapter.chapter_key, chapter.provenance).filter_by(**scope)):
-        if not plan or key not in plan.keys or origin != provenance:
+        if not plan or key not in five.tasks(job.policy["prompt"], plan.keys) or origin != provenance:
             raise ValueError("invalid_chapter")
-        ready.add(key)
+        ready.update(five.keys(key) if job.policy["prompt"] == five.PROMPT else (key,))
     publication = await db.scalar(select(m.SelfPublicationV3.id).filter_by(**scope))
     if publication and (not plan or ready != set(plan.keys)):
         raise ValueError("invalid_publication")
@@ -133,18 +136,11 @@ async def _detail(db: AsyncSession, state: Reading, progress: dict[str, Any]) ->
     missing = []
     if state.plan and (state.published or (progress["status"] == "partial" and await _first(db, ed))):
         chapters = await db.scalars(select(m.SelfChapterV3).filter_by(edition_id=ed.id))
-        bodies = {c.chapter_key: c.body for c in chapters}
+        bodies = five.expand(state.job.policy["prompt"], {c.chapter_key: c.body for c in chapters})
         if state.published and state.job.policy.get("editor") == "self_edit_v1":
-            chosen = await db.scalar(
-                select(m.SelfEditV1.bodies).filter_by(
-                    edition_id=ed.id,
-                    user_id=ed.user_id,
-                    profile_id=ed.profile_id,
-                    snapshot_id=ed.snapshot_id,
-                    version="self_edit_v1",
-                    status="accepted",
-                )
-            )
+            from app.modules.astrotype_v2.self_edit_stage import accepted_bodies
+
+            chosen = await accepted_bodies(db, ed, state.job)
             if not chosen or chosen.keys() != bodies.keys():
                 raise ValueError("invalid_editorial_decision")
             bodies = chosen

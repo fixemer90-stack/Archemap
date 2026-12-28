@@ -146,7 +146,7 @@ async def test_e29_13_04_shutoff_fences_publication(
     class Delayed(Interrupted):
         completed = 0
 
-        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfChapter | ll.AcceptedSelf) -> bool:
+        async def finish(self, eid: UUID, key: str, token: UUID, result: ll.SelfResult) -> bool:
             if key:
                 self.completed += 1
             if self.completed == len(accepted.plan.keys) and stop_at == "last_result":

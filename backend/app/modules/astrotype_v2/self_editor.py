@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.report_assembler import check_manuscript, load_self_original
 from app.modules.astrotype_v2.self_portrait import portrait_context
@@ -104,11 +105,13 @@ def _decode(response: object) -> Edit:
 def editor_messages(source: Manuscript) -> list[dict[str, str]]:
     if Manuscript.freeze(source.edition_id, source.accepted, dict(source.bodies)) != source:
         raise ValueError("stale_manuscript")
-    data = portrait_context(source.accepted)
+    data = five.study_context(source.accepted) if source.accepted.five else portrait_context(source.accepted)
     data["chapters"] = [
         dict(key=k, title=row.topic.title, body=b)
         for (k, b), row in zip(source.bodies, source.accepted.plan.chapters, strict=True)
     ]
+    if source.accepted.five:
+        return five.messages("edit", data)
     prompt = portrait_format(EDITOR_V2, data["facts"]) if source.accepted.revised else EDITOR_V1
     return [
         {"role": "system", "content": prompt},
@@ -135,5 +138,8 @@ async def review(provider: DeepSeekProvider, source: Manuscript, *, limit_bytes:
 
 async def load_manuscript(db: AsyncSession, *, user_id: UUID, profile_id: UUID, edition_id: UUID) -> Manuscript:
     accepted, original = await load_self_original(db, user_id=user_id, profile_id=profile_id, edition_id=edition_id)
-    portrait_context(accepted)
+    if accepted.five:
+        five.study_context(accepted)
+    else:
+        portrait_context(accepted)
     return Manuscript.freeze(edition_id, accepted, {row["key"]: row["body"] for row in original["sections"]})

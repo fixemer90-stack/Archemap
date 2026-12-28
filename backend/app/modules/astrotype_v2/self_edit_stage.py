@@ -175,7 +175,7 @@ async def accepted_bodies(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV
     from app.modules.astrotype_v2.self_editor import Edit
 
     scope = dict(user_id=ed.user_id, profile_id=ed.profile_id, edition_id=ed.id)
-    row = await db.scalar(select(m.SelfEditV1).filter_by(**scope))
+    row = await db.scalar(select(m.SelfEditV1).filter_by(**scope).with_for_update(read=True))
     if not row or row.snapshot_id != ed.snapshot_id or row.version != job.policy["editor"]:
         raise ValueError("missing_editorial_decision")
     source = await load_manuscript(db, **scope)

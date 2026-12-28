@@ -24,7 +24,9 @@ from workers.tasks.self_jobs import run_self_job
 
 
 @pytest.mark.parametrize("fallback", [True, False])
-async def test_five(sessions: Sessions, fallback: bool, client: httpx.AsyncClient) -> None:
+async def test_five(
+    sessions: Sessions, fallback: bool, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source, _, _ = await setup(sessions)
     async with sessions.begin() as db:
         eid = await AstrotypeV2Repository(db).admit_self_job(
@@ -113,6 +115,12 @@ async def test_five(sessions: Sessions, fallback: bool, client: httpx.AsyncClien
         assert payload["sections"][5]["body"] == ("Original action" if fallback else "Edited action")
         row = await db.scalar(select(m.SelfEditV1).filter_by(edition_id=eid))
         assert row and row.status == ("failed" if fallback else "accepted")
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        "app.modules.astrotype_v2.self_editor.Manuscript.apply",
+        Mock(side_effect=AssertionError("replayed editor during GET")),
+    )
     detail = await client.get(f"{BASE}/{eid}")
     assert detail.status_code == 200 and detail.json()["report"]["narrative_payload"] == payload
     pdf = await client.get(f"{BASE}/{eid}/pdf")
@@ -122,7 +130,7 @@ async def test_five(sessions: Sessions, fallback: bool, client: httpx.AsyncClien
     assert "Private study" not in text
 
 
-@pytest.mark.parametrize("case", ["order", "refine", "partial", "unknown"])
+@pytest.mark.parametrize("case", ["order", "refine", "partial", "unknown", "reserved"])
 async def test_five_admission(
     sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -134,6 +142,8 @@ async def test_five_admission(
     from tests.integration.test_e29_s14 import activate, profile
 
     monkeypatch.setenv("SELF_V3_FIVE_ENABLED", "true")
+    if case == "reserved":
+        monkeypatch.setenv("SELF_V3_CALLS", "8")
     monkeypatch.setattr(settings, "LLM_MODEL", "mock")
     monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", True)
     monkeypatch.setattr("celery.app.task.Task.apply_async", Mock(side_effect=AssertionError))
@@ -163,7 +173,7 @@ async def test_five_admission(
         if key:
             calls.append(key)
             sections = {k: "Original " + k for k in data["book"][key]["sections"]}
-            if key == "part5" and case == "partial":
+            if key == "part5" and case in ("partial", "reserved"):
                 sections.pop("potential")
             answer = {"sections": sections}
         elif "chapters" in data:
@@ -187,8 +197,9 @@ async def test_five_admission(
             await run_self_job(eid, Jobs(sessions), provider())
     assert calls[:2] == ["study", "plan"]
     detail = (await client.get(f"{BASE}/{eid}")).json()
-    if case == "partial":
-        assert len(calls) == 9 and calls.count("part5") == 3 and "editor" not in calls
+    if case in ("partial", "reserved"):
+        attempts = 1 if case == "reserved" else 3
+        assert len(calls) == 6 + attempts and calls.count("part5") == attempts and "editor" not in calls
         assert detail["progress"]["status"] == "partial" and detail["progress"]["ready_segments"] == 8
         assert [x["key"] for x in detail["report"]["missing_sections"]] == ["blindspots", "potential"]
         assert len(detail["report"]["narrative_payload"]["sections"]) == 8

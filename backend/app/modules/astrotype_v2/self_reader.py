@@ -17,7 +17,7 @@ from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.outline import SelfOutline, restore_self_outline
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.astrotype_v2.segment_validation import check_self_prose
-from app.modules.astrotype_v2.self_jobs import awaiting_clearance, exhaustion, resumable_chapters
+from app.modules.astrotype_v2.self_jobs import _reserved, awaiting_clearance, exhaustion, resumable_chapters
 
 
 @dataclass(frozen=True)
@@ -64,6 +64,8 @@ class Reading:
             waiting = policy["prompt"] == five.PROMPT and not (study and study.status == "succeeded")
             for key in five.tasks(policy["prompt"], self.missing) if self.plan else ("research" if waiting else "",):
                 if exhaustion(self.history, key, calls=policy["calls"], attempts=policy["attempts"]):
+                    continue
+                if policy["prompt"] == five.PROMPT and _reserved(self.edition, self.job, self.history, key):
                     continue
                 last = latest.get(key)
                 if last is None or (last.status == "running" and last.intent_at is None):
@@ -138,9 +140,29 @@ async def _detail(db: AsyncSession, state: Reading, progress: dict[str, Any]) ->
         chapters = await db.scalars(select(m.SelfChapterV3).filter_by(edition_id=ed.id))
         bodies = five.expand(state.job.policy["prompt"], {c.chapter_key: c.body for c in chapters})
         if state.published and state.job.policy.get("editor") == "self_edit_v1":
-            from app.modules.astrotype_v2.self_edit_stage import accepted_bodies
-
-            chosen = await accepted_bodies(db, ed, state.job)
+            # Read the saved decision, never run the editor or reapply a patch on GET.
+            decision = await db.scalar(
+                select(m.SelfEditV1).filter_by(
+                    edition_id=ed.id,
+                    user_id=ed.user_id,
+                    profile_id=ed.profile_id,
+                    snapshot_id=ed.snapshot_id,
+                    version="self_edit_v1",
+                )
+            )
+            if not decision:
+                raise ValueError("missing_editorial_decision")
+            chosen = decision.bodies if decision.status == "accepted" else None
+            if (
+                state.job.policy["prompt"] == five.PROMPT
+                and decision.status == "failed"
+                and decision.reason == "invalid_edit"
+                and decision.intent_at
+                and decision.finished_at
+                and decision.patch is None
+                and decision.bodies is None
+            ):
+                chosen = bodies
             if not chosen or chosen.keys() != bodies.keys():
                 raise ValueError("invalid_editorial_decision")
             bodies = chosen

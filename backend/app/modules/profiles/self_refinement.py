@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.core.exceptions import AuthorizationError, ConflictError, ValidationError
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.models import SelfActiveV3, SelfEditionV3, SelfJobV3, SelfSnapshotV3
@@ -65,16 +64,7 @@ async def admit_refinement(db: AsyncSession, profile: PersonProfile) -> UUID:
             request_id=uuid4(),
             quota=None,
             predecessor=previous,
-            policy=dict(
-                seconds=limits.self_v3_deadline_seconds,
-                calls=limits.self_v3_calls,
-                parallel=limits.self_v3_parallel,
-                lease=settings.LLM_TIMEOUT_SECONDS + 60,
-                prompt="self_chapter_v3_output",
-                model=settings.LLM_MODEL,
-                input_bytes=limits.self_v3_input_bytes,
-                attempts=3,
-            ),
+            policy=limits.policy(),
         )
     except ValueError:
         raise ConflictError("Self generation unavailable", code="birth_data_refinement_disabled") from None

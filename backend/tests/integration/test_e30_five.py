@@ -120,3 +120,86 @@ async def test_five(sessions: Sessions, fallback: bool, client: httpx.AsyncClien
     text = " ".join(pages(pdf.content))
     assert all(section["body"] in text for section in payload["sections"])
     assert "Private study" not in text
+
+
+@pytest.mark.parametrize("case", ["order", "refine", "partial", "unknown"])
+async def test_five_admission(
+    sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from unittest.mock import Mock
+
+    from app.config import settings
+    from tests.integration.test_e29_refinement import BODY
+    from tests.integration.test_e29_s04 import legacy
+    from tests.integration.test_e29_s14 import activate, profile
+
+    monkeypatch.setenv("SELF_V3_FIVE_ENABLED", "true")
+    monkeypatch.setattr(settings, "LLM_MODEL", "mock")
+    monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", True)
+    monkeypatch.setattr("celery.app.task.Task.apply_async", Mock(side_effect=AssertionError))
+    uid, pid = await profile(client, sessions)
+    path = f"/api/v1/profiles/{pid}/birth-data-refinements"
+    if case == "refine":
+        async with sessions.begin() as db:
+            await legacy(db, (uid, pid), True)
+    await activate(sessions)
+    if case == "refine":
+        resp = await client.post(path, json=BODY, headers={"Idempotency-Key": str(uuid4())})
+    else:
+        resp = await client.post(BASE, json={"profile_id": str(pid), "request_id": str(uuid4())})
+    assert resp.status_code == 202
+    async with sessions() as db:
+        job = (await db.scalars(select(m.SelfJobV3))).one()
+        assert job.policy["prompt"] == "self_chapter_v3_five" and job.policy["editor"] == "self_edit_v1"
+        eid = job.edition_id
+        assert job.policy["parallel"] == 5
+    monkeypatch.delenv("SELF_V3_FIVE_ENABLED")
+    calls = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        data = json.loads(json.loads(request.content)["messages"][1]["content"])
+        key = data.get("part")
+        answer: dict[str, object]
+        if key:
+            calls.append(key)
+            sections = {k: "Original " + k for k in data["book"][key]["sections"]}
+            if key == "part5" and case == "partial":
+                sections.pop("potential")
+            answer = {"sections": sections}
+        elif "chapters" in data:
+            calls.append("editor")
+            if case == "unknown":
+                raise httpx.ReadTimeout("synthetic")
+            answer = {"version": "self_edit_v1", "changes": []}
+        elif "portrait" in data:
+            calls.append("plan")
+            answer = {"chapter_plan": {p: "Plan: " + p for p in data["book"]}}
+        else:
+            calls.append("study")
+            answer = {"portrait": "private"}
+        return httpx.Response(
+            200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}]}
+        )
+
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.post(URL).mock(side_effect=respond)
+        for _ in range(2):
+            await run_self_job(eid, Jobs(sessions), provider())
+    assert calls[:2] == ["study", "plan"]
+    detail = (await client.get(f"{BASE}/{eid}")).json()
+    if case == "partial":
+        assert len(calls) == 9 and calls.count("part5") == 3 and "editor" not in calls
+        assert detail["progress"]["status"] == "partial" and detail["progress"]["ready_segments"] == 8
+        assert [x["key"] for x in detail["report"]["missing_sections"]] == ["blindspots", "potential"]
+        assert len(detail["report"]["narrative_payload"]["sections"]) == 8
+        return
+    assert len(calls) == 8 and calls[-1] == "editor"
+    if case == "unknown":
+        async with sessions() as db:
+            assert await db.scalar(select(m.SelfEditV1.status)) == "unknown"
+            assert not await db.scalar(select(m.SelfPublicationV3.id))
+        return
+    assert detail["progress"]["status"] == "complete" and len(detail["report"]["narrative_payload"]["sections"]) == 10
+    if case == "refine":
+        result = (await client.get(path + "/" + resp.json()["revision_id"])).json()
+        assert result["status"] == "ready" and result["report_id"] == str(eid)

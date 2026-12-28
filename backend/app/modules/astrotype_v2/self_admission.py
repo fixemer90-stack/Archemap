@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 
 from app.config import settings
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.api_runtime import self_receipt
 from app.modules.astrotype_v2.outline import accepts_self_core
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
@@ -25,6 +26,26 @@ class SelfLimits(BaseSettings):
     self_v3_calls: int = 30
     self_v3_parallel: int = 2
     self_v3_input_bytes: int = 100000
+    self_v3_five_enabled: bool = False
+
+    def policy(self) -> dict[str, Any]:
+        # Resolve defaults only at admission. Workers always consult the saved edition.
+        enabled = self.self_v3_five_enabled
+        parallel = 5 if enabled and "self_v3_parallel" not in self.model_fields_set else self.self_v3_parallel
+        limit = 160000 if enabled and "self_v3_input_bytes" not in self.model_fields_set else self.self_v3_input_bytes
+        policy: dict[str, Any] = dict(
+            seconds=self.self_v3_deadline_seconds,
+            calls=self.self_v3_calls,
+            parallel=parallel,
+            lease=settings.LLM_TIMEOUT_SECONDS + 60,
+            prompt=five.PROMPT if enabled else "self_chapter_v3_output",
+            model=settings.LLM_MODEL,
+            input_bytes=limit,
+            attempts=3,
+        )
+        if enabled:
+            policy["editor"] = "self_edit_v1"
+        return policy
 
 
 def _calculate(profile: PersonProfile) -> m.SelfSnapshotV3:
@@ -175,16 +196,7 @@ async def open_self(
             profile_id=pid,
             snapshot_id=source.id,
             request_id=request_id or uuid4(),
-            policy=dict(
-                seconds=limits.self_v3_deadline_seconds,
-                calls=limits.self_v3_calls,
-                parallel=limits.self_v3_parallel,
-                lease=settings.LLM_TIMEOUT_SECONDS + 60,
-                prompt="self_chapter_v3_output",
-                model=settings.LLM_MODEL,
-                input_bytes=limits.self_v3_input_bytes,
-                attempts=3,
-            ),
+            policy=limits.policy(),
             quota=None,
             predecessor=existing,
         )

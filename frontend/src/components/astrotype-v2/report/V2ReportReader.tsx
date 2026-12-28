@@ -227,6 +227,7 @@ export function V2ReportReader({
                 {viewModel.selfCalculation ? (
                   <SelfCalculation
                     key={reportId}
+                    layer={viewModel.calculationLayer}
                     rows={viewModel.selfCalculation}
                     waiting={pending}
                     first={viewModel.sections[0]?.id}
@@ -245,6 +246,7 @@ export function V2ReportReader({
 }
 
 interface CalculationProps {
+  layer: V2ReportReaderViewModel["calculationLayer"];
   first?: string;
   place?: Place;
   rows: NonNullable<V2ReportReaderViewModel["selfCalculation"]>;
@@ -279,31 +281,31 @@ class SelfCalculation extends Component<CalculationProps> {
   }
   render() {
     return (
-      <section
-        ref={this.anchor}
-        id="self-calculation"
-        tabIndex={-1}
-        data-v2-reader-block="calculation_layer"
-        className={`${styles.anchor} rounded-[22px] border border-border-default bg-surface p-[var(--reader-card-padding)] text-text-primary`}
+      <V2CalculationLayer
+        layer={this.props.layer}
+        fromFacts
+        anchorRef={this.anchor}
       >
-        <h2 className="text-[21px] font-semibold md:text-[28px]">
-          Карта и ключевые показатели
-        </h2>
-        <dl className="mt-4 divide-y divide-border-default">
-          {this.props.rows.map(({ label, detail }) => (
-            <div
-              key={`${label}:${detail}`}
-              className="grid gap-2 py-4 sm:grid-cols-[minmax(10rem,1fr)_3fr]"
-            >
-              <dt className="font-medium">
-                <V2GlossaryText text={label} />
-              </dt>
-              <dd className="text-text-secondary">
-                <V2GlossaryText text={detail} />
-              </dd>
-            </div>
-          ))}
-        </dl>
+        {this.props.rows.length > 0 && (
+          <div className="rounded-[22px] border border-border-default bg-surface p-[var(--reader-card-padding)]">
+            <h3 className="text-[21px] font-semibold">Данные расчёта</h3>
+            <dl className="mt-4 divide-y divide-border-default">
+              {this.props.rows.map(({ label, detail }) => (
+                <div
+                  key={`${label}:${detail}`}
+                  className="grid gap-2 py-4 sm:grid-cols-[minmax(10rem,1fr)_3fr]"
+                >
+                  <dt className="font-medium">
+                    <V2GlossaryText text={label} />
+                  </dt>
+                  <dd className="text-text-secondary">
+                    <V2GlossaryText text={detail} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
         {this.props.first && (
           <Button
             variant="outline"
@@ -317,7 +319,7 @@ class SelfCalculation extends Component<CalculationProps> {
             {this.props.place ? "Вернуться к тексту" : "К началу портрета"}
           </Button>
         )}
-      </section>
+      </V2CalculationLayer>
     );
   }
 }

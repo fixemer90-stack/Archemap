@@ -5,10 +5,12 @@ import { formatValue } from "./format";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
 interface V2PlanetPositionsTableProps {
+  fromFacts?: boolean;
   positions: V2PlanetPositionViewModel[];
 }
 
 export function V2PlanetPositionsTable({
+  fromFacts = false,
   positions,
 }: V2PlanetPositionsTableProps) {
   const orderedPositions = orderPlanetPositions(
@@ -52,12 +54,20 @@ export function V2PlanetPositionsTable({
                 <td className="px-4 py-3 font-medium text-text-primary">
                   {bodyLabel(position.body)}
                 </td>
-                <td className="px-4 py-3">{position.sign}</td>
+                <td className="px-4 py-3">{formatValue(position.sign)}</td>
                 <td className="px-4 py-3">
                   {formatValue(position.houseNumber)}
                 </td>
-                <td className="px-4 py-3">{position.degreeLabel}</td>
-                <td className="px-4 py-3">{position.retrograde ? "R" : "—"}</td>
+                <td className="px-4 py-3">
+                  {formatValue(position.degreeLabel)}
+                </td>
+                <td className="px-4 py-3">
+                  {fromFacts
+                    ? formatValue(position.retrograde)
+                    : position.retrograde
+                      ? "R"
+                      : "—"}
+                </td>
                 <td className="px-4 py-3">
                   {position.sampledAspects.length > 0
                     ? position.sampledAspects

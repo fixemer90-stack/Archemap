@@ -12,6 +12,7 @@ import {
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
 interface V2CalculationMatrixProps {
+  fromFacts?: boolean;
   matrix: V2CalculationLayerViewModel["calculationMatrix"];
   aspects: V2AspectViewModel[];
 }
@@ -23,6 +24,7 @@ function entries(value: unknown): Array<[string, unknown]> {
 }
 
 export function V2CalculationMatrix({
+  fromFacts = false,
   matrix,
   aspects,
 }: V2CalculationMatrixProps) {
@@ -53,7 +55,22 @@ export function V2CalculationMatrix({
     typeof aspectProfile.counts === "object" && aspectProfile.counts
       ? (aspectProfile.counts as Record<string, unknown>)
       : {};
-  const exactAspects = [...aspects]
+  const hasOrientation = hemiTopBottom.length > 0 || hemiEastWest.length > 0;
+  const hasProfile = [
+    aspectCounts.resource,
+    aspectCounts.tension,
+    aspectCounts.conjunction,
+  ].some(Number.isFinite);
+  if (
+    fromFacts &&
+    !houseMode.length &&
+    !quadrants.length &&
+    !hasOrientation &&
+    !hasProfile
+  )
+    return null;
+  const exactAspects = aspects
+    .filter((aspect) => aspect.orbDegrees != null)
     .sort((a, b) => (a.orbDegrees ?? 999) - (b.orbDegrees ?? 999))
     .slice(0, 3);
 
@@ -65,103 +82,116 @@ export function V2CalculationMatrix({
       <h3 className="text-[21px] font-semibold text-text-primary">
         Расчётные акценты карты
       </h3>
-      <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
-        Компактная сводка производных расчётов: тип домов, ориентация карты,
-        квадранты и профиль аспектной сети.
-      </p>
-      <div className="mt-4 grid gap-[14px] md:grid-cols-2">
-        <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
-          <h4 className="font-semibold text-warning">
-            <V2GlossaryTerm term="Тип домов" />
-          </h4>
-          <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
-            Типы домов показывают, как тема включается в жизни: быстро
-            проявляется, удерживается или постепенно перерабатывается.
-          </p>
-          <div className="mt-3 space-y-[11px]">
-            {houseMode.map(([label, value]) => (
-              <HouseModeRow key={label} label={label} value={value} />
-            ))}
+      {!fromFacts && (
+        <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
+          Компактная сводка производных расчётов: тип домов, ориентация карты,
+          квадранты и профиль аспектной сети.
+        </p>
+      )}
+      <div className="mt-4 grid gap-[14px] md:grid-cols-2 [&>:only-child]:col-span-full">
+        {(!fromFacts || houseMode.length > 0) && (
+          <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
+            <h4 className="font-semibold text-warning">
+              <V2GlossaryTerm term="Тип домов" />
+            </h4>
+            <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
+              Типы домов показывают, как тема включается в жизни: быстро
+              проявляется, удерживается или постепенно перерабатывается.
+            </p>
+            <div className="mt-3 space-y-[11px]">
+              {houseMode.map(([label, value]) => (
+                <HouseModeRow key={label} label={label} value={value} />
+              ))}
+            </div>
           </div>
-        </div>
-
-        <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
-          <h4 className="font-semibold text-warning">
-            <V2GlossaryTerm term="Квадрант" />
-          </h4>
-          <div className="mt-3 grid grid-cols-2 gap-[10px]">
-            {quadrants.map(([label, value]) => (
-              <div
-                key={label}
-                className="min-h-[82px] rounded-[15px] border border-border-default bg-surface-subtle p-[14px]"
-              >
-                <b className="text-warning">{label}</b>
-                <span className="float-right font-extrabold text-text-secondary">
-                  {formatValue(value)}%
-                </span>
-                <small className="mt-2 block clear-both text-text-muted">
-                  {quadrantDescription(label)}
-                </small>
-              </div>
-            ))}
+        )}
+        {(!fromFacts || quadrants.length > 0) && (
+          <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
+            <h4 className="font-semibold text-warning">
+              <V2GlossaryTerm term="Квадрант" />
+            </h4>
+            <div className="mt-3 grid grid-cols-2 gap-[10px]">
+              {quadrants.map(([label, value]) => (
+                <div
+                  key={label}
+                  className="min-h-[82px] rounded-[15px] border border-border-default bg-surface-subtle p-[14px]"
+                >
+                  <b className="text-warning">{label}</b>
+                  <span className="float-right font-extrabold text-text-secondary">
+                    {formatValue(value)}%
+                  </span>
+                  <small className="mt-2 block clear-both text-text-muted">
+                    {quadrantDescription(label)}
+                  </small>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-
-        <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
-          <h4 className="font-semibold text-warning">
-            <V2GlossaryTerm term="Ориентация карты" />
-          </h4>
-          <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
-            Это не оценка характера, а распределение планет по половинам карты:
-            где сильнее проявляются темы жизни.
-          </p>
-          <div className="mt-3 space-y-[11px]">
-            {hemiTopBottom.map(([label, value]) => (
-              <OrientationRow key={label} label={label} value={value} />
-            ))}
-            <div className="my-[13px] h-px bg-surface-subtle" />
-            {hemiEastWest.map(([label, value]) => (
-              <OrientationRow key={label} label={label} value={value} />
-            ))}
+        )}
+        {(!fromFacts || hasOrientation) && (
+          <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
+            <h4 className="font-semibold text-warning">
+              <V2GlossaryTerm term="Ориентация карты" />
+            </h4>
+            <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
+              Это не оценка характера, а распределение планет по половинам
+              карты: где сильнее проявляются темы жизни.
+            </p>
+            <div className="mt-3 space-y-[11px]">
+              {hemiTopBottom.map(([label, value]) => (
+                <OrientationRow key={label} label={label} value={value} />
+              ))}
+              <div className="my-[13px] h-px bg-surface-subtle" />
+              {hemiEastWest.map(([label, value]) => (
+                <OrientationRow key={label} label={label} value={value} />
+              ))}
+            </div>
           </div>
-        </div>
-
-        <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
-          <h4 className="font-semibold text-warning">
-            <V2GlossaryTerm term="Профиль аспектов" />
-          </h4>
-          <div className="mt-3 grid grid-cols-3 gap-[10px]">
-            <CountCard
-              value={numericValue(aspectCounts.resource)}
-              label="ресурс"
-            />
-            <CountCard
-              value={numericValue(aspectCounts.tension)}
-              label="напряжение"
-            />
-            <CountCard
-              value={numericValue(aspectCounts.conjunction)}
-              label="соединения"
-            />
+        )}
+        {(!fromFacts || hasProfile) && (
+          <div className="rounded-[15px] border border-border-default bg-surface-subtle p-[14px]">
+            <h4 className="font-semibold text-warning">
+              <V2GlossaryTerm term="Профиль аспектов" />
+            </h4>
+            <div className="mt-3 grid grid-cols-1 min-[480px]:grid-cols-3 gap-[10px]">
+              {(!fromFacts || Number.isFinite(aspectCounts.resource)) && (
+                <CountCard
+                  value={numericValue(aspectCounts.resource)}
+                  label="ресурс"
+                />
+              )}
+              {(!fromFacts || Number.isFinite(aspectCounts.tension)) && (
+                <CountCard
+                  value={numericValue(aspectCounts.tension)}
+                  label="напряжение"
+                />
+              )}
+              {(!fromFacts || Number.isFinite(aspectCounts.conjunction)) && (
+                <CountCard
+                  value={numericValue(aspectCounts.conjunction)}
+                  label="соединения"
+                />
+              )}
+            </div>
+            <ul className="mt-4 grid gap-2">
+              {exactAspects.map((aspect) => (
+                <li
+                  key={`${aspect.bodyA}-${aspect.bodyB}-${aspect.aspectCode}`}
+                  className="rounded-[12px] border border-border-default bg-surface-subtle px-[10px] py-[9px]"
+                >
+                  <b className="block text-text-primary">
+                    {localizeAstroLabel(aspect.bodyA)} —{" "}
+                    {localizeAstroLabel(aspect.bodyB)}
+                  </b>
+                  <span className="block text-[12px] text-text-muted">
+                    {localizeAspectLabel(aspect.aspectCode)}, орб{" "}
+                    {formatValue(aspect.orbDegrees)}°
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="mt-4 grid gap-2">
-            {exactAspects.map((aspect) => (
-              <li
-                key={`${aspect.bodyA}-${aspect.bodyB}-${aspect.aspectCode}`}
-                className="rounded-[12px] border border-border-default bg-surface-subtle px-[10px] py-[9px]"
-              >
-                <b className="block text-text-primary">
-                  {localizeAstroLabel(aspect.bodyA)} —{" "}
-                  {localizeAstroLabel(aspect.bodyB)}
-                </b>
-                <span className="block text-[12px] text-text-muted">
-                  {localizeAspectLabel(aspect.aspectCode)}, орб{" "}
-                  {formatValue(aspect.orbDegrees)}°
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        )}
       </div>
     </section>
   );

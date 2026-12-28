@@ -11,6 +11,7 @@ import {
 } from "./format";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 interface V2AspectNetworkProps {
+  fromFacts?: boolean;
   network: V2CalculationLayerViewModel["aspectNetwork"];
 }
 
@@ -23,7 +24,10 @@ interface PositionedNode extends V2AspectNodeViewModel {
 const CENTER = 210;
 const RADIUS = 150;
 
-export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
+export function V2AspectNetwork({
+  fromFacts = false,
+  network,
+}: V2AspectNetworkProps) {
   const nodes = positionNodes(network.nodes);
   const nodeById = new Map(nodes.map((node) => [node.id.toLowerCase(), node]));
   const edges = network.edges.flatMap((edge) => {
@@ -33,10 +37,19 @@ export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
 
     const tone = aspectTone(edge.aspectCode);
     const key = `${edge.source}|${edge.target}|${edge.aspectCode}`;
-    const label = `${source.label} — ${target.label}: ${localizeAspectLabel(edge.aspectCode)}, ${tone === "resource" ? "ресурс" : "напряжение"}, сила ${formatValue(edge.strength)}, орб ${formatValue(edge.orbDegrees)}°`;
+    const label = [
+      `${source.label} — ${target.label}: ${localizeAspectLabel(edge.aspectCode)}`,
+      tone === "resource" ? "ресурс" : "напряжение",
+      edge.strength != null && `сила ${formatValue(edge.strength)}`,
+      edge.orbDegrees != null && `орб ${formatValue(edge.orbDegrees)}°`,
+    ]
+      .filter(Boolean)
+      .join(", ");
     return [{ key, label, source, target, tone, strength: edge.strength }];
   });
 
+  if (fromFacts && !edges.length) return null;
+  const weighted = !fromFacts || edges.every((edge) => edge.strength != null);
   return (
     <section
       data-v2-calculation-block="aspect_network"
@@ -52,7 +65,7 @@ export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
       >
         <LegendItem tone="resource" label="Ресурсная связь" />
         <LegendItem tone="tension" label="Напряжённая связь" />
-        <span>Толщина линии показывает силу связи</span>
+        {weighted && <span>Толщина линии показывает силу связи</span>}
       </div>
       <div className="flex items-center justify-center">
         <div className="w-full max-w-[420px]">
@@ -116,7 +129,7 @@ export function V2AspectNetwork({ network }: V2AspectNetworkProps) {
                   strokeDasharray={tone === "resource" ? undefined : "9 5"}
                   strokeLinecap="round"
                   strokeOpacity="0.9"
-                  strokeWidth={strokeWidth(strength)}
+                  strokeWidth={weighted ? strokeWidth(strength) : 2.2}
                 />
               </g>
             ))}

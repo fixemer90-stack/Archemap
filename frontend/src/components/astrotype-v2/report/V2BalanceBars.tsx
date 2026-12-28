@@ -3,6 +3,7 @@ import { formatPercent, percentWidth } from "./format";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
 interface V2BalanceBarsProps {
+  fromFacts?: boolean;
   balanceBars: Record<string, V2BalanceBarViewModel[]>;
 }
 
@@ -17,10 +18,17 @@ const BALANCE_ORDER = ["elements", "element", "modalities", "modality"];
 
 const MODALITY_ORDER = ["mutable", "cardinal", "fixed"];
 
-export function V2BalanceBars({ balanceBars }: V2BalanceBarsProps) {
+export function hasBalanceBars(bars: V2BalanceBarsProps["balanceBars"]) {
+  return BALANCE_ORDER.some((key) => bars[key]?.length);
+}
+
+export function V2BalanceBars({
+  fromFacts = false,
+  balanceBars,
+}: V2BalanceBarsProps) {
   const entries = BALANCE_ORDER.flatMap((category) => {
     const rows = balanceBars[category];
-    return rows
+    return rows && (!fromFacts || rows.length)
       ? ([[category, rows]] as Array<[string, V2BalanceBarViewModel[]]>)
       : [];
   });
@@ -49,7 +57,7 @@ export function V2BalanceBars({ balanceBars }: V2BalanceBarsProps) {
                 (TITLES[category] ?? category)
               )}
             </h3>
-            {index === 0 && (
+            {!fromFacts && index === 0 && (
               <p className="mt-2 text-[12px] leading-[1.45] text-text-muted">
                 Метод: эвристические веса Astrotype v2; один и тот же вес каждой
                 точки используется для стихий и модальностей. ASC и MC включены

@@ -81,7 +81,11 @@ function AspectRows({ aspects }: { aspects: V2AspectViewModel[] }) {
           {localizeAstroLabel(aspect.bodyB)}
         </td>
         <td className="px-4 py-3">{localizeAspectLabel(aspect.aspectCode)}</td>
-        <td className="px-4 py-3">{formatValue(aspect.orbDegrees)}°</td>
+        <td className="px-4 py-3">
+          {aspect.orbDegrees == null
+            ? "—"
+            : `${formatValue(aspect.orbDegrees)}°`}
+        </td>
         <td className="px-4 py-3">
           <span
             className={

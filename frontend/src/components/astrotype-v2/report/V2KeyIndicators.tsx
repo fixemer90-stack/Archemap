@@ -3,6 +3,7 @@ import { formatValue } from "./format";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
 interface V2KeyIndicatorsProps {
+  fromFacts?: boolean;
   indicators: {
     ascendant?: V2ChartIndicatorViewModel;
     mc?: V2ChartIndicatorViewModel;
@@ -10,7 +11,10 @@ interface V2KeyIndicatorsProps {
   };
 }
 
-export function V2KeyIndicators({ indicators }: V2KeyIndicatorsProps) {
+export function V2KeyIndicators({
+  fromFacts = false,
+  indicators,
+}: V2KeyIndicatorsProps) {
   const items = [
     [
       "Асцендент",
@@ -29,13 +33,17 @@ export function V2KeyIndicators({ indicators }: V2KeyIndicatorsProps) {
     ],
   ] as const;
 
+  const visible = items.filter(
+    ([, primary]) => !fromFacts || (primary && primary !== "—"),
+  );
+  if (!visible.length) return null;
   return (
     <section
       data-v2-calculation-block="key_indicators"
       className="mt-4 space-y-4"
     >
-      <div className="grid gap-3 md:grid-cols-3">
-        {items.map(([label, primary, secondary]) => (
+      <div className="grid gap-3 md:grid-cols-3 [&>:only-child]:col-span-full">
+        {visible.map(([label, primary, secondary]) => (
           <div
             key={label}
             className="rounded-[17px] border border-border-default bg-surface-subtle p-[13px]"

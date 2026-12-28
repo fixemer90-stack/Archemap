@@ -3,6 +3,7 @@ import styles from "@/components/report/reader-layout.module.css";
 import { percentWidth } from "./format";
 
 interface V2HouseEmphasisProps {
+  fromFacts?: boolean;
   houseEmphasis: {
     bars: V2HouseEmphasisBarViewModel[];
     topHouses: V2HouseEmphasisBarViewModel[];
@@ -57,9 +58,17 @@ const HOUSE_META: Record<number, { name: string; description: string }> = {
   },
 };
 
-export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
-  const max = Math.max(1, ...houseEmphasis.bars.map((bar) => bar.accentWeight));
+export function V2HouseEmphasis({
+  fromFacts = false,
+  houseEmphasis,
+}: V2HouseEmphasisProps) {
+  const max =
+    Math.max(
+      fromFacts ? 0 : 1,
+      ...houseEmphasis.bars.map((bar) => bar.accentWeight),
+    ) || 1;
   const topHouses = [...houseEmphasis.bars]
+    .filter((bar) => !fromFacts || bar.accentWeight > 0)
     .sort(
       (a, b) =>
         b.accentWeight - a.accentWeight || a.houseNumber - b.houseNumber,
@@ -75,9 +84,15 @@ export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
         Акцент домов
       </h3>
       <p className="mb-3 text-[15px] leading-[1.5] text-text-secondary">
-        Высота столбца показывает относительную насыщенность дома планетами с
-        весами. Самый высокий столбец — главный акцент карты; остальные
-        сравниваются с ним.
+        {fromFacts ? (
+          "Высота столбца показывает, сколько планет находится в доме по сравнению с самым заполненным домом."
+        ) : (
+          <>
+            Высота столбца показывает относительную насыщенность дома планетами
+            с весами. Самый высокий столбец — главный акцент карты; остальные
+            сравниваются с ним.
+          </>
+        )}
       </p>
 
       <div
@@ -100,7 +115,7 @@ export function V2HouseEmphasis({ houseEmphasis }: V2HouseEmphasisProps) {
                   data-chart-fill="house"
                   className="absolute inset-x-0 bottom-0 block rounded-t-[10px]"
                   style={{
-                    height: percentWidth(value),
+                    height: fromFacts ? `${value}%` : percentWidth(value),
                     backgroundImage:
                       "linear-gradient(180deg, var(--chart-fill-bar-start), var(--chart-fill-bar-end))",
                   }}

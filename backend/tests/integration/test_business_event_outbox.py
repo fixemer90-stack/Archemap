@@ -81,7 +81,8 @@ def fact() -> BusinessEventInput:
 async def self_report_tables(registration_tables: None) -> AsyncGenerator[None, None]:
     metadata = self_models.NatalReport.metadata
     tables = (
-        *(table for name, table in metadata.tables.items() if name.startswith("astrotype_v2_")),
+        *(table for name, table in metadata.tables.items() if name.startswith(("astrotype_v2_", "self_v3_"))),
+        self_models.self_generation_control,
         metadata.tables[ProfileActiveNatalReport.__tablename__],
         metadata.tables[ProfileBirthDataRevision.__tablename__],
     )
@@ -564,6 +565,10 @@ async def test_self_basic_ready_is_committed_with_foundation_before_narrative(
                 assert polled["status"] == expected
                 assert polled["links"]["progress"].endswith(f"/{report.id}/progress")
                 assert polled["sections"] and all(item["segment_status"] == "failed" for item in polled["sections"])
+            # The foreign principal must exist: authentication precedes the
+            # cross-generation ownership probe (which also checks V3 jobs).
+            fresh.add(User(id=UUID(int=99), email="foreign@example.invalid", hashed_password="", is_verified=True))
+            await fresh.flush()
             with pytest.raises(HTTPException) as denied:
                 await self_router.get_v2_generation_status(reuse_id, fresh, UUID(int=99))
             assert denied.value.status_code == 404

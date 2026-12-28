@@ -406,7 +406,8 @@ class AstrotypeV2Repository:
         snapshot_id: uuid.UUID,
         request_id: uuid.UUID,
         policy: dict[str, Any],
-        quota: int,
+        quota: int | None,
+        predecessor: uuid.UUID | None = None,
     ) -> uuid.UUID:
         """Reserve one owner allowance and enqueue atomically in the caller's transaction."""
         numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
@@ -418,6 +419,9 @@ class AstrotypeV2Repository:
             or any(not isinstance(policy[k], str) or not policy[k].strip() for k in labels)
         ):
             raise ValueError("invalid_policy")
+        # Historical drafts may be upgrade sources, but are never publication pins.
+        if predecessor is not None:
+            policy["predecessor"] = str(predecessor)
         # Serialize across profiles, without upgrading any FK KEY SHARE locks.
         owner = (
             await self.session.execute(
@@ -450,9 +454,10 @@ class AstrotypeV2Repository:
             return existing
         if not settings.self_v3_write_enabled:
             raise ValueError("self_v3_write_disabled")
-        used = await self.session.scalar(select(func.count()).select_from(debit).where(debit.user_id == user_id))
-        if type(quota) is not int or (used or 0) >= quota:
-            raise ValueError("quota_exhausted")
+        if quota is not None:
+            used = await self.session.scalar(select(func.count()).select_from(debit).where(debit.user_id == user_id))
+            if type(quota) is not int or (used or 0) >= quota:
+                raise ValueError("quota_exhausted")
         edition_id = await self.create_self_candidate(
             user_id=user_id,
             profile_id=profile_id,
@@ -617,7 +622,34 @@ class AstrotypeV2Repository:
         await self.session.flush()
         return row.id
 
-    async def get_self_publication(self, *, user_id: uuid.UUID, profile_id: uuid.UUID) -> uuid.UUID | None:
+    async def self_report_profile(self, uid: uuid.UUID, rid: uuid.UUID) -> uuid.UUID:
+        """Resolve an already authorized edition without hydrating a chart or report."""
+        e, c, r = models.SelfEditionV3, models.NatalChart, models.NatalReport
+        stmt = (
+            select(e.profile_id)
+            .where(e.user_id == uid, e.id == rid)
+            .union_all(select(c.profile_id).join(r, r.chart_id == c.id).where(c.user_id == uid, r.id == rid))
+        )
+        return (await self.session.execute(stmt)).scalar_one()
+
+    async def self_history(self, uid: uuid.UUID, pid: uuid.UUID) -> list[dict[str, Any]]:
+        """History excludes unpublished candidates. Both edition families use saved timestamps."""
+        c, r, p = models.NatalChart, models.NatalReport, models.SelfPublicationV3
+        old = await self.session.execute(
+            select(r.id, r.created_at).join(c, c.id == r.chart_id).where(c.user_id == uid, c.profile_id == pid)
+        )
+        new = await self.session.execute(
+            select(p.edition_id, p.created_at).where(p.user_id == uid, p.profile_id == pid)
+        )
+        return [
+            dict(report_id=str(rid), narrative_version=version, created_at=created.isoformat())
+            for version, rows in (("self_v3", new), ("self_v2", old))
+            for rid, created in rows
+        ]
+
+    async def get_self_publication(
+        self, *, user_id: uuid.UUID, profile_id: uuid.UUID, include_unfinished: bool = False
+    ) -> uuid.UUID | None:
         """Resolve an explicit V3 publication or the previous V2 choice; never a V3 candidate."""
         pointer = models.SelfActiveV3
         active = await self.session.scalar(
@@ -648,7 +680,7 @@ class AstrotypeV2Repository:
                     ).limit(1)
                 )
             ).one_or_none()
-        return cast(uuid.UUID, old.id) if old and old.status in {"complete", "ready"} else None
+        return cast(uuid.UUID, old.id) if old and (include_unfinished or old.status in {"complete", "ready"}) else None
 
     async def load_self_edition(
         self, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID

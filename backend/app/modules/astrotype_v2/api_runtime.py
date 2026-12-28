@@ -53,6 +53,21 @@ def build_generation_accepted_response(
     }
 
 
+def self_receipt(profile_id: uuid.UUID, report_id: uuid.UUID, generation_id: uuid.UUID | None = None) -> dict[str, Any]:
+    root = "/api/v1/astrotype-v2/reports"
+    result: dict[str, Any] = dict(
+        contract_version="astrotype_v2_generation_job_v1",
+        profile_id=str(profile_id),
+        report_id=str(report_id),
+        status="already_exists",
+        links={"report": f"{root}/{report_id}"},
+    )
+    if generation_id:
+        result.update(status="queued", generation_id=str(generation_id), narrative_version="self_v3")
+        result["links"]["progress"] = f"{root}/generations/{generation_id}"
+    return result
+
+
 def enqueue_v2_report_generation(
     *,
     profile_id: uuid.UUID,

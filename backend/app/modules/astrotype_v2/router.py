@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ValidatorFunctionWrapHandler, WrapValidator
+from pydantic import BaseModel, StrictBool, ValidatorFunctionWrapHandler, WrapValidator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +17,7 @@ from app.config import settings
 from app.dependencies import get_current_user, get_db
 from app.modules.analytics.schemas import BusinessEventInput, EventType, Product
 from app.modules.analytics.service import emit_business_event
-from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2 import models, self_cutover
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE, report_access_operation
 from app.modules.astrotype_v2.api_runtime import (
     EnqueuedGenerationResponse,
@@ -34,6 +34,7 @@ from app.modules.astrotype_v2.infographic_data import build_infographic_api_payl
 from app.modules.astrotype_v2.pdf import generate_self_pdf, generate_v2_report_pdf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_errors import public_error_code
+from app.modules.astrotype_v2.self_admission import open_self, reader_navigation
 from app.modules.astrotype_v2.self_reader import accept_retry, self_response
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
@@ -44,12 +45,19 @@ router = APIRouter(prefix="/astrotype-v2", tags=["astrotype-v2"])
 
 
 class GenerateV2ReportRequest(BaseModel):
+    model_config = {"extra": "forbid"}
     profile_id: UUID
+    request_id: UUID | None = None
+    upgrade: StrictBool = False
+    narrative_version: Literal["self_v2"] | None = None
     force: bool = False
 
 
 class RegenerateV2ReportRequest(BaseModel):
     model_config = {"extra": "forbid"}
+    request_id: UUID | None = None
+    upgrade: StrictBool = False
+    narrative_version: Literal["self_v2"] | None = None
     force: bool = True
 
 
@@ -74,13 +82,28 @@ async def generate_v2_report(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[UUID, Depends(get_current_user)],
 ) -> JSONResponse:
-    """Queue v2 report generation for a profile owned by the current user."""
+    """Open an owned Self report or admit a command under the current write barrier."""
 
     repository = AstrotypeV2Repository(db)
-    await _lock_report_owner(db, current_user)
+    await _lock_report_owner(db, current_user, retry=True)
     if not await repository.profile_is_owned(profile_id=body.profile_id, user_id=current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found")
     await _require_basic_report_access(db=db, user_id=current_user)
+    mode = await self_cutover.self_mode(db)
+    if body.narrative_version:
+        raise HTTPException(409, "generation_retired")
+    if mode != "legacy":
+        return await open_self(
+            repository,
+            current_user,
+            body.profile_id,
+            mode=mode,
+            request_id=body.request_id,
+            force=body.force,
+            upgrade=body.upgrade,
+        )
+    if body.upgrade:
+        raise HTTPException(409, "Upgrade not available")
     latest_report = await repository.get_latest_report_for_profile(profile_id=body.profile_id, user_id=current_user)
     if latest_report is not None and not body.force:
         return JSONResponse(
@@ -107,6 +130,16 @@ async def generate_v2_report(
     return JSONResponse(status_code=response.status_code, content=response.payload)
 
 
+async def _self_read(
+    db: AsyncSession, uid: UUID, rid: UUID, view: Literal["generation", "detail", "progress"]
+) -> dict[str, Any]:
+    payload = await self_response(db, uid, rid, view)
+    progress = payload.get("progress", payload)
+    if progress["can_retry"] and await self_cutover.self_mode(db) not in {"legacy", "v3_only"}:
+        progress["can_retry"] = False
+    return payload
+
+
 @router.get("/reports/generations/{generation_id}")
 @report_access_operation("status")
 async def get_v2_generation_status(
@@ -121,7 +154,7 @@ async def get_v2_generation_status(
     await _require_basic_report_access(db=db, user_id=current_user)
     repository = AstrotypeV2Repository(db)
     if edition_id is not None:
-        return await self_response(db, current_user, edition_id, "generation")
+        return await _self_read(db, current_user, edition_id, "generation")
     generation = await repository.get_generation_for_user(generation_id=generation_id, user_id=current_user)
     if generation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Generation not found")
@@ -154,8 +187,9 @@ async def get_v2_report(
         report_id=report_id,
         user_id=current_user,
     )
+    navigation = await reader_navigation(repository, current_user, report_id, await self_cutover.self_mode(db))
     if report is None:
-        return await self_response(db, current_user, report_id, "detail")
+        return {**await _self_read(db, current_user, report_id, "detail"), **navigation}
     outline = await repository.get_outline_for_chart(report.chart_id)
     chart = await repository.get_chart(report.chart_id)
     profile = await _load_profile(db=db, chart=chart, user_id=current_user)
@@ -163,7 +197,7 @@ async def get_v2_report(
     facts = await repository.list_facts_for_chart(report.chart_id)
     evidence = [row for fact in facts for row in await repository.list_fact_evidence(fact.id)]
     segments = await repository.list_segments_for_outline(outline.id) if outline is not None else []
-    return build_report_read_payload_v2(
+    payload = build_report_read_payload_v2(
         report=report,
         outline=outline,
         infographic=infographic,
@@ -171,6 +205,7 @@ async def get_v2_report(
         segments=segments,
         profile=profile,
     )
+    return {**payload, **navigation}
 
 
 # Only final, immutable publications. Never look up bytes before the current
@@ -259,7 +294,7 @@ async def get_v2_report_progress(
         user_id=current_user,
     )
     if report is None:
-        return await self_response(db, current_user, report_id, "progress")
+        return await _self_read(db, current_user, report_id, "progress")
     outline = await repository.get_outline_for_chart(report.chart_id)
     segments = await repository.list_segments_for_outline(outline.id) if outline is not None else []
     return build_report_progress_v2(report=report, outline=outline, segments=segments)
@@ -364,11 +399,31 @@ async def regenerate_v2_report(
     report = await _authorized_report(
         repository=repository,
         retry=retry,
+        write=True,
         db=db,
         report_id=report_id,
         user_id=current_user,
     )
+    mode = await self_cutover.self_mode(db)
+    if isinstance(body, RegenerateV2ReportRequest) and body.narrative_version:
+        raise HTTPException(409, "generation_retired")
+    if isinstance(body, RegenerateV2ReportRequest) and body.upgrade:
+        if mode == "legacy":
+            raise HTTPException(409, "Upgrade not available")
+        pid = await repository.self_report_profile(current_user, report_id)
+        return await open_self(
+            repository,
+            current_user,
+            pid,
+            mode=mode,
+            request_id=body.request_id,
+            force=body.force,
+            upgrade=True,
+            target=report_id,
+        )
     if report is None:
+        if mode not in {"legacy", "v3_only"}:
+            raise HTTPException(503, "generation_paused")
         if not retry or not idempotency_key:
             raise HTTPException(409, "Retry not available")
         try:
@@ -377,6 +432,8 @@ async def regenerate_v2_report(
             raise HTTPException(422, "Invalid idempotency key") from None
         receipt = await accept_retry(db, current_user, report_id, retry.generation_id, key)
         return JSONResponse(status_code=202, content=receipt)
+    if mode != "legacy":
+        raise HTTPException(409, "new_edition_required")
     chart = await repository.get_chart(report.chart_id)
     if chart is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chart is not available")
@@ -438,6 +495,8 @@ async def _enqueue_persisted_v2_generation(
     try:
         async with db.begin():
             await recheck_access()
+            if await self_cutover.self_mode(db) != "legacy":
+                raise HTTPException(503, "generation_paused")
             try:
                 task = queue.delay(
                     profile_id=str(profile_id),
@@ -453,6 +512,8 @@ async def _enqueue_persisted_v2_generation(
         # even if the broker outcome was ambiguous and the worker may have won.
         async with db.begin():
             await recheck_access()
+            if await self_cutover.self_mode(db) != "legacy":
+                raise HTTPException(503, "generation_paused")
             await db.refresh(generation, with_for_update=True)
             abandoned = publish_error is not None and generation.status == "queued"
             if abandoned:
@@ -468,6 +529,9 @@ async def _enqueue_persisted_v2_generation(
         # Do not reload diagnostics after revocation, or leave undispatched work queued.
         job = models.NatalReportGeneration
         async with db.begin():
+            if await self_cutover.self_mode(db) != "legacy":
+                # The cutover also freezes historical diagnostics. Never overwrite the barrier.
+                raise
             failed = await db.scalar(
                 update(job)
                 .where(job.generation_id == generation_id, job.status == "queued")
@@ -545,9 +609,10 @@ async def _authorized_report(
     report_id: UUID,
     user_id: UUID,
     retry: RetrySelfV3Request | None = None,
+    write: bool = False,
 ) -> models.NatalReport | None:
     """An authorized V3 identity is not a legacy report."""
-    await _lock_report_owner(db, user_id, retry=retry is not None)
+    await _lock_report_owner(db, user_id, retry=write or retry is not None)
     chart_id = await repository.get_owned_report_chart_id(report_id=report_id, user_id=user_id)
     if chart_id is None and await repository.get_owned_self_edition_id(report_id=report_id, user_id=user_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
@@ -562,6 +627,8 @@ async def _authorized_report(
             raise HTTPException(409, "Retry not available")
         return None
     if retry is not None:
+        if await self_cutover.self_mode(db) != "legacy":
+            raise HTTPException(409, "new_edition_required")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report operation not available")
     report = await repository.get_report(report_id)
     if report is None:

@@ -46,8 +46,8 @@ paths:
     post:
       operationId: createSelfReport
       tags: [Reports]
-      summary: Open an existing V2 report or queue V2 generation
-      description: This command does not create V3 editions or upgrade existing reports.
+      summary: Open a saved Self edition or queue generation
+      description: After cutover, only explicit upgrade creates a new edition for an existing report.
       security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
       requestBody:
         required: true
@@ -59,10 +59,13 @@ paths:
               required: [profile_id]
               properties:
                 profile_id: { type: string, format: uuid }
+                request_id: { type: [string, 'null'], format: uuid }
+                upgrade: { type: boolean, default: false }
+                narrative_version: { enum: [self_v2, null], description: Explicit legacy selection is rejected with 409 }
                 force: { type: boolean, default: false }
       responses:
         '200':
-          description: Existing V2 report
+          description: Existing Self report
           content:
             application/json:
               schema:
@@ -81,15 +84,18 @@ paths:
                     properties:
                       report: { type: string }
         '202':
-          description: V2 generation queued
+          description: Self generation queued
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SelfV2Queued'
-                unevaluatedProperties: false
+                oneOf:
+                  - $ref: '#/components/schemas/SelfV2Queued'
+                    unevaluatedProperties: false
+                  - $ref: '#/components/schemas/SelfV3Queued'
         '401': { description: Authentication required }
         '403': { description: Access denied }
         '404': { description: Profile not found }
+        '409': { description: Confirmation required or conflicting request }
         '422': { description: Invalid request }
         '503': { description: Self queue unavailable }
 
@@ -175,7 +181,7 @@ paths:
     post:
       operationId: regenerateSelfReport
       tags: [Reports]
-      summary: Regenerate V2 or resume missing work for an existing V3 generation
+      summary: Confirm a new Self edition or resume missing V3 work
       description: An omitted body is a legacy command, never permission to start or resume V3.
       security: [{ bearerAuth: [] }, { ChildCookieAuth: [] }]
       parameters:
@@ -194,6 +200,9 @@ paths:
                 - type: [object, 'null']
                   additionalProperties: false
                   properties:
+                    request_id: { type: [string, 'null'], format: uuid }
+                    upgrade: { type: boolean, default: false }
+                    narrative_version: { enum: [self_v2, null], description: Explicit legacy selection is rejected with 409 }
                     force: { type: boolean, default: true }
                 - type: object
                   additionalProperties: false
@@ -203,11 +212,12 @@ paths:
                     generation_id: { type: string, format: uuid }
       responses:
         '202':
-          description: New V2 job or receipt for a V3 continuation
+          description: Generation or continuation receipt
           content:
             application/json:
               schema:
                 oneOf:
+                  - $ref: '#/components/schemas/SelfV3Queued'
                   - $ref: '#/components/schemas/SelfV2Queued'
                     type: object
                     required: [previous_report_id]
@@ -235,7 +245,7 @@ paths:
                 additionalProperties: false
                 required: [detail]
                 properties:
-                  detail: { enum: [Report operation not available, Retry not available, Retry conflict] }
+                  detail: { enum: [Report operation not available, Retry not available, Retry conflict, Request conflict, new_edition_required, generation_retired, Upgrade not available, Self generation unavailable] }
         '422':
           description: Invalid command, header or path parameter
           content:
@@ -2800,6 +2810,37 @@ components:
         report: { type: string }
         progress: { type: string }
 
+    SelfV3Queued:
+      type: object
+      additionalProperties: false
+      required: [contract_version, generation_id, profile_id, report_id, narrative_version, status, links]
+      properties:
+        contract_version: { const: astrotype_v2_generation_job_v1 }
+        generation_id: { type: string, format: uuid }
+        profile_id: { type: string, format: uuid }
+        report_id: { type: string, format: uuid }
+        previous_report_id: { type: string, format: uuid }
+        narrative_version: { const: self_v3 }
+        status: { const: queued }
+        links:
+          type: object
+          additionalProperties: false
+          required: [progress, report]
+          properties:
+            progress: { type: string }
+            report: { type: string }
+
+    SelfHistory:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required: [report_id, narrative_version, created_at]
+        properties:
+          report_id: { type: string, format: uuid }
+          narrative_version: { enum: [self_v2, self_v3] }
+          created_at: { type: string, format: date-time }
+
     SelfV2Queued:
       type: object
       required: [contract_version, generation_id, profile_id, user_id, status, force, links, celery_task_id]
@@ -2941,6 +2982,11 @@ components:
       additionalProperties: false
       required: [contract_version, report, progress, outline, infographic, profile, facts, segments]
       properties:
+        active_report_id: { type: [string, 'null'], format: uuid }
+        previous_report_id: { type: [string, 'null'], format: uuid }
+        candidate_report_id: { type: [string, 'null'], format: uuid }
+        can_upgrade: { type: boolean }
+        history: { $ref: '#/components/schemas/SelfHistory' }
         contract_version: { const: astrotype_v2_report_api_v1 }
         report:
           type: object
@@ -3097,6 +3143,11 @@ components:
       additionalProperties: false
       required: [report, progress]
       properties:
+        active_report_id: { type: [string, 'null'], format: uuid }
+        previous_report_id: { type: [string, 'null'], format: uuid }
+        candidate_report_id: { type: [string, 'null'], format: uuid }
+        can_upgrade: { type: boolean }
+        history: { $ref: '#/components/schemas/SelfHistory' }
         progress: { $ref: '#/components/schemas/SelfV3Progress' }
         report:
           type: object

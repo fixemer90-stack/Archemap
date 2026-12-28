@@ -10,6 +10,7 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.profiles.refinement import BirthDataRevisionRepository
 
 DISPATCH_CLAIM_TTL = timedelta(minutes=5)
@@ -49,6 +50,8 @@ async def dispatch_birth_data_revision(
 
     current = now or datetime.now(UTC)
     repository = BirthDataRevisionRepository(session)
+    if await self_mode(session) != "legacy":
+        return False
     revision = await repository.claim_dispatch(
         revision_id=revision_id,
         stale_before=current - DISPATCH_CLAIM_TTL,
@@ -56,6 +59,9 @@ async def dispatch_birth_data_revision(
     if revision is None:
         return True
     await session.commit()
+    # The committed claim is not permission to publish across the cutover.
+    if await self_mode(session) != "legacy":
+        return False
 
     try:
         sender(
@@ -89,6 +95,8 @@ async def dispatch_pending_birth_data_revisions(
 ) -> tuple[int, int]:
     current = now or datetime.now(UTC)
     repository = BirthDataRevisionRepository(session)
+    if await self_mode(session) != "legacy":
+        return 0, 0
     revision_ids = await repository.list_dispatchable(
         stale_before=current - DISPATCH_CLAIM_TTL,
         limit=limit,

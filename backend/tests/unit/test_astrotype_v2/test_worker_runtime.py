@@ -24,6 +24,9 @@ class _FakeSession:
     def __init__(self) -> None:
         self.commits = 0
 
+    async def execute(self, statement: object) -> SimpleNamespace:
+        return SimpleNamespace(one=lambda: SimpleNamespace(mode="legacy", epoch=0))
+
     async def commit(self) -> None:
         self.commits += 1
 

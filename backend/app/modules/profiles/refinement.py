@@ -22,6 +22,7 @@ from app.infrastructure.timezone import TimezoneResolver
 from app.modules.analytics.schemas import BusinessEventInput, EventType, Product
 from app.modules.analytics.service import emit_business_event
 from app.modules.astrotype_v2.models import NatalReportGeneration
+from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.profiles.models import PersonProfile, ProfileBirthDataRevision
 from app.modules.profiles.schemas import BirthDataRefinementRequest, BirthDataRefinementStatusResponse
 from app.modules.users.models import User
@@ -165,6 +166,11 @@ class BirthDataRevisionRepository:
             if existing.profile_id != profile_id or existing.request_hash != request_hash:
                 raise BirthDataIdempotencyConflictError
             return BirthDataRevisionCreateResult(revision=existing, created=False)
+
+        # Exact replays stay readable, but this operation would otherwise
+        # mutate the profile and silently queue a retired Self generation.
+        if await self_mode(self.session) != "legacy":
+            raise ConflictError("Birth-data refinement unavailable", code="birth_data_refinement_disabled")
 
         previous_snapshot = BirthDataSnapshot(
             birth_time=profile.birth_time,

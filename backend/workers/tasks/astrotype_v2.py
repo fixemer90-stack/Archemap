@@ -55,6 +55,7 @@ from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRende
 from app.modules.astrotype_v2.segment_errors import segment_failure
 from app.modules.astrotype_v2.segment_inputs import build_section_render_inputs_v2
 from app.modules.astrotype_v2.segment_validation import SegmentValidationError
+from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.astrotype_v2.synthesis import NatalSynthesisV2, build_natal_synthesis_row
 from app.modules.astrotype_v2.time_domain import birth_domain
 from app.modules.llm.exceptions import LLMError
@@ -407,6 +408,8 @@ async def _reconcile_interrupted_narratives(*, before: datetime) -> int:
     for generation_id in candidates:
         try:
             async with async_session_factory.begin() as db:
+                if await self_mode(db) != "legacy":
+                    break
                 if not await db.scalar(
                     text("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))"),
                     _generation_lock_params(generation_id),
@@ -471,7 +474,16 @@ async def _generate_natal_report_v2_async(
     generation_uuid = uuid.UUID(generation_id)
     revision_uuid = uuid.UUID(revision_id) if revision_id is not None else None
     refinement_started = perf_counter() if revision_uuid is not None else None
+    retired = {
+        "contract_version": "astrotype_v2_generation_task_v1",
+        "generation_id": generation_id,
+        "profile_id": profile_id,
+        "status": "retired",
+        "force": force,
+    }
     async with _generation_session(generation_uuid) as db:
+        if await self_mode(db) != "legacy":
+            return retired
         repository = AstrotypeV2Repository(db)
         revision: ProfileBirthDataRevision | None = None
         generation_query = None
@@ -505,6 +517,8 @@ async def _generate_natal_report_v2_async(
                     diagnostics={"force": force, "stage": "started"},
                 )
                 await db.commit()
+                if await self_mode(db) != "legacy":
+                    return retired
                 # Preserve visible running status, then reclaim and re-read before building the foundation.
                 generation = await db.scalar(generation_query)
                 if generation is None:
@@ -579,6 +593,8 @@ async def _generate_natal_report_v2_async(
                 # Persist evidence of delivery before any foundation work. The session
                 # advisory lock still owns execution while dispatch records its receipt independently.
                 await db.commit()
+                if await self_mode(db) != "legacy":
+                    return retired
             existing_report = await repository.get_latest_report_for_profile(
                 profile_id=profile_uuid,
                 user_id=user_uuid,
@@ -758,6 +774,8 @@ async def _generate_natal_report_v2_async(
 
             publishing_terminal = False
             try:
+                if await self_mode(db) != "legacy":
+                    return retired
                 segments = await _ensure_ready_segments(
                     repository=repository,
                     chart_id=chart.id,
@@ -799,6 +817,8 @@ async def _generate_natal_report_v2_async(
                     diagnostics={"stage": "publication_pending"},
                 )
                 await db.commit()
+                if await self_mode(db) != "legacy":
+                    return retired
                 await _publish_checkpointed_self_report(
                     repository,
                     report=report,
@@ -830,6 +850,8 @@ async def _generate_natal_report_v2_async(
                 if isinstance(db.bind, AsyncConnection) and db.bind.invalidated:
                     raise  # The connection-scoped delivery guard was lost; do not reconnect to publish.
                 await db.rollback()
+                if await self_mode(db) != "legacy":
+                    return retired
                 failed_report = await repository.get_report(report_id)
                 if failed_report is None:
                     raise
@@ -878,6 +900,8 @@ async def _generate_natal_report_v2_async(
             if isinstance(db.bind, AsyncConnection) and db.bind.invalidated:
                 raise
             await db.rollback()
+            if await self_mode(db) != "legacy":
+                return retired
             if generation_query is not None:
                 # A competing delivery may have completed while this one was rolling back.
                 generation = await db.scalar(generation_query)
@@ -1199,6 +1223,11 @@ async def _ensure_llm_segments(
         await repository.flush()
         await repository.session.commit()
 
+    # The running marker was committed separately. Reacquire permission for
+    # the whole bounded batch (including any provider-internal retries).
+    if await self_mode(repository.session) != "legacy":
+        raise RuntimeError("self_v2_retired")
+
     async def generate(section_input: SectionRenderInputV2) -> models.ReportSegmentGeneration:
         check_worker_soft_timeout()
         return await _generate_llm_segment_safely(
@@ -1210,6 +1239,11 @@ async def _ensure_llm_segments(
     async with asyncio.TaskGroup() as group:
         tasks = [group.create_task(generate(section_input)) for section_input in generation_inputs]
     generated_segments = [task.result() for task in tasks]
+    # Give a waiting drain priority over result persistence. No child shares
+    # the SQLAlchemy session and no result has been applied yet.
+    await repository.session.commit()
+    if await self_mode(repository.session) != "legacy":
+        raise RuntimeError("self_v2_retired")
 
     new_segments = _upsert_segments(existing_by_key=by_key, new_segments=generated_segments)
     if new_segments:

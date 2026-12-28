@@ -161,6 +161,7 @@ async def test_dispatch_failure_log_is_redacted(monkeypatch: pytest.MonkeyPatch)
     repository.mark_dispatched = AsyncMock()
     session = AsyncMock()
     warning = MagicMock()
+    monkeypatch.setattr("app.modules.profiles.dispatch.self_mode", AsyncMock(return_value="legacy"))
     monkeypatch.setattr("app.modules.profiles.dispatch.BirthDataRevisionRepository", lambda _session: repository)
     monkeypatch.setattr("app.modules.profiles.dispatch.logger.warning", warning)
 
@@ -190,6 +191,7 @@ async def test_dispatch_passes_revision_identity_to_retry_safe_worker(monkeypatc
     repository.mark_dispatched = AsyncMock()
     session = AsyncMock()
     sender = MagicMock()
+    monkeypatch.setattr("app.modules.profiles.dispatch.self_mode", AsyncMock(return_value="legacy"))
     monkeypatch.setattr("app.modules.profiles.dispatch.BirthDataRevisionRepository", lambda _session: repository)
 
     assert await dispatch_birth_data_revision(session, revision_id=revision.id, sender=sender) is True

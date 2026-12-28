@@ -7,9 +7,10 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf
-from app.modules.astrotype_v2.report_assembler import check_manuscript
+from app.modules.astrotype_v2.report_assembler import check_manuscript, load_self_original
 from app.modules.astrotype_v2.self_portrait import portrait_context
 from app.modules.astrotype_v2.self_prompts_v3 import EDITOR_V1
 from app.modules.llm.providers.deepseek import DeepSeekProvider
@@ -129,3 +130,9 @@ async def review(provider: DeepSeekProvider, source: Manuscript, *, limit_bytes:
     digest = source.digest
     patch = await provider.send_messages(messages=messages, schema=Edit, decode=_decode)
     return Decision(digest, patch, tuple(source.apply(patch, digest).items()))
+
+
+async def load_manuscript(db: AsyncSession, *, user_id: UUID, profile_id: UUID, edition_id: UUID) -> Manuscript:
+    accepted, original = await load_self_original(db, user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+    portrait_context(accepted)
+    return Manuscript.freeze(edition_id, accepted, {row["key"]: row["body"] for row in original["sections"]})

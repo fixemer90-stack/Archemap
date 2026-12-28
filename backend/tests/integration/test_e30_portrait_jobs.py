@@ -1,8 +1,16 @@
 import json
+from uuid import uuid4
+
+import pytest
+import respx
+from sqlalchemy import select
 
 from app.modules.astrotype_v2 import llm_segments as ll
+from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_editor as ed
 from app.modules.astrotype_v2.segment_inputs import SelfPacket
 from app.modules.astrotype_v2.self_jobs import Jobs
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 from tests.integration.test_e29_s08_fence import Factory, seed
 from tests.integration.test_e29_s08_fence import factory as factory
 from tests.integration.test_e29_s08_fence import private_pg as private_pg
@@ -38,3 +46,51 @@ async def test_e30_resume_portrait(factory: Factory) -> None:
             assert second and second.messages() == chapter.messages()
         else:
             assert await jobs.finish(eid, key, lease, ll.SelfChapter(version="self_chapter_v3", key=key, body="Текст."))
+
+
+async def test_editor_after_final_chapter(factory: Factory) -> None:
+    revision = "self_chapter_v3_portrait"
+    eid = await seed(factory, prompt=revision)
+    jobs = Jobs(factory)
+    token = await jobs.claim(eid, "")
+    assert token
+    req = await jobs.intent(eid, "", token)
+    assert req and isinstance(req.source, SelfPacket)
+    accepted = ll.accept_self(req.source, portrait(req.source), prompt=revision)
+    assert await jobs.finish(eid, "", token, accepted)
+    async with factory() as db:
+        edition = await db.get(m.SelfEditionV3, eid)
+        assert edition
+        scope = dict(edition_id=eid, user_id=edition.user_id, profile_id=edition.profile_id)
+    bodies = {k: f"Возможно, вам хочется тишины. Вариант {i}." for i, k in enumerate(accepted.plan.keys)}
+
+    async def finish(key: str) -> None:
+        lease = await jobs.claim(eid, key)
+        assert lease and await jobs.intent(eid, key, lease)
+        assert await jobs.finish(eid, key, lease, ll.SelfChapter(version="self_chapter_v3", key=key, body=bodies[key]))
+
+    for key in reversed(accepted.plan.keys[:-1]):
+        await finish(key)
+    provider = DeepSeekProvider(api_key=uuid4().hex, model="mock", timeout_seconds=2, max_retries=0)
+    reply = {"version": "self_edit_v1", "changes": [dict(key="action", before="тишины", after="времени")]}
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post("https://api.deepseek.com/chat/completions").respond(
+            200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(reply)}}]}
+        )
+        async with factory() as db:
+            with pytest.raises(ValueError, match="self_chapter_set"):
+                await ed.load_manuscript(db, **scope)
+        assert not route.called
+        await finish("potential")
+        async with factory() as db:
+            with pytest.raises(ValueError):
+                await ed.load_manuscript(db, **(scope | {"user_id": uuid4()}))
+            source = await ed.load_manuscript(db, **scope)
+        decision = await ed.review(provider, source, limit_bytes=100000)
+        assert route.call_count == 1
+        data = json.loads(json.loads(route.calls[0].request.content)["messages"][1]["content"])
+        assert [(c["key"], c["body"]) for c in data["chapters"]] == list(bodies.items())
+    assert dict(decision.bodies)["action"] == bodies["action"].replace("тишины", "времени")
+    async with factory() as db:
+        assert await ed.load_manuscript(db, **scope) == source
+        assert not await db.scalar(select(m.SelfPublicationV3).filter_by(edition_id=eid))

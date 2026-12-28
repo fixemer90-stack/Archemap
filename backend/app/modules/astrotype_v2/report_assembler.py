@@ -553,6 +553,14 @@ async def load_self_payload_v3(
     db: AsyncSession, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
 ) -> dict[str, list[dict[str, str]]]:
     """Read inside the authorized publisher's transaction. No switch or commit here."""
+    _, payload = await load_self_original(db, user_id=user_id, profile_id=profile_id, edition_id=edition_id)
+    return payload
+
+
+async def load_self_original(
+    db: AsyncSession, *, user_id: uuid.UUID, profile_id: uuid.UUID, edition_id: uuid.UUID
+) -> tuple[AcceptedSelf, dict[str, list[dict[str, str]]]]:
+    """Keep the verified source and its private synthesis together inside the backend."""
     scope = dict(user_id=user_id, profile_id=profile_id, edition_id=edition_id)
     try:
         accepted = await AstrotypeV2Repository(db).load_self_synthesis(**scope)
@@ -570,4 +578,4 @@ async def load_self_payload_v3(
     if edition is None or job is None:
         raise ValueError("self_assembly_unavailable")
     rows = await db.scalars(select(models.SelfChapterV3).filter_by(**scope).execution_options(populate_existing=True))
-    return assemble_self_v3(edition, job, accepted, rows.all())
+    return accepted, assemble_self_v3(edition, job, accepted, rows.all())

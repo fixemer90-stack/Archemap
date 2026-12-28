@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, cast
 
 from app.modules.astrotype_v2 import models
 from app.modules.astrotype_v2.segment_errors import public_error_code
@@ -13,44 +12,6 @@ from app.modules.profiles.models import PersonProfile
 
 PROGRESS_CONTRACT_VERSION = "astrotype_v2_report_progress_v1"
 REPORT_API_CONTRACT_VERSION = "astrotype_v2_report_api_v1"
-
-
-class SupportsDelay(Protocol):
-    """Queue task object exposing Celery-like delay."""
-
-    def delay(self, **kwargs: str | bool) -> object:
-        """Enqueue work and return a backend-specific task handle."""
-
-
-@dataclass(frozen=True)
-class EnqueuedGenerationResponse:
-    """Accepted async generation response plus HTTP status metadata."""
-
-    payload: dict[str, Any]
-    status_code: int = 202
-
-
-def build_generation_accepted_response(
-    *,
-    profile_id: uuid.UUID,
-    user_id: uuid.UUID,
-    generation_id: uuid.UUID,
-    force: bool,
-) -> dict[str, Any]:
-    """Build multi-client response for queued v2 report generation."""
-
-    generation_id_text = str(generation_id)
-    return {
-        "contract_version": "astrotype_v2_generation_job_v1",
-        "generation_id": generation_id_text,
-        "profile_id": str(profile_id),
-        "user_id": str(user_id),
-        "status": "queued",
-        "force": force,
-        "links": {
-            "progress": f"/api/v1/astrotype-v2/reports/generations/{generation_id_text}",
-        },
-    }
 
 
 def self_receipt(profile_id: uuid.UUID, report_id: uuid.UUID, generation_id: uuid.UUID | None = None) -> dict[str, Any]:
@@ -66,31 +27,6 @@ def self_receipt(profile_id: uuid.UUID, report_id: uuid.UUID, generation_id: uui
         result.update(status="queued", generation_id=str(generation_id), narrative_version="self_v3")
         result["links"]["progress"] = f"{root}/generations/{generation_id}"
     return result
-
-
-def enqueue_v2_report_generation(
-    *,
-    profile_id: uuid.UUID,
-    user_id: uuid.UUID,
-    queue: SupportsDelay,
-    force: bool,
-) -> EnqueuedGenerationResponse:
-    """Enqueue v2 generation without running the long pipeline in the request."""
-
-    generation_id = uuid.uuid4()
-    payload = build_generation_accepted_response(
-        profile_id=profile_id,
-        user_id=user_id,
-        generation_id=generation_id,
-        force=force,
-    )
-    queue.delay(
-        profile_id=str(profile_id),
-        user_id=str(user_id),
-        generation_id=payload["generation_id"],
-        force=force,
-    )
-    return EnqueuedGenerationResponse(payload=payload)
 
 
 def build_report_progress_v2(

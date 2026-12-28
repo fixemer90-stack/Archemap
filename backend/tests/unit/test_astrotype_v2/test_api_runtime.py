@@ -67,34 +67,16 @@ def test_reused_failed_report_controls_generation_segment_projection() -> None:
     assert running.status == "running"
 
 
-def test_build_generation_accepted_response_enqueues_profile_job_without_running_pipeline_inline() -> None:
-    from app.modules.astrotype_v2.api_runtime import build_generation_accepted_response, enqueue_v2_report_generation
+def test_self_api_can_describe_receipts_but_has_no_legacy_producer() -> None:
+    from app.modules.astrotype_v2 import api_runtime, router
 
-    profile_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    queue = MagicMock()
-
-    response = enqueue_v2_report_generation(profile_id=profile_id, user_id=user_id, queue=queue, force=False)
-
-    assert response.status_code == 202
-    assert response.payload["status"] == "queued"
-    assert response.payload["profile_id"] == str(profile_id)
-    assert response.payload["generation_id"]
-    queue.delay.assert_called_once_with(
-        profile_id=str(profile_id),
-        user_id=str(user_id),
-        generation_id=response.payload["generation_id"],
-        force=False,
-    )
-
-    accepted = build_generation_accepted_response(
-        profile_id=profile_id,
-        user_id=user_id,
-        generation_id=uuid.UUID(response.payload["generation_id"]),
-        force=True,
-    )
-    assert accepted["force"] is True
-    assert accepted["links"]["progress"].startswith("/api/v1/astrotype-v2/reports/generations/")
+    assert not hasattr(api_runtime, "enqueue_v2_report_generation")
+    assert not hasattr(router, "_enqueue_persisted_v2_generation")
+    profile_id, report_id, generation_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    assert api_runtime.self_receipt(profile_id, report_id)["status"] == "already_exists"
+    receipt = api_runtime.self_receipt(profile_id, report_id, generation_id)
+    assert receipt["narrative_version"] == "self_v3"
+    assert receipt["links"]["progress"].endswith(str(generation_id))
 
 
 def test_build_report_progress_v2_exposes_segment_level_state_and_overall_status() -> None:

@@ -10,7 +10,6 @@ import httpx
 import pytest
 import respx
 from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.security import create_access_token
@@ -253,28 +252,12 @@ async def test_e29_14_02_unconfirmed_time(client: httpx.AsyncClient, sessions: S
         assert await db.scalar(select(m.SelfSnapshotV3.id)) is None
 
 
-@pytest.mark.parametrize("after_send", [False, True])
-async def test_e29_14_03_cutover_between_checkpoints(
-    client: httpx.AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch, after_send: bool
-) -> None:
-    from app.modules.astrotype_v2 import router
-
+@pytest.mark.parametrize("force", [False, True])
+async def test_retired_before_initial_switch(client: httpx.AsyncClient, sessions: Sessions, force: bool) -> None:
+    # Even a new database starts closed, never with an implicit V2 generation.
     _, pid = await profile(client, sessions)
-    send = Mock()
-    monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.delay", send)
-    original = router._lock_report_owner
-    checkpoints = []
-
-    async def lock(db: AsyncSession, user_id: UUID, *, retry: bool = False) -> None:
-        checkpoints.append(user_id)
-        if len(checkpoints) == (3 if after_send else 2):
-            await activate(sessions)
-        await original(db, user_id, retry=retry)
-
-    monkeypatch.setattr(router, "_lock_report_owner", lock)
-    response = await client.post(BASE, json={"profile_id": str(pid)})
-    assert response.status_code == 503
-    assert send.call_count == int(after_send)
+    response = await client.post(BASE, json={"profile_id": str(pid), "force": force})
+    assert response.status_code == (409 if force else 503)
     async with sessions() as db:
-        assert await db.scalar(select(m.NatalReportGeneration.celery_task_id)) is None
+        assert await db.scalar(select(m.NatalReportGeneration.id)) is None
         assert await db.scalar(select(m.SelfQuotaDebitV3.id)) is None

@@ -5,30 +5,24 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from typing import Annotated, Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, StrictBool, ValidatorFunctionWrapHandler, WrapValidator
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.dependencies import get_current_user, get_db
-from app.modules.analytics.schemas import BusinessEventInput, EventType, Product
-from app.modules.analytics.service import emit_business_event
 from app.modules.astrotype_v2 import models, self_cutover
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE, report_access_operation
 from app.modules.astrotype_v2.api_runtime import (
-    EnqueuedGenerationResponse,
-    build_generation_accepted_response,
     build_generation_status_payload,
     build_report_progress_v2,
     build_report_read_payload_v2,
     public_reader_copy,
     public_segment_payload,
 )
-from app.modules.astrotype_v2.business_events import emit_self_generation_failure
 from app.modules.astrotype_v2.fact_view import build_fact_evidence_payload
 from app.modules.astrotype_v2.infographic_data import build_infographic_api_payload_v2
 from app.modules.astrotype_v2.pdf import generate_self_pdf, generate_v2_report_pdf
@@ -92,42 +86,15 @@ async def generate_v2_report(
     mode = await self_cutover.self_mode(db)
     if body.narrative_version:
         raise HTTPException(409, "generation_retired")
-    if mode != "legacy":
-        return await open_self(
-            repository,
-            current_user,
-            body.profile_id,
-            mode=mode,
-            request_id=body.request_id,
-            force=body.force,
-            upgrade=body.upgrade,
-        )
-    if body.upgrade:
-        raise HTTPException(409, "Upgrade not available")
-    latest_report = await repository.get_latest_report_for_profile(profile_id=body.profile_id, user_id=current_user)
-    if latest_report is not None and not body.force:
-        return JSONResponse(
-            status_code=status.HTTP_200_OK,
-            content={
-                "contract_version": "astrotype_v2_generation_job_v1",
-                "status": "already_exists",
-                "profile_id": str(body.profile_id),
-                "report_id": str(latest_report.id),
-                "links": {"report": f"/api/v1/astrotype-v2/reports/{latest_report.id}"},
-            },
-        )
-
-    from workers.tasks.astrotype_v2 import generate_natal_report_v2
-
-    response = await _enqueue_persisted_v2_generation(
-        repository=repository,
-        db=db,
-        profile_id=body.profile_id,
-        user_id=current_user,
-        queue=generate_natal_report_v2,
+    return await open_self(
+        repository,
+        current_user,
+        body.profile_id,
+        mode=mode,
+        request_id=body.request_id,
         force=body.force,
+        upgrade=body.upgrade,
     )
-    return JSONResponse(status_code=response.status_code, content=response.payload)
 
 
 async def _self_read(
@@ -432,127 +399,7 @@ async def regenerate_v2_report(
             raise HTTPException(422, "Invalid idempotency key") from None
         receipt = await accept_retry(db, current_user, report_id, retry.generation_id, key)
         return JSONResponse(status_code=202, content=receipt)
-    if mode != "legacy":
-        raise HTTPException(409, "new_edition_required")
-    chart = await repository.get_chart(report.chart_id)
-    if chart is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chart is not available")
-
-    from workers.tasks.astrotype_v2 import generate_natal_report_v2
-
-    response = await _enqueue_persisted_v2_generation(
-        repository=repository,
-        db=db,
-        profile_id=chart.profile_id,
-        user_id=current_user,
-        queue=generate_natal_report_v2,
-        force=(body.force if isinstance(body, RegenerateV2ReportRequest) else True),
-    )
-    payload = {**response.payload, "previous_report_id": str(report.id)}
-    return JSONResponse(status_code=response.status_code, content=payload)
-
-
-async def _enqueue_persisted_v2_generation(
-    *,
-    repository: AstrotypeV2Repository,
-    db: AsyncSession,
-    profile_id: UUID,
-    user_id: UUID,
-    queue: Any,
-    force: bool,
-) -> EnqueuedGenerationResponse:
-    generation_id = uuid4()
-    generation = models.NatalReportGeneration(
-        generation_id=generation_id,
-        user_id=user_id,
-        profile_id=profile_id,
-        status="queued",
-        diagnostics={"force": force},
-    )
-    await repository.add(generation)
-    await repository.flush()
-    if settings.BUSINESS_MONITORING_ENABLED:
-        await emit_business_event(
-            db,
-            BusinessEventInput(
-                event_type=EventType.REPORT_REQUESTED,
-                entity_id=generation_id,
-                subject_id=user_id,
-                product=Product.SELF,
-                occurred_at=generation.created_at,
-            ),
-        )
-    await db.commit()
-
-    async def recheck_access() -> None:
-        await _lock_report_owner(db, user_id)
-        if not await repository.profile_is_owned(profile_id=profile_id, user_id=user_id):
-            raise HTTPException(404, "Profile not found")
-        await _require_basic_report_access(db=db, user_id=user_id)
-
-    published = False
-    publish_error = None
-    try:
-        async with db.begin():
-            await recheck_access()
-            if await self_cutover.self_mode(db) != "legacy":
-                raise HTTPException(503, "generation_paused")
-            try:
-                task = queue.delay(
-                    profile_id=str(profile_id),
-                    user_id=str(user_id),
-                    generation_id=str(generation_id),
-                    force=force,
-                )
-                published = True
-            except Exception as exc:
-                publish_error = exc
-
-        # Dispatch released the locks. Reauthorize before loading diagnostics
-        # even if the broker outcome was ambiguous and the worker may have won.
-        async with db.begin():
-            await recheck_access()
-            if await self_cutover.self_mode(db) != "legacy":
-                raise HTTPException(503, "generation_paused")
-            await db.refresh(generation, with_for_update=True)
-            abandoned = publish_error is not None and generation.status == "queued"
-            if abandoned:
-                generation.status = "failed"
-                generation.diagnostics = {"force": force, "error_code": "self_queue_unavailable"}
-                await emit_self_generation_failure(db, generation)
-            elif generation.status == "queued":
-                generation.celery_task_id = str(getattr(task, "id", "")) or None
-    except HTTPException:
-        if published:
-            # The worker owns a successfully published job, even after revocation.
-            raise
-        # Do not reload diagnostics after revocation, or leave undispatched work queued.
-        job = models.NatalReportGeneration
-        async with db.begin():
-            if await self_cutover.self_mode(db) != "legacy":
-                # The cutover also freezes historical diagnostics. Never overwrite the barrier.
-                raise
-            failed = await db.scalar(
-                update(job)
-                .where(job.generation_id == generation_id, job.status == "queued")
-                .values(status="failed", diagnostics={"force": force, "error_code": "access_revoked"})
-                .returning(job.id)
-            )
-            if failed is not None:
-                await emit_self_generation_failure(db, generation)
-        raise
-    if abandoned:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Self queue unavailable"
-        ) from publish_error
-    payload = build_generation_accepted_response(
-        profile_id=profile_id,
-        user_id=user_id,
-        generation_id=generation_id,
-        force=force,
-    )
-    payload["celery_task_id"] = generation.celery_task_id
-    return EnqueuedGenerationResponse(payload=payload)
+    raise HTTPException(409, "new_edition_required")
 
 
 async def _owned_generation_edition(*, db: AsyncSession, generation_id: UUID, current_user: UUID) -> UUID | None:

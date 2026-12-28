@@ -114,8 +114,8 @@ async def test_e29_09_10_legacy(client: httpx.AsyncClient, sessions: Sessions, d
     body = {"profile_id": str(pid)}
     assert check(await client.post(BASE, json=body), ROOT, 200)["report_id"] == str(rid)
     delay.assert_not_called()
-    queued = check(await client.post(BASE, json={**body, "force": True}), ROOT, 202)
-    check(await client.get(queued["links"]["progress"]), STATUS, 200)
+    forced = await client.post(BASE, json={**body, "force": True})
+    assert forced.status_code == 409 and forced.json() == {"detail": "new_edition_required"}
     job = check(await client.get(f"{BASE}/generations/{gid}"), STATUS, 200)
     reject(STATUS, job, "links", extra={"narrative_version": "self_v3"})
     reject(STATUS, job, "sections", 0, extra={"key": "desires"})
@@ -132,15 +132,14 @@ async def test_e29_09_10_legacy(client: httpx.AsyncClient, sessions: Sessions, d
     reject(DETAIL, detail, "report", "narrative_payload", "sections", 0, extra={"key": "desires"})
     reject(DETAIL, detail, "report", "assembled_payload", extra={"nested": [{"narrative_version": "self_v3"}]})
     check(await client.get(path + "/pdf"), PDF, 200)
-    retry = check(await client.post(path + "/regenerate"), RETRY, 202)
-    reject(RETRY, retry, extra={"retry_id": str(uuid4())})
-    check(await client.post(path + "/regenerate", json={"force": True}), RETRY, 202)
+    check(await client.post(path + "/regenerate"), RETRY, 409)
+    check(await client.post(path + "/regenerate", json={"force": True}), RETRY, 409)
     check(await client.post(path + "/regenerate", json={"scope": "failed_only", "generation_id": str(gid)}), RETRY, 409)
-    assert delay.call_count == 3
+    delay.assert_not_called()
 
 
 async def test_e29_09_10_v3_retry(client: httpx.AsyncClient, sessions: Sessions) -> None:
-    # V3 admission is internal; the public create endpoint still queues V2 only.
+    # A frozen V3 edition can only resume its missing chapters.
     # Verify before admission so the job pins a publishable source for manual retry.
     async with sessions.begin() as db:
         pair = await owner(db)
@@ -221,7 +220,7 @@ async def test_e29_09_10_published(client: httpx.AsyncClient, sessions: Sessions
     check(await client.get(f"{BASE}/{eid}/pdf"), PDF, 200)
     check(await client.get(f"{BASE}/{old}/pdf"), PDF, 200)
     check(await client.get(f"{BASE}/{old}"), DETAIL, 200)
-    # No implicit upgrade for an old client even with a published V3.
+    # Reopening returns the active V3; the previous report remains available by ID.
     opened = check(await client.post(BASE, json={"profile_id": str(source.profile_id)}), ROOT, 200)
-    assert opened["report_id"] == str(old)
+    assert opened["report_id"] == str(eid)
     delay.assert_not_called()

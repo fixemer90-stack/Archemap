@@ -3,7 +3,6 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -151,8 +150,8 @@ async def test_e29_09_06_access(
         assert (await request(token))[0] == 403
         check.assert_awaited_once_with(uid, BASIC_REPORT_TYPE)
     status, _ = await request(token, denied=False)
-    assert status == (202 if route.operation == "regenerate" else 200)
-    assert send.call_count == int(route.operation == "regenerate")
+    assert status == (409 if route.operation == "regenerate" else 200)
+    send.assert_not_called()
     assert pdf.call_count == int(route.operation == "export")
     send.reset_mock()
     pdf.reset_mock()
@@ -213,80 +212,35 @@ async def test_revocation_after_auth(
 
 
 @pytest.mark.parametrize("revoke", ["inactive", "unverified", "transfer"])
-async def test_revocation_between_commit_and_dispatch(
-    client: AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch, revoke: str
+@pytest.mark.parametrize("operation", ["create", "regenerate"])
+async def test_retired_force_checks_authorization_without_dispatch(
+    client: AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch, revoke: str, operation: str
 ) -> None:
-    uid, pid, _, gid = await legacy(sessions)
+    uid, pid, rid, gid = await legacy(sessions)
     other, _, _, _ = await legacy(sessions)
-    commit = AsyncSession.commit
-
-    async def commit_then_revoke(db: AsyncSession) -> None:
-        await commit(db)
-        async with sessions.begin() as writer:
-            if revoke == "transfer":
-                await writer.execute(update(PersonProfile).where(PersonProfile.id == pid).values(user_id=other))
-            else:
-                field = "is_active" if revoke == "inactive" else "is_verified"
-                await writer.execute(update(User).where(User.id == uid).values({field: False}))
-
-    monkeypatch.setattr(AsyncSession, "commit", commit_then_revoke)
-    send = Mock()
+    send = Mock(side_effect=AssertionError)
     monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.delay", send)
     client.cookies.set("access_token", create_access_token(str(uid))[0])
-    response = await client.post("/api/v1/astrotype-v2/reports", json={"profile_id": str(pid), "force": True})
+    url = "/api/v1/astrotype-v2/reports"
+    body: dict[str, object] = {"force": True}
+    if operation == "regenerate":
+        url += f"/{rid}/regenerate"
+    else:
+        body["profile_id"] = str(pid)
+    assert (await client.post(url, json=body)).status_code == 409
+    async with sessions.begin() as writer:
+        if revoke == "transfer":
+            await writer.execute(update(PersonProfile).where(PersonProfile.id == pid).values(user_id=other))
+        else:
+            field = "is_active" if revoke == "inactive" else "is_verified"
+            await writer.execute(update(User).where(User.id == uid).values({field: False}))
+    response = await client.post(url, json=body)
+    assert response.status_code == {"inactive": 401, "unverified": 403, "transfer": 404}[revoke]
     send.assert_not_called()
-    assert response.status_code == {"inactive": 401, "unverified": 403, "transfer": 404}[revoke]
     async with sessions() as reader:
         job = m.NatalReportGeneration
-        failed = (await reader.scalars(select(job).where(job.user_id == uid, job.generation_id != gid))).one()
-        assert failed.status == "failed" and failed.celery_task_id is None
-
-
-@pytest.mark.parametrize("publish_error", [False, True])
-@pytest.mark.parametrize("revoke", ["inactive", "unverified", "transfer"])
-async def test_revocation_after_dispatch(
-    client: AsyncClient,
-    sessions: Sessions,
-    monkeypatch: pytest.MonkeyPatch,
-    sql: list[str],
-    publish_error: bool,
-    revoke: str,
-) -> None:
-    uid, pid, _, _ = await legacy(sessions)
-    other, _, _, _ = await legacy(sessions)
-    send = Mock(side_effect=RuntimeError("broker unavailable") if publish_error else None)
-    monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.delay", send)
-    begin = AsyncSession.begin
-    revoked = False
-
-    @asynccontextmanager
-    async def revoke_after_dispatch(db: AsyncSession) -> AsyncIterator[None]:
-        nonlocal revoked
-        async with begin(db):
-            yield
-        if send.called and not revoked:
-            async with sessions() as writer:
-                if revoke == "transfer":
-                    await writer.execute(update(PersonProfile).where(PersonProfile.id == pid).values(user_id=other))
-                else:
-                    field = "is_active" if revoke == "inactive" else "is_verified"
-                    await writer.execute(update(User).where(User.id == uid).values({field: False}))
-                await writer.commit()
-            revoked = True
-            sql.clear()
-
-    monkeypatch.setattr(AsyncSession, "begin", revoke_after_dispatch)
-    client.cookies.set("access_token", create_access_token(str(uid))[0])
-    response = await client.post("/api/v1/astrotype-v2/reports", json={"profile_id": str(pid), "force": True})
-    send.assert_called_once()
-    assert revoked
-    metadata_only([statement for statement in sql if statement.startswith("SELECT")])
-    assert response.status_code == {"inactive": 401, "unverified": 403, "transfer": 404}[revoke]
-    async with sessions() as reader:
-        job = m.NatalReportGeneration
-        gid = UUID(send.call_args.kwargs["generation_id"])
-        state = await reader.scalar(select(job.status).where(job.generation_id == gid))
-        assert state == ("failed" if publish_error else "queued")
+        assert (await reader.scalars(select(job.generation_id).where(job.user_id == uid))).all() == [gid]
+        assert await reader.scalar(select(m.SelfJobV3.id).where(m.SelfJobV3.user_id == uid)) is None
 
 
 async def test_e29_09_06_foreign_links(client: AsyncClient, sessions: Sessions, sql: list[str]) -> None:

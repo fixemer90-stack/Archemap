@@ -722,6 +722,14 @@ class AstrotypeV2Repository:
             limitations=tuple(row.limitations),
         )
 
+    async def _synthesis_prompt(self, edition_id: uuid.UUID) -> str:
+        job = models.SelfJobV3
+        policy = await self.session.scalar(select(job.policy).where(job.edition_id == edition_id))
+        # Early E29 editions predate durable jobs; only their original schema is valid.
+        if policy is None:
+            return "self_chapter_v3_initial"
+        return str(policy["prompt"])
+
     async def save_self_synthesis(
         self,
         *,
@@ -741,7 +749,9 @@ class AstrotypeV2Repository:
             scope=accepted.packet.scope,
             proof_snapshot=edition.chart,
         )
-        validated = accept_self(packet, json.loads(accepted.synthesis_json))
+        validated = accept_self(
+            packet, json.loads(accepted.synthesis_json), prompt=await self._synthesis_prompt(edition_id)
+        )
         if accepted != validated or (edition.plan_version, edition.plan) != (
             validated.plan.version,
             validated.plan.keys,
@@ -783,7 +793,7 @@ class AstrotypeV2Repository:
             edition.snapshot_id, edition.facts, edition.limitations, scope=row.scope, proof_snapshot=edition.chart
         )
         plan = restore_self_outline(json.dumps(row.outline).encode())
-        accepted = accept_self(packet, row.synthesis)
+        accepted = accept_self(packet, row.synthesis, prompt=await self._synthesis_prompt(edition_id))
         if (
             packet.refs != row.references_map
             or plan != accepted.plan

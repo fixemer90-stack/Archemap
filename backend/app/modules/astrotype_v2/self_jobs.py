@@ -97,6 +97,7 @@ _JOB_PROMPTS = (
     "self_chapter_v3_depth",
     "self_chapter_v3_wording",
     "self_chapter_v3_output",
+    "self_chapter_v3_portrait",
 )
 
 
@@ -118,7 +119,7 @@ async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.Self
         scope=(first.usage or {})["scope"],
         proof_snapshot=source.chart,
     )
-    return ll.self_request(packet)
+    return ll.SelfRequest(packet, None, job.policy["prompt"])
 
 
 def _recover(job: Job, history: list[Attempt], now: datetime) -> None:

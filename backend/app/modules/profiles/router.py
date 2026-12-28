@@ -15,8 +15,6 @@ from app.dependencies import get_current_user, get_db
 from app.infrastructure.geocoding import NominatimGeocoder
 from app.infrastructure.redis import get_redis_client
 from app.infrastructure.timezone import TimezoneResolver
-from app.modules.astrotype_v2.self_cutover import self_mode
-from app.modules.profiles.dispatch import dispatch_birth_data_revision
 from app.modules.profiles.observability import birth_data_refinement_telemetry
 from app.modules.profiles.refinement import (
     COOLDOWN_WINDOW,
@@ -281,18 +279,6 @@ async def create_birth_data_refinement(
         return _refinement_error(exc, status.HTTP_503_SERVICE_UNAVAILABLE)
 
     revision = result.revision
-    # Old receipts survive cutover; only a legacy generation may use this relay.
-    legacy = revision.generation_id is not None and await self_mode(db) == "legacy"
-    if legacy and not await dispatch_birth_data_revision(db, revision_id=revision.id):
-        birth_data_refinement_telemetry.record_request("enqueue_failed")
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Birth-data refinement could not be queued",
-                "code": "refinement_enqueue_unavailable",
-            },
-        )
-
     birth_data_refinement_telemetry.record_request("accepted")
     return BirthDataRefinementAcceptedResponse(
         revision_id=revision.id,
@@ -339,7 +325,7 @@ async def get_birth_data_refinement_revision(
         revision_status = map_generation_status(generation.status) if generation is not None else revision.status
         report_id = revision.report_id or (generation.report_id if generation is not None else None)
         error_code = revision.error_code
-        if revision_status in {"queued", "processing"} and await self_mode(db) != "legacy":
+        if revision_status in {"queued", "processing"}:
             revision_status, report_id, error_code = "failed", None, "report_generation_failed"
     return BirthDataRevisionStatusResponse(
         revision_id=revision.id,

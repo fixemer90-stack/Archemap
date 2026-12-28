@@ -110,7 +110,6 @@ async def test_e29_14_06_late_result(sessions: Sessions) -> None:
 
 async def test_e29_14_05_refinement_queue(sessions: Sessions) -> None:
     from unittest.mock import Mock
-    from uuid import uuid4
 
     from app.core.exceptions import ConflictError
     from app.modules.astrotype_v2.self_cutover import transition
@@ -122,14 +121,15 @@ async def test_e29_14_05_refinement_queue(sessions: Sessions) -> None:
         uid, pid = await owner(db)
         other, second = await owner(db)
         snapshot = BirthDataSnapshot(None, "unknown", "Synthetic", 50, 10, "UTC")
-        await BirthDataRevisionRepository(db).create_revision(
-            user_id=uid,
-            profile_id=pid,
-            new_snapshot=snapshot,
-            idempotency_key="one",
-            request_hash="a" * 64,
-            generation_id=uuid4(),
-        )
+        with pytest.raises(ConflictError) as denied:
+            await BirthDataRevisionRepository(db).create_revision(
+                user_id=uid,
+                profile_id=pid,
+                new_snapshot=snapshot,
+                idempotency_key="one",
+                request_hash="a" * 64,
+            )
+        assert denied.value.code == "birth_data_refinement_disabled"
     async with sessions.begin() as db:
         await transition(db, expected_epoch=0, target="draining")
     sender = Mock()
@@ -143,7 +143,6 @@ async def test_e29_14_05_refinement_queue(sessions: Sessions) -> None:
                 new_snapshot=snapshot,
                 idempotency_key="two",
                 request_hash="b" * 64,
-                generation_id=uuid4(),
             )
 
 

@@ -40,7 +40,7 @@ BODY = dict(
 @pytest.fixture(autouse=True)
 def enable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", True)
-    monkeypatch.setattr("app.modules.profiles.router.dispatch_birth_data_revision", Mock(side_effect=AssertionError))
+    monkeypatch.setattr("celery.app.task.Task.apply_async", Mock(side_effect=AssertionError))
 
 
 @pytest.mark.parametrize("outcome", ["success", "timeout", "stale", "expired_publication", "partial"])
@@ -199,12 +199,18 @@ async def test_stalled_refinement(client: httpx.AsyncClient, sessions: Sessions)
         assert await db.scalar(select(ProfileBirthDataRevision.status)) == "failed"
 
 
-@pytest.mark.parametrize("case", ["paused", "disabled", "approximate", "offset", "invalid_policy"])
+@pytest.mark.parametrize(
+    "case", ["legacy", "draining", "paused", "disabled", "approximate", "offset", "invalid_policy"]
+)
 async def test_rejected_refinement(
     client: httpx.AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     _, pid = await profile(client, sessions)
-    await activate(sessions)
+    if case == "draining":
+        async with sessions.begin() as db:
+            await self_cutover.transition(db, expected_epoch=0, target="draining")
+    elif case != "legacy":
+        await activate(sessions)
     path = f"/api/v1/profiles/{pid}/birth-data-refinements"
     payload = BODY.copy()
     if case == "paused":
@@ -216,7 +222,7 @@ async def test_rejected_refinement(
         monkeypatch.setattr(settings, "LLM_MODEL", "")
     elif case == "approximate":
         payload["birth_time_accuracy"] = "approximate"
-    else:
+    elif case == "offset":
         payload["birth_time"] = "11:45:00+02:00"
     resp = await client.post(path, json=payload, headers={"Idempotency-Key": str(uuid4())})
     if case in {"approximate", "offset"}:
@@ -235,26 +241,51 @@ async def test_rejected_refinement(
             assert await db.scalar(select(model.id)) is None
 
 
-async def test_legacy_replay_after_cutover(
-    client: httpx.AsyncClient, sessions: Sessions, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, pid = await profile(client, sessions)
+@pytest.mark.parametrize("status", ["queued", "ready"])
+async def test_legacy_receipt_never_relays(client: httpx.AsyncClient, sessions: Sessions, status: str) -> None:
+    from app.modules.profiles.refinement import canonical_request_hash
+    from app.modules.profiles.schemas import BirthDataRefinementRequest
+
+    uid, pid = await profile(client, sessions)
     path = f"/api/v1/profiles/{pid}/birth-data-refinements"
-    headers = {"Idempotency-Key": str(uuid4())}
-    send = AsyncMock(return_value=True)
-    monkeypatch.setattr("app.modules.profiles.router.dispatch_birth_data_revision", send)
-    resp = await client.post(path, json=BODY, headers=headers)
-    assert resp.status_code == 202
-    await activate(sessions)
-    assert (await client.post(path, json=BODY, headers=headers)).json() == resp.json()
-    send.assert_awaited_once()
-    progress = await client.get(path + "/" + resp.json()["revision_id"])
-    assert progress.json()["status"] == "failed"
+    key, gid, rid = str(uuid4()), uuid4(), uuid4()
+    headers = {"Idempotency-Key": key}
+    async with sessions.begin() as db:
+        db.add(m.NatalReportGeneration(user_id=uid, profile_id=pid, generation_id=gid, status=status))
+        await db.flush()
+        db.add(
+            ProfileBirthDataRevision(
+                id=rid,
+                user_id=uid,
+                profile_id=pid,
+                generation_id=gid,
+                status=status,
+                previous_snapshot={"birth_time": "10:00:00"},
+                new_snapshot=BODY,
+                changed_fields=["birth_time"],
+                idempotency_key=key,
+                request_hash=canonical_request_hash(pid, BirthDataRefinementRequest.model_validate(BODY)),
+            )
+        )
+    send = Mock(side_effect=AssertionError)
+    for cutover in (False, True):
+        if cutover:
+            await activate(sessions)
+        resp = await client.post(path, json=BODY, headers=headers)
+        assert resp.status_code == 202
+        assert resp.json()["revision_id"] == str(rid) and resp.json()["generation_id"] == str(gid)
+        progress = await client.get(f"{path}/{rid}")
+        assert progress.json()["status"] == ("failed" if status == "queued" else "ready")
+        async with sessions() as db:
+            revision = (await db.scalars(select(ProfileBirthDataRevision))).one()
+            assert revision.status == status and revision.dispatch_attempts == 0
+            assert await dispatch_pending_birth_data_revisions(db, sender=send) == (0, 0)
+        send.assert_not_called()
     async with sessions() as db:
-        await dispatch_pending_birth_data_revisions(db, sender=Mock(side_effect=AssertionError))
-    async with sessions() as db:
-        assert await db.scalar(select(ProfileBirthDataRevision.status)) == "failed"
+        assert (await db.scalars(select(m.NatalReportGeneration.status))).one() == status
         assert await db.scalar(select(m.SelfJobV3.id)) is None
+        assert await db.scalar(select(PersonProfile.birth_time)) == time(10)
+        assert await db.scalar(select(ProfileBirthDataRevision.dispatch_status)) == "pending"
 
 
 async def test_revision_integrity(client: httpx.AsyncClient, sessions: Sessions, jobs_template: dict[str, str]) -> None:

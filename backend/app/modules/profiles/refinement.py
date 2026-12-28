@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -163,7 +163,6 @@ class BirthDataRevisionRepository:
         new_snapshot: BirthDataSnapshot | Callable[[PersonProfile], Awaitable[BirthDataSnapshot]],
         idempotency_key: str,
         request_hash: str,
-        generation_id: uuid.UUID,
         now: datetime | None = None,
     ) -> BirthDataRevisionCreateResult:
         await self._lock_user(user_id)
@@ -179,7 +178,7 @@ class BirthDataRevisionRepository:
             return BirthDataRevisionCreateResult(revision=existing, created=False)
 
         mode = await self_mode(self.session)
-        if mode != "legacy" and (mode != "v3_only" or not settings.self_v3_write_enabled):
+        if mode != "v3_only" or not settings.self_v3_write_enabled:
             raise ConflictError("Birth-data refinement unavailable", code="birth_data_refinement_disabled")
         # A replay does not require a fresh selection token. For new commands
         # validate the place against the locked profile, not a pre-lock copy.
@@ -220,22 +219,9 @@ class BirthDataRevisionRepository:
             profile.longitude = new_snapshot.longitude
             profile.timezone = new_snapshot.timezone
 
-            if mode == "v3_only":
-                from app.modules.profiles.self_refinement import admit_refinement
+            from app.modules.profiles.self_refinement import admit_refinement
 
-                generation_id = await admit_refinement(self.session, profile)
-                occurred_at = committed_at
-            else:
-                generation = NatalReportGeneration(
-                    generation_id=generation_id,
-                    user_id=user_id,
-                    profile_id=profile_id,
-                    status="queued",
-                    diagnostics={"source": "birth_data_refinement"},
-                )
-                self.session.add(generation)
-                await self.session.flush()
-                occurred_at = generation.created_at
+            job_id = await admit_refinement(self.session, profile)
             revision = ProfileBirthDataRevision(
                 user_id=user_id,
                 profile_id=profile_id,
@@ -243,9 +229,8 @@ class BirthDataRevisionRepository:
                 new_snapshot=new_snapshot.to_dict(),
                 changed_fields=changed_fields,
                 status="queued",
-                generation_id=generation_id if mode == "legacy" else None,
-                self_job_id=generation_id if mode == "v3_only" else None,
-                dispatch_status="dispatched" if mode == "v3_only" else "pending",
+                self_job_id=job_id,
+                dispatch_status="dispatched",
                 idempotency_key=idempotency_key,
                 request_hash=request_hash,
                 created_at=committed_at,
@@ -258,10 +243,10 @@ class BirthDataRevisionRepository:
                 self.session,
                 BusinessEventInput(
                     event_type=EventType.REPORT_REQUESTED,
-                    entity_id=generation_id,
+                    entity_id=job_id,
                     subject_id=user_id,
                     product=Product.SELF,
-                    occurred_at=occurred_at,
+                    occurred_at=committed_at,
                 ),
             )
         return BirthDataRevisionCreateResult(revision=revision, created=True)
@@ -302,65 +287,6 @@ class BirthDataRevisionRepository:
             select(NatalReportGeneration).where(NatalReportGeneration.generation_id == generation_id)
         )
         return generation
-
-    async def claim_dispatch(
-        self,
-        *,
-        revision_id: uuid.UUID,
-        stale_before: datetime,
-    ) -> ProfileBirthDataRevision | None:
-        result = await self.session.execute(
-            update(ProfileBirthDataRevision)
-            .where(
-                ProfileBirthDataRevision.id == revision_id,
-                or_(
-                    ProfileBirthDataRevision.dispatch_status == "pending",
-                    (
-                        (ProfileBirthDataRevision.dispatch_status == "dispatching")
-                        & (ProfileBirthDataRevision.dispatch_claimed_at < stale_before)
-                    ),
-                ),
-            )
-            .values(
-                dispatch_status="dispatching",
-                dispatch_attempts=ProfileBirthDataRevision.dispatch_attempts + 1,
-                dispatch_claimed_at=func.now(),
-                dispatch_error_code=None,
-            )
-            .returning(ProfileBirthDataRevision)
-        )
-        return result.scalar_one_or_none()
-
-    async def mark_dispatched(self, *, revision_id: uuid.UUID) -> None:
-        await self.session.execute(
-            update(ProfileBirthDataRevision)
-            .where(ProfileBirthDataRevision.id == revision_id)
-            .values(dispatch_status="dispatched", dispatched_at=func.now(), dispatch_error_code=None)
-        )
-
-    async def release_dispatch(self, *, revision_id: uuid.UUID, error_code: str) -> None:
-        await self.session.execute(
-            update(ProfileBirthDataRevision)
-            .where(ProfileBirthDataRevision.id == revision_id)
-            .values(dispatch_status="pending", dispatch_claimed_at=None, dispatch_error_code=error_code)
-        )
-
-    async def list_dispatchable(self, *, stale_before: datetime, limit: int = 100) -> list[uuid.UUID]:
-        result = await self.session.execute(
-            select(ProfileBirthDataRevision.id)
-            .where(
-                or_(
-                    ProfileBirthDataRevision.dispatch_status == "pending",
-                    (
-                        (ProfileBirthDataRevision.dispatch_status == "dispatching")
-                        & (ProfileBirthDataRevision.dispatch_claimed_at < stale_before)
-                    ),
-                )
-            )
-            .order_by(ProfileBirthDataRevision.created_at)
-            .limit(limit)
-        )
-        return list(result.scalars().all())
 
     async def _lock_user(self, user_id: uuid.UUID) -> None:
         user = await self.session.scalar(select(User).where(User.id == user_id).with_for_update())
@@ -611,6 +537,5 @@ class BirthDataRefinementService:
             new_snapshot=snapshot,
             idempotency_key=str(idempotency_key),
             request_hash=canonical_request_hash(profile_id, request),
-            generation_id=uuid.uuid4(),
             now=self.clock() if self.clock is not None else None,
         )

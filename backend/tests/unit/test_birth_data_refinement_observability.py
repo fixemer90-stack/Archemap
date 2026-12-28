@@ -148,6 +148,26 @@ def test_retired_refinement_delivery_does_not_log_private_fields(caplog: pytest.
 
 
 @pytest.mark.asyncio
+async def test_periodic_reconciliation_exposes_only_aggregate_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from workers.tasks import profile_refinement
+
+    context = AsyncMock()
+    session = context.__aenter__.return_value
+    session.private_snapshot = "private place"
+    monkeypatch.setattr(profile_refinement, "async_session_factory", lambda: context)
+    logger = MagicMock()
+    monkeypatch.setattr(profile_refinement, "logger", logger)
+    monkeypatch.setattr("app.modules.profiles.dispatch.self_mode", AsyncMock(return_value="paused"))
+    reconcile = AsyncMock()
+    monkeypatch.setattr("app.modules.profiles.self_refinement.reconcile_refinements", reconcile)
+    result = await profile_refinement._dispatch_birth_data_refinements_async()
+    reconcile.assert_awaited_once_with(session, 100)
+    session.commit.assert_awaited_once()
+    assert result == {"dispatched": 0, "failed": 0}
+    assert not logger.mock_calls
+
+
+@pytest.mark.asyncio
 async def test_monitor_reports_stuck_and_recent_failed_without_pii(monkeypatch: pytest.MonkeyPatch) -> None:
     from workers.tasks import profile_refinement
 

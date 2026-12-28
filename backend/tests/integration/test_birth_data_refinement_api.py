@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, time
-from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from httpx import AsyncClient
@@ -13,11 +13,27 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.dependencies import get_current_user
-from app.main import app
+from app.core.security import create_access_token
 from app.modules.profiles.models import PersonProfile, ProfileBirthDataRevision
 from app.modules.profiles.refinement import create_geocode_selection_token
 from app.modules.users.models import User
+from tests.integration.test_e29_s08 import Sessions
+from tests.integration.test_e29_s08 import jobs_template as jobs_template
+from tests.integration.test_e29_s08 import private_pg as private_pg
+from tests.integration.test_e29_s08 import sessions as sessions
+from tests.integration.test_e29_s09_access import client as client
+from tests.integration.test_e29_s14 import activate
+
+
+@pytest.fixture
+async def db_session(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncSession]:
+    monkeypatch.setattr(settings, "LLM_MODEL", "mock")
+    cache = AsyncMock()
+    cache.get.return_value = None
+    monkeypatch.setattr("app.modules.profiles.router.get_redis_client", lambda: cache)
+    await activate(sessions)
+    async with sessions() as db:
+        yield db
 
 
 async def _seed_user_profile(db: AsyncSession) -> tuple[uuid.UUID, uuid.UUID]:
@@ -72,20 +88,14 @@ def _payload(*, place: str = "Saint Petersburg, Russia") -> dict[str, object]:
     return payload
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_refinement_api_success_replay_conflict_cooldown_and_status(
     client: AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id, profile_id = await _seed_user_profile(db_session)
-    app.dependency_overrides[get_current_user] = lambda: user_id
+    client.cookies.set("access_token", create_access_token(str(user_id))[0])
     monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", True)
-    dispatch = monkeypatch.setattr(
-        "workers.tasks.astrotype_v2.generate_natal_report_v2.apply_async",
-        lambda **_kwargs: SimpleNamespace(id="task-1"),
-    )
-    del dispatch
     key = str(uuid.uuid4())
 
     response = await client.post(
@@ -134,49 +144,41 @@ async def test_refinement_api_success_replay_conflict_cooldown_and_status(
     assert revision_response.json()["generation_id"] == accepted["generation_id"]
 
 
-@pytest.mark.usefixtures("_setup_database")
-async def test_enqueue_failure_is_retry_safe_without_second_revision(
+async def test_broker_unavailable_does_not_block_durable_receipt(
     client: AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id, profile_id = await _seed_user_profile(db_session)
-    app.dependency_overrides[get_current_user] = lambda: user_id
+    client.cookies.set("access_token", create_access_token(str(user_id))[0])
     monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", True)
     key = str(uuid.uuid4())
 
-    def fail_delay(**_kwargs: object) -> object:
-        raise RuntimeError("broker down")
-
-    monkeypatch.setattr("workers.tasks.astrotype_v2.generate_natal_report_v2.apply_async", fail_delay)
-    failed = await client.post(
+    send = MagicMock(side_effect=AssertionError)
+    monkeypatch.setattr("celery.app.task.Task.apply_async", send)
+    accepted = await client.post(
         f"/api/v1/profiles/{profile_id}/birth-data-refinements",
         headers={"Idempotency-Key": key},
         json=_payload(),
     )
-    assert failed.status_code == 503
-    assert failed.json()["code"] == "refinement_enqueue_unavailable"
-
-    monkeypatch.setattr(
-        "workers.tasks.astrotype_v2.generate_natal_report_v2.apply_async",
-        lambda **_kwargs: SimpleNamespace(id="task-recovered"),
-    )
+    assert accepted.status_code == 202
     recovered = await client.post(
         f"/api/v1/profiles/{profile_id}/birth-data-refinements",
         headers={"Idempotency-Key": key},
         json=_payload(),
     )
-    assert recovered.status_code == 202
+    assert recovered.status_code == 202 and recovered.json() == accepted.json()
+    send.assert_not_called()
     assert await db_session.scalar(select(func.count()).select_from(ProfileBirthDataRevision)) == 1
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_refinement_status_rejects_non_owner(
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
     _, profile_id = await _seed_user_profile(db_session)
-    app.dependency_overrides[get_current_user] = lambda: uuid.uuid4()
+    other, _ = await _seed_user_profile(db_session)
+    client.cookies.set("access_token", create_access_token(str(other))[0])
 
     response = await client.get(f"/api/v1/profiles/{profile_id}/birth-data-refinement-status")
 
@@ -184,17 +186,16 @@ async def test_refinement_status_rejects_non_owner(
     assert response.json()["code"] == "profile_not_owned"
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_disabled_refinement_rejects_before_write_or_dispatch_but_keeps_reads_available(
     client: AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id, profile_id = await _seed_user_profile(db_session)
-    app.dependency_overrides[get_current_user] = lambda: user_id
+    client.cookies.set("access_token", create_access_token(str(user_id))[0])
     monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", False)
     dispatch = MagicMock()
-    monkeypatch.setattr("app.modules.profiles.router.dispatch_birth_data_revision", dispatch)
+    monkeypatch.setattr("celery.app.task.Task.apply_async", dispatch)
 
     response = await client.post(
         f"/api/v1/profiles/{profile_id}/birth-data-refinements",

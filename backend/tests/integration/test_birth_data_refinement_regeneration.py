@@ -22,8 +22,19 @@ from app.modules.profiles.models import (
     ProfileBirthDataRevision,
 )
 from app.modules.users.models import User
+from tests.integration.test_e29_s08 import Sessions
+from tests.integration.test_e29_s08 import jobs_template as jobs_template
+from tests.integration.test_e29_s08 import private_pg as private_pg
+from tests.integration.test_e29_s08 import sessions as sessions
 from workers.tasks import profile_refinement
-from workers.tasks.astrotype_v2 import _get_or_create_chart, _RevisionChartInput
+from workers.tasks.astrotype_v2 import prepare_self_v3_chart
+
+
+@pytest.fixture
+async def db_session(sessions: Sessions, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncSession]:
+    monkeypatch.setattr(settings, "LLM_MODEL", "mock")
+    async with sessions() as db:
+        yield db
 
 
 async def _seed_profile(db: AsyncSession) -> tuple[uuid.UUID, PersonProfile]:
@@ -70,7 +81,6 @@ def _chart(*, user_id: uuid.UUID, profile_id: uuid.UUID, input_hash: str) -> mod
     )
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_active_report_switch_is_atomic_retry_safe_and_preserves_old_artifacts(db_session: AsyncSession) -> None:
     user_id, profile = await _seed_profile(db_session)
     old_chart = _chart(user_id=user_id, profile_id=profile.id, input_hash="old" * 21 + "o")
@@ -148,7 +158,6 @@ async def test_active_report_switch_is_atomic_retry_safe_and_preserves_old_artif
     assert await db_session.scalar(select(func.count()).select_from(Payment)) == payments_before
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_failed_candidate_does_not_replace_old_active_report(db_session: AsyncSession) -> None:
     user_id, profile = await _seed_profile(db_session)
     chart = _chart(user_id=user_id, profile_id=profile.id, input_hash="x" * 64)
@@ -186,7 +195,6 @@ async def test_failed_candidate_does_not_replace_old_active_report(db_session: A
     assert failed_revision.error_code == "report_generation_failed"
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_monitor_counts_narrative_and_fatal_failures_but_ignores_clean_deterministic_ready(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -244,13 +252,12 @@ async def test_monitor_counts_narrative_and_fatal_failures_but_ignores_clean_det
     warning.assert_called_once()
 
 
-@pytest.mark.usefixtures("_setup_database")
 async def test_refinement_chart_rebuild_uses_new_time_timezone_and_is_retry_safe(db_session: AsyncSession) -> None:
     user_id, profile = await _seed_profile(db_session)
     repository = AstrotypeV2Repository(db_session)
 
-    original = await _get_or_create_chart(repository=repository, profile=profile, user_id=user_id)
-    changed_time = _RevisionChartInput(
+    original = await prepare_self_v3_chart(repository=repository, profile=profile, user_id=user_id)
+    changed_time = PersonProfile(
         id=profile.id,
         birth_date=profile.birth_date,
         birth_time=time(13, 30),
@@ -260,9 +267,9 @@ async def test_refinement_chart_rebuild_uses_new_time_timezone_and_is_retry_safe
         longitude=37.6173,
         timezone="Europe/Moscow",
     )
-    time_chart = await _get_or_create_chart(repository=repository, profile=changed_time, user_id=user_id)
-    time_retry = await _get_or_create_chart(repository=repository, profile=changed_time, user_id=user_id)
-    changed_place = _RevisionChartInput(
+    time_chart = await prepare_self_v3_chart(repository=repository, profile=changed_time, user_id=user_id)
+    time_retry = await prepare_self_v3_chart(repository=repository, profile=changed_time, user_id=user_id)
+    changed_place = PersonProfile(
         id=profile.id,
         birth_date=profile.birth_date,
         birth_time=time(13, 30),
@@ -272,7 +279,7 @@ async def test_refinement_chart_rebuild_uses_new_time_timezone_and_is_retry_safe
         longitude=13.405,
         timezone="Europe/Berlin",
     )
-    place_chart = await _get_or_create_chart(repository=repository, profile=changed_place, user_id=user_id)
+    place_chart = await prepare_self_v3_chart(repository=repository, profile=changed_place, user_id=user_id)
     await db_session.commit()
 
     assert original.input_hash != time_chart.input_hash

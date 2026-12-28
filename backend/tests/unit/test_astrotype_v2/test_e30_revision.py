@@ -4,13 +4,15 @@ from typing import Final
 from uuid import uuid4
 
 import pytest
+import respx
 from tests.unit.test_astrotype_v2.test_e29_s06 import facts
 from tests.unit.test_astrotype_v2.test_e30_s01 import portrait
 
 from app.modules.astrotype_v2 import llm_segments as ll
 from app.modules.astrotype_v2 import self_editor as ed
 from app.modules.astrotype_v2.segment_inputs import self_packet
-from app.modules.astrotype_v2.segment_validation import SelfRefusalError
+from app.modules.astrotype_v2.segment_validation import SelfRefusalError, check_self_prose
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 
 def response(body: str) -> dict[str, object]:
@@ -56,3 +58,45 @@ def test_revision_across_stages(sign: str) -> None:
         assert messages[1] == ll.SelfRequest(old, key, "self_chapter_v3_portrait").messages()[1]
     with pytest.raises(ValueError, match="self_synthesis_mismatch"):
         ll.SelfRequest(old, "action", prompt).messages()
+
+
+async def test_literal_paragraphs_single_send() -> None:
+    prompt: Final = "self_chapter_v3_portrait2"
+    packet = self_packet(uuid4(), facts(), ())
+    accepted = ll.accept_self(packet, portrait(packet), prompt=prompt)
+    request = ll.SelfRequest(accepted, "action", prompt)
+    provider = DeepSeekProvider(api_key="mock", model="mock", timeout_seconds=2, max_retries=0)
+    body = '  Он говорит: "Да".\n\nЗатем \\ путь.\n\nЕщё шаг.  '
+    with respx.mock(assert_all_mocked=True) as mock:
+        route = mock.post("https://api.deepseek.com/chat/completions").respond(200, json=response(body))
+        chapter = await ll.send_self(provider, request, limit_bytes=request.input_bytes, record=lambda _: pytest.fail())
+        assert isinstance(chapter, ll.SelfChapter) and chapter.body == body
+        assert route.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        ('{"version":"self_chapter_v3","key":"action","body":"A\nB\t"}', "invalid_json"),
+        ('{"version":"self_chapter_v3","key":"ac\ntion","body":"A\nB"}', "invalid_json"),
+        ('{"version":"self_chapter_v3","key":"action","body":"A\nB"', "invalid_json"),
+        ('{"version":"other","key":"action","body":"A\nB"}', "wrong_version"),
+        ('{"version":"self_chapter_v3","key":"core","body":"A\nB"}', "wrong_key"),
+        ('{"version":"self_chapter_v3","key":"action","body":"A\nB\\u0000"}', "invalid_text"),
+    ],
+)
+def test_paragraph_boundaries(raw: str, reason: str) -> None:
+    choice = dict(finish_reason="stop", message=dict(content=raw))
+    with pytest.raises(SelfRefusalError, match=reason):
+        ll.decode_self_chapter({"choices": [choice]}, "action", paragraphs=True)
+
+
+def test_paragraph_completion_and_privacy() -> None:
+    raw = '{"body":"A\r\n\r\nМарс (f1)", "key":"action", "version":"self_chapter_v3"}'
+    choice = dict(finish_reason="stop", message=dict(content=raw))
+    chapter = ll.decode_self_chapter({"choices": [choice]}, "action", paragraphs=True)
+    assert chapter.body == "A\r\n\r\nМарс (f1)"
+    with pytest.raises(SelfRefusalError, match="internal_reference"):
+        check_self_prose(chapter.body, self_packet(uuid4(), facts(), ()).rows)
+    with pytest.raises(SelfRefusalError, match="incomplete"):
+        ll.decode_self_chapter({"choices": [dict(choice, finish_reason="length")]}, "action", paragraphs=True)

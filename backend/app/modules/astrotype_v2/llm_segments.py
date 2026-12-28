@@ -258,7 +258,11 @@ async def send_self(
         response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
         return accept_self(request.source, response.model_dump())
     chapter = await provider.send_messages(
-        messages=messages, schema=SelfChapter, decode=lambda response: decode_self_chapter(response, request.key)
+        messages=messages,
+        schema=SelfChapter,
+        decode=lambda response: decode_self_chapter(
+            response, request.key, paragraphs=request.chapter_prompt == "self_chapter_v3_portrait2"
+        ),
     )
     try:
         chapter._notes = check_self_prose(chapter.body, request.source.packet.rows)
@@ -280,7 +284,26 @@ async def send_self(
     return chapter
 
 
-def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:
+def _chapter_json(content: str, paragraphs: bool) -> object:
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError as error:
+        if not paragraphs or content[error.pos : error.pos + 1] not in ("\r", "\n"):
+            raise
+    # Locate the end of the body only. Never accept a permissively decoded object.
+    match = re.search(r'"body"\s*:\s*"', content)
+    if not match:
+        raise ValueError("invalid_json")
+    start = match.end() - 1
+    body, end = json.JSONDecoder(strict=False).raw_decode(content, start)
+    encoded = content[start:end].replace("\r", r"\r").replace("\n", r"\n")
+    data = json.loads(content[:start] + encoded + content[end:])
+    if not isinstance(data, dict) or data.get("body") != body:
+        raise ValueError("invalid_json")
+    return data
+
+
+def decode_self_chapter(response: object, expected: str | None, *, paragraphs: bool = False) -> SelfChapter:
     if not isinstance(response, dict):
         raise SelfRefusalError("transport", "invalid_response")
     choices = response.get("choices")
@@ -292,7 +315,7 @@ def decode_self_chapter(response: object, expected: str | None) -> SelfChapter:
     if not isinstance(content, str):
         raise SelfRefusalError("transport", "missing_content")
     try:
-        data = json.loads(content)
+        data = _chapter_json(content, paragraphs)
     except (ValueError, RecursionError):
         data = ...
     if data is ...:

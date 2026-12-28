@@ -65,7 +65,7 @@ async def test_five(
             plan = {k: "Idea " + k for k in book}
             answer = plan if fallback else {"chapter_plan": plan}
         elif "chapters" not in data:
-            part = data["part"]
+            part = data["key"]
             assert "опытного психолога" in sys["content"] and len(data["chapter_plan"]) == 5
             seen.append(part)
             sections = {k: "Original " + k for k in book[part]["sections"]}
@@ -168,7 +168,7 @@ async def test_five_admission(
 
     def respond(request: httpx.Request) -> httpx.Response:
         data = json.loads(json.loads(request.content)["messages"][1]["content"])
-        key = data.get("part")
+        key = data.get("key")
         answer: dict[str, object]
         if key:
             calls.append(key)

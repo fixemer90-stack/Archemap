@@ -149,7 +149,7 @@ def study_context(source: AcceptedSelf) -> dict[str, object]:
 
 def messages(stage: str, data: dict[str, object]) -> list[dict[str, str]]:
     if stage in PARTS:
-        data = {**data, "part": stage}
+        data = {**data, "key": stage}
         sample = {
             "sections": dict(zip(keys(stage), ["текст первого подраздела", "текст второго подраздела"], strict=True))
         }

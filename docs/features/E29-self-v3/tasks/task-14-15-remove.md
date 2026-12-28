@@ -32,4 +32,12 @@ cd backend && LLM_ENABLED=false LLM_PROVIDER=mock LLM_API_KEY='' EMAIL_PROVIDER=
 
 - [ ] Нет вызываемого пути генерации Self V2. Заглушка для старых сообщений не вызывает модель. Веб, PDF, контроль доступа, расчёт карты и остальные продукты проходят регрессию. История не переписана.
 
-Подтверждение: не получено. При закрытии обновить статус в очереди и S14.
+## Подготовка до удаления · 28.12.2026
+
+По `f3f6185` проверены импорты и прямые вызовы в AST. Режим `v3_only` блокирует старую ветку, но она ещё существует. Удаление заблокировано до решения по [14.14](task-14-14-observe.md).
+
+- Входы: `astrotype_v2/router.py` (создание и повтор), `profiles/dispatch.py` (уточнение), `workers/celery_app.py` (периодическое восстановление). Для старых сообщений `astrotype_v2.generate_natal_report` и `astrotype_v2.reconcile_interrupted_narratives` оставить обработчики без отправки и записи, убрать постановку новых задач V2.
+- В `workers/tasks/astrotype_v2.py` прослежена цепочка `generate_natal_report_v2` → `_generate_natal_report_v2_async` → `_ensure_ready_segments` → `_ensure_llm_segments` → `_generate_llm_segment_safely` → `run_segment_generation_v2`. Отдельно проверить ветку `_ensure_deterministic_segments`. В `llm_segments.py` старый путь вызывает `build_segment_prompt` и `validate_segment_output_v2`.
+- Не удалять модули целиком. `self_admission.py` использует `prepare_self_v3_evidence`; для V3 нужны `AcceptedSelf`, `send_self` и `check_self_prose`. Для чтения архива `api_runtime.py` и `pdf.py` импортируют `public_legacy_prose` из `segment_validation.py`. Одноимённые авторские функции Career и Child не относятся к Self.
+
+Исходный прогон: `E29_REQUIRE_PG=1 python -m pytest --noconftest -q tests/integration/test_e29_s14*.py` в `backend` с mock и одноразовым PostgreSQL — 23/23, без пропусков. Это проверка до изменений, не приёмка 14.15. Для нового теста доставить обе старые задачи повторно, проверить ноль HTTP-отправок и неизменность архива, затем подтвердить работу перехвата контрольной отправкой V3 на mock. После удаления повторить T14.

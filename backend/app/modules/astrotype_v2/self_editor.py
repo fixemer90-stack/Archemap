@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.report_assembler import check_manuscript
+from app.modules.astrotype_v2.self_portrait import portrait_context
+from app.modules.astrotype_v2.self_prompts_v3 import EDITOR_V1
+from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 
 class Change(BaseModel):
@@ -73,3 +76,56 @@ class Manuscript:
             candidate[key].encode("utf-8")
         check_manuscript(self.accepted, candidate)
         return candidate
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Decision:
+    digest: str
+    patch: Edit
+    bodies: tuple[tuple[str, str], ...]
+
+
+def _decode(response: object) -> Edit:
+    choices = response.get("choices") if isinstance(response, dict) else None
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
+        raise ValueError("incomplete")
+    message = choice.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        try:
+            return Edit.model_validate(json.loads(content))
+        except (ValueError, RecursionError):
+            pass
+    raise ValueError("invalid_editor_response")
+
+
+def editor_messages(source: Manuscript) -> list[dict[str, str]]:
+    if Manuscript.freeze(source.edition_id, source.accepted, dict(source.bodies)) != source:
+        raise ValueError("stale_manuscript")
+    data = portrait_context(source.accepted)
+    data["chapters"] = [
+        dict(key=k, title=row.topic.title, body=b)
+        for (k, b), row in zip(source.bodies, source.accepted.plan.chapters, strict=True)
+    ]
+    return [
+        {"role": "system", "content": EDITOR_V1},
+        {
+            "role": "user",
+            "content": json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")),
+        },
+    ]
+
+
+async def review(provider: DeepSeekProvider, source: Manuscript, *, limit_bytes: int) -> Decision:
+    if provider.max_retries != 0:
+        raise ValueError("self_provider_policy")
+    messages = editor_messages(source)
+    if (
+        type(limit_bytes) is not int
+        or len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")).encode()) > limit_bytes
+    ):
+        raise ValueError("self_context_exceeded")
+    digest = source.digest
+    patch = await provider.send_messages(messages=messages, schema=Edit, decode=_decode)
+    return Decision(digest, patch, tuple(source.apply(patch, digest).items()))

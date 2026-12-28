@@ -79,16 +79,13 @@ def accept_portrait(packet: SelfPacket, raw: object) -> AcceptedSelf:
     return AcceptedSelf(packet, result.model_dump_json(), _checked_plan(packet, hypotheses, []))
 
 
-def author_context(accepted: AcceptedSelf, key: str) -> dict[str, object]:
+def portrait_context(accepted: AcceptedSelf) -> dict[str, object]:
     import json
 
     packet = accepted.packet
     raw = json.loads(accepted.synthesis_json)
     if accept_portrait(packet, raw) != accepted:
         raise ValueError("self_synthesis_mismatch")
-    if key not in accepted.plan.keys:
-        raise ValueError("unknown_self_chapter")
-    index = accepted.plan.keys.index(key)
     labels = {ref: f"f{i}" for i, ref in enumerate(packet.refs, 1)}
     payload = packet.payload()
     payload.pop("version")
@@ -97,10 +94,19 @@ def author_context(accepted: AcceptedSelf, key: str) -> dict[str, object]:
         for field in ("supports", "counterpoints"):
             thread[field] = [labels[r] for r in thread[field]]
     payload["facts"] = [{"ref": f"f{i}", **json.loads(row)} for i, (_, row) in enumerate(packet.rows, 1)]
+    return {**payload, **raw}
+
+
+def author_context(accepted: AcceptedSelf, key: str) -> dict[str, object]:
+    from typing import cast
+
+    if key not in accepted.plan.keys:
+        raise ValueError("unknown_self_chapter")
+    index = accepted.plan.keys.index(key)
+    raw = portrait_context(accepted)
     return {
-        **payload,
         **raw,
         "key": key,
         "title": accepted.plan.chapters[index].topic.title,
-        "priority": raw["chapter_plan"][index],
+        "priority": cast(list[object], raw["chapter_plan"])[index],
     }

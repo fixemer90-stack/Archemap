@@ -9,6 +9,8 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Column,
+    Connection,
     DateTime,
     Float,
     ForeignKey,
@@ -16,8 +18,10 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Table,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,6 +29,21 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.models import BaseModel
 from app.modules.profiles import models as _profiles_models
 from app.modules.users import models as _users_models  # noqa: F401 - register users metadata
+
+# Keep metadata-created schemas consistent with the migration's initial mode.
+self_generation_control = Table(
+    "self_generation_control",
+    BaseModel.metadata,
+    Column("singleton", Boolean, primary_key=True),
+    Column("mode", Text, nullable=False),
+    Column("epoch", Integer, nullable=False),
+    CheckConstraint("singleton AND epoch >= 0 AND mode IN ('legacy','draining','v3_only','paused')"),
+)
+
+
+@event.listens_for(self_generation_control, "after_create")
+def _seed_control(table: Table, connection: Connection, **_: object) -> None:
+    connection.execute(table.insert().values(singleton=True, mode="legacy", epoch=0))
 
 
 class AspectDefinition(BaseModel):

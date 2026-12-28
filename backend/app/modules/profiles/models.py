@@ -89,6 +89,8 @@ class ProfileBirthDataRevision(BaseModel):
             "dispatch_status IN ('pending', 'dispatching', 'dispatched')",
             name="ck_profile_birth_data_revisions_dispatch_status",
         ),
+        CheckConstraint("(generation_id IS NULL) <> (self_job_id IS NULL)", name="ck_birth_revision_one_generation"),
+        UniqueConstraint("self_job_id", name="uq_birth_revision_self_job"),
         UniqueConstraint("generation_id", name="uq_profile_birth_data_revisions_generation_id"),
         UniqueConstraint(
             "user_id",
@@ -107,10 +109,13 @@ class ProfileBirthDataRevision(BaseModel):
     new_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     changed_fields: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(String(40), nullable=False, default="queued", index=True)
-    generation_id: Mapped[uuid.UUID] = mapped_column(
+    self_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("self_v3_jobs.id", ondelete="RESTRICT"), nullable=True
+    )
+    generation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("astrotype_v2_natal_report_generations.generation_id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
     chart_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -140,6 +145,7 @@ _IMMUTABLE_REVISION_FIELDS = (
     "new_snapshot",
     "changed_fields",
     "generation_id",
+    "self_job_id",
     "idempotency_key",
     "request_hash",
     "created_at",

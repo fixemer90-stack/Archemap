@@ -92,6 +92,8 @@ async def test_time_only_refinement_reuses_current_verified_place_without_new_ge
     )
 
     repository.create_revision.assert_awaited_once()
+    snapshot = await repository.create_revision.await_args.kwargs["new_snapshot"](profile)
+    assert snapshot.birth_place == profile.birth_place
     resolver.resolve.assert_not_awaited()
 
 

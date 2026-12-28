@@ -8,7 +8,7 @@ import hmac
 import json
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -149,14 +149,14 @@ class BirthDataRevisionRepository:
         *,
         user_id: uuid.UUID,
         profile_id: uuid.UUID,
-        new_snapshot: BirthDataSnapshot,
+        new_snapshot: BirthDataSnapshot | Callable[[PersonProfile], Awaitable[BirthDataSnapshot]],
         idempotency_key: str,
         request_hash: str,
         generation_id: uuid.UUID,
         now: datetime | None = None,
     ) -> BirthDataRevisionCreateResult:
         await self._lock_user(user_id)
-        profile = await self._get_profile(user_id=user_id, profile_id=profile_id)
+        profile = await self._get_profile(user_id=user_id, profile_id=profile_id, lock=True)
         committed_at = now or await self.session.scalar(select(func.now()))
         if committed_at is None:
             committed_at = datetime.now(UTC)
@@ -167,10 +167,17 @@ class BirthDataRevisionRepository:
                 raise BirthDataIdempotencyConflictError
             return BirthDataRevisionCreateResult(revision=existing, created=False)
 
-        # Exact replays stay readable, but this operation would otherwise
-        # mutate the profile and silently queue a retired Self generation.
-        if await self_mode(self.session) != "legacy":
+        mode = await self_mode(self.session)
+        if mode != "legacy" and (mode != "v3_only" or not settings.self_v3_write_enabled):
             raise ConflictError("Birth-data refinement unavailable", code="birth_data_refinement_disabled")
+        # A replay does not require a fresh selection token. For new commands
+        # validate the place against the locked profile, not a pre-lock copy.
+        if callable(new_snapshot):
+            new_snapshot = await new_snapshot(profile)
+        # PostgreSQL TIME strips offsets. Reject before flush so an absolute time
+        # cannot silently become a different civil input to the chart engine.
+        if new_snapshot.birth_time is not None and new_snapshot.birth_time.tzinfo is not None:
+            raise ValidationError("Expected local time", code="birth_time_clarification_required")
 
         previous_snapshot = BirthDataSnapshot(
             birth_time=profile.birth_time,
@@ -192,35 +199,47 @@ class BirthDataRevisionRepository:
         )
         BirthDataCooldownPolicy.ensure_available(last_successful_at=latest_created_at, now=committed_at)
 
-        profile.birth_time = new_snapshot.birth_time
-        profile.birth_time_accuracy = new_snapshot.birth_time_accuracy
-        profile.birth_place = new_snapshot.birth_place
-        profile.latitude = new_snapshot.latitude
-        profile.longitude = new_snapshot.longitude
-        profile.timezone = new_snapshot.timezone
+        async with self.session.begin_nested():
+            profile.birth_time = new_snapshot.birth_time
+            profile.birth_time_accuracy = new_snapshot.birth_time_accuracy
+            profile.birth_place = new_snapshot.birth_place
+            profile.latitude = new_snapshot.latitude
+            profile.longitude = new_snapshot.longitude
+            profile.timezone = new_snapshot.timezone
 
-        generation = NatalReportGeneration(
-            generation_id=generation_id,
-            user_id=user_id,
-            profile_id=profile_id,
-            status="queued",
-            diagnostics={"source": "birth_data_refinement"},
-        )
-        revision = ProfileBirthDataRevision(
-            user_id=user_id,
-            profile_id=profile_id,
-            previous_snapshot=previous_snapshot.to_dict(),
-            new_snapshot=new_snapshot.to_dict(),
-            changed_fields=changed_fields,
-            status="queued",
-            generation_id=generation_id,
-            idempotency_key=idempotency_key,
-            request_hash=request_hash,
-            created_at=committed_at,
-            updated_at=committed_at,
-        )
-        self.session.add_all((generation, revision))
-        await self.session.flush()
+            if mode == "v3_only":
+                from app.modules.profiles.self_refinement import admit_refinement
+
+                generation_id = await admit_refinement(self.session, profile)
+                occurred_at = committed_at
+            else:
+                generation = NatalReportGeneration(
+                    generation_id=generation_id,
+                    user_id=user_id,
+                    profile_id=profile_id,
+                    status="queued",
+                    diagnostics={"source": "birth_data_refinement"},
+                )
+                self.session.add(generation)
+                await self.session.flush()
+                occurred_at = generation.created_at
+            revision = ProfileBirthDataRevision(
+                user_id=user_id,
+                profile_id=profile_id,
+                previous_snapshot=previous_snapshot.to_dict(),
+                new_snapshot=new_snapshot.to_dict(),
+                changed_fields=changed_fields,
+                status="queued",
+                generation_id=generation_id if mode == "legacy" else None,
+                self_job_id=generation_id if mode == "v3_only" else None,
+                dispatch_status="dispatched" if mode == "v3_only" else "pending",
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                created_at=committed_at,
+                updated_at=committed_at,
+            )
+            self.session.add(revision)
+            await self.session.flush()
         if settings.BUSINESS_MONITORING_ENABLED:
             await emit_business_event(
                 self.session,
@@ -229,7 +248,7 @@ class BirthDataRevisionRepository:
                     entity_id=generation_id,
                     subject_id=user_id,
                     product=Product.SELF,
-                    occurred_at=generation.created_at,
+                    occurred_at=occurred_at,
                 ),
             )
         return BirthDataRevisionCreateResult(revision=revision, created=True)
@@ -349,8 +368,11 @@ class BirthDataRevisionRepository:
         )
         return revision
 
-    async def _get_profile(self, *, user_id: uuid.UUID, profile_id: uuid.UUID) -> PersonProfile:
-        profile = await self.session.scalar(select(PersonProfile).where(PersonProfile.id == profile_id))
+    async def _get_profile(self, *, user_id: uuid.UUID, profile_id: uuid.UUID, lock: bool = False) -> PersonProfile:
+        query = select(PersonProfile).where(PersonProfile.id == profile_id)
+        if lock:
+            query = query.with_for_update(key_share=True).execution_options(populate_existing=True)
+        profile = await self.session.scalar(query)
         if profile is None:
             raise BirthDataProfileNotFoundError
         if profile.user_id != user_id:
@@ -567,8 +589,9 @@ class BirthDataRefinementService:
         request: BirthDataRefinementRequest,
         idempotency_key: uuid.UUID,
     ) -> BirthDataRevisionCreateResult:
-        current_profile = await self.repository.ensure_owned_profile(user_id=user_id, profile_id=profile_id)
-        snapshot = await self.validate_snapshot(request, current_profile=current_profile)
+        async def snapshot(profile: PersonProfile) -> BirthDataSnapshot:
+            return await self.validate_snapshot(request, current_profile=profile)
+
         return await self.repository.create_revision(
             user_id=user_id,
             profile_id=profile_id,

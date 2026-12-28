@@ -18,7 +18,7 @@ from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
-from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
+from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport, ProfileBirthDataRevision
 from app.modules.users.models import User
 
 
@@ -132,9 +132,27 @@ async def publish_self(factory: async_sessionmaker[AsyncSession], eid: UUID) -> 
         )
         if not ed or not job:
             return
+        revision = await db.scalar(
+            select(ProfileBirthDataRevision)
+            .filter_by(self_job_id=job.id, profile_id=pid, user_id=uid)
+            .with_for_update()
+        )
+        # A late checkpoint must not replace the report after settings has
+        # already returned a terminal failure for an expired correction.
+        expired = (
+            revision is not None and job.deadline <= (await db.execute(select(func.clock_timestamp()))).scalar_one()
+        )
         published = (
-            settings.self_v3_write_enabled and owner.is_active and owner.is_verified and await _switch(db, ed, job)
+            not expired
+            and settings.self_v3_write_enabled
+            and owner.is_active
+            and owner.is_verified
+            and await _switch(db, ed, job)
         )
         job.stop_reason = None if published else "publication_rejected"
         job.dispatch_token = job.dispatch_until = None
         job.dispatched_at = func.clock_timestamp()
+        # A V3 edition ID is not a legacy natal_reports FK. Resolve it through the job on read.
+        if revision is not None:
+            revision.status = "ready" if published else "failed"
+            revision.error_code = None if published else "report_generation_failed"

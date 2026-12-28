@@ -10,10 +10,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.exceptions import AuthorizationError, ConflictError, ValidationError
 from app.dependencies import get_current_user, get_db
 from app.infrastructure.geocoding import NominatimGeocoder
 from app.infrastructure.redis import get_redis_client
 from app.infrastructure.timezone import TimezoneResolver
+from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.profiles.dispatch import dispatch_birth_data_revision
 from app.modules.profiles.observability import birth_data_refinement_telemetry
 from app.modules.profiles.refinement import (
@@ -268,9 +270,20 @@ async def create_birth_data_refinement(
             },
         )
 
+    except AuthorizationError as exc:
+        birth_data_refinement_telemetry.record_request("forbidden")
+        return _refinement_error(exc, status.HTTP_403_FORBIDDEN)
+    except ValidationError as exc:
+        birth_data_refinement_telemetry.record_request("validation_rejected")
+        return _refinement_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+    except ConflictError as exc:
+        birth_data_refinement_telemetry.record_request("disabled")
+        return _refinement_error(exc, status.HTTP_503_SERVICE_UNAVAILABLE)
+
     revision = result.revision
-    dispatched = await dispatch_birth_data_revision(db, revision_id=revision.id)
-    if not dispatched:
+    # Old receipts survive cutover; only a legacy generation may use this relay.
+    legacy = revision.generation_id is not None and await self_mode(db) == "legacy"
+    if legacy and not await dispatch_birth_data_revision(db, revision_id=revision.id):
         birth_data_refinement_telemetry.record_request("enqueue_failed")
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -283,10 +296,10 @@ async def create_birth_data_refinement(
     birth_data_refinement_telemetry.record_request("accepted")
     return BirthDataRefinementAcceptedResponse(
         revision_id=revision.id,
-        generation_id=revision.generation_id,
+        generation_id=revision.self_job_id or revision.generation_id,
         profile_id=revision.profile_id,
         changed_fields=list(revision.changed_fields),
-        status=revision.status,
+        status="queued",
         next_available_at=revision.created_at + COOLDOWN_WINDOW,
     )
 
@@ -316,17 +329,27 @@ async def get_birth_data_refinement_revision(
         return _refinement_error(exc, status.HTTP_403_FORBIDDEN)
     except BirthDataProfileNotFoundError as exc:
         return _refinement_error(exc, status.HTTP_404_NOT_FOUND)
-    generation = await BirthDataRevisionRepository(db).get_generation(revision.generation_id)
-    revision_status = map_generation_status(generation.status) if generation is not None else revision.status
+    if revision.generation_id is None:
+        from app.modules.profiles.self_refinement import refinement_progress
+
+        revision_status, report_id = await refinement_progress(db, revision)
+        error_code = "report_generation_failed" if revision_status == "failed" else None
+    else:
+        generation = await BirthDataRevisionRepository(db).get_generation(revision.generation_id)
+        revision_status = map_generation_status(generation.status) if generation is not None else revision.status
+        report_id = revision.report_id or (generation.report_id if generation is not None else None)
+        error_code = revision.error_code
+        if revision_status in {"queued", "processing"} and await self_mode(db) != "legacy":
+            revision_status, report_id, error_code = "failed", None, "report_generation_failed"
     return BirthDataRevisionStatusResponse(
         revision_id=revision.id,
-        generation_id=revision.generation_id,
+        generation_id=revision.self_job_id or revision.generation_id,
         profile_id=revision.profile_id,
         changed_fields=list(revision.changed_fields),
         status=revision_status,
         chart_id=revision.chart_id,
-        report_id=revision.report_id or (generation.report_id if generation is not None else None),
-        error_code=revision.error_code,
+        report_id=report_id,
+        error_code=error_code,
         created_at=revision.created_at,
         updated_at=revision.updated_at,
     )

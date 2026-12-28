@@ -51,6 +51,7 @@ def test_revision_model_preserves_full_snapshots_lineage_and_idempotency() -> No
         "changed_fields",
         "status",
         "generation_id",
+        "self_job_id",
         "chart_id",
         "report_id",
         "error_code",
@@ -68,13 +69,14 @@ def test_revision_model_preserves_full_snapshots_lineage_and_idempotency() -> No
         "previous_snapshot",
         "new_snapshot",
         "changed_fields",
-        "generation_id",
         "idempotency_key",
         "request_hash",
     ):
         assert columns[required].nullable is False
     assert columns["chart_id"].nullable is True
     assert columns["report_id"].nullable is True
+    assert columns["generation_id"].nullable and columns["self_job_id"].nullable
+    assert "ck_birth_revision_one_generation" in {constraint.name for constraint in table.constraints}
 
     unique_columns = {
         tuple(column.name for column in constraint.columns)
@@ -83,6 +85,7 @@ def test_revision_model_preserves_full_snapshots_lineage_and_idempotency() -> No
     }
     assert ("user_id", "idempotency_key") in unique_columns
     assert ("generation_id",) in unique_columns
+    assert ("self_job_id",) in unique_columns
 
 
 def test_revision_history_indexes_keep_created_at_descending() -> None:

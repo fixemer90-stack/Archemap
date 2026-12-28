@@ -95,7 +95,13 @@ async def dispatch_pending_birth_data_revisions(
 ) -> tuple[int, int]:
     current = now or datetime.now(UTC)
     repository = BirthDataRevisionRepository(session)
-    if await self_mode(session) != "legacy":
+    mode = await self_mode(session)
+    if mode != "legacy":
+        if mode in {"paused", "v3_only"}:
+            from app.modules.profiles.self_refinement import reconcile_refinements
+
+            await reconcile_refinements(session, limit)
+            await session.commit()
         return 0, 0
     revision_ids = await repository.list_dispatchable(
         stale_before=current - DISPATCH_CLAIM_TTL,

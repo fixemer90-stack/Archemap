@@ -88,10 +88,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/SelfV2Queued'
-                    unevaluatedProperties: false
-                  - $ref: '#/components/schemas/SelfV3Queued'
+                $ref: '#/components/schemas/SelfV3Queued'
         '401': { description: Authentication required }
         '403': { description: Access denied }
         '404': { description: Profile not found }
@@ -218,12 +215,6 @@ paths:
               schema:
                 oneOf:
                   - $ref: '#/components/schemas/SelfV3Queued'
-                  - $ref: '#/components/schemas/SelfV2Queued'
-                    type: object
-                    required: [previous_report_id]
-                    properties:
-                      previous_report_id: { type: string, format: uuid }
-                    unevaluatedProperties: false
                   - type: object
                     additionalProperties: false
                     required: [narrative_version, generation_id, report_id, retry_id, status]
@@ -2841,23 +2832,6 @@ components:
           narrative_version: { enum: [self_v2, self_v3] }
           created_at: { type: string, format: date-time }
 
-    SelfV2Queued:
-      type: object
-      required: [contract_version, generation_id, profile_id, user_id, status, force, links, celery_task_id]
-      properties:
-        contract_version: { const: astrotype_v2_generation_job_v1 }
-        generation_id: { type: string, format: uuid }
-        profile_id: { type: string, format: uuid }
-        user_id: { type: string, format: uuid }
-        status: { const: queued }
-        force: { type: boolean }
-        celery_task_id: { type: [string, 'null'] }
-        links:
-          type: object
-          additionalProperties: false
-          required: [progress]
-          properties:
-            progress: { type: string }
 
     SelfV2Generation:
       type: object

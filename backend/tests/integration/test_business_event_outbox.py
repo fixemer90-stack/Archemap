@@ -5,12 +5,10 @@ import os
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
-from celery.contrib.testing.worker import start_worker
-from fastapi import HTTPException
 from sqlalchemy import Connection, event, func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -18,30 +16,27 @@ from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.core.exceptions import ValidationError
+from app.infrastructure.timezone import TimezoneResolver
 from app.modules.analytics.models import BusinessEvent, BusinessEventOutbox, SelfReadinessEvidence
 from app.modules.analytics.overview import build_overview
 from app.modules.analytics.repository import BusinessEventConflictError
 from app.modules.analytics.schemas import BusinessEventInput, EventDetails, EventType, Mode, Product
-from app.modules.analytics.self_readiness import observe_self_readiness
+from app.modules.analytics.self_readiness import observe_self_readiness, stage_self_readiness
 from app.modules.analytics.service import claim_outbox, complete_outbox, emit_business_event, retry_outbox
 from app.modules.astrotype_v2 import models as self_models
-from app.modules.astrotype_v2 import router as self_router
-from app.modules.astrotype_v2.api_runtime import build_generation_status_payload, build_report_read_payload_v2
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
-from app.modules.astrotype_v2.synthesis import NatalSynthesisV2
 from app.modules.auth.models import EmailVerification, IdentityLink
 from app.modules.auth.oauth.service import OAuthService
 from app.modules.auth.service import AuthService
 from app.modules.auth.verification import VerificationService
 from app.modules.charts.models import ChartSnapshot
-from app.modules.profiles.dispatch import dispatch_birth_data_revision, dispatch_pending_birth_data_revisions
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport, ProfileBirthDataRevision
-from app.modules.profiles.refinement import BirthDataRevisionRepository, BirthDataSnapshot
+from app.modules.profiles.refinement import BirthDataRefinementService, BirthDataRevisionCreateResult
+from app.modules.profiles.schemas import BirthDataRefinementRequest
 from app.modules.users.models import User
 from tests.conftest import test_engine
 from tests.conftest import test_session_factory as session_factory
-from workers.celery_app import app as celery_app
-from workers.tasks import astrotype_v2 as self_worker
+from workers.tasks.astrotype_v2 import prepare_self_v3_chart
 
 pytestmark = pytest.mark.skipif(
     os.getenv("E23_DISPOSABLE_TEST_DATABASES") != "1", reason="opt in only with dedicated E23 disposable databases"
@@ -95,91 +90,118 @@ async def self_report_tables(registration_tables: None) -> AsyncGenerator[None, 
             await conn.run_sync(metadata.drop_all, tables=tables)
 
 
+async def seed_self_owner(db: AsyncSession, owner: UUID, profile: UUID) -> None:
+    db.add(User(id=owner, email="chart-owner@example.invalid", hashed_password="", is_verified=True))
+    await db.flush()
+    db.add(
+        PersonProfile(
+            id=profile,
+            user_id=owner,
+            name="Fixture",
+            birth_date=date(1990, 1, 1),
+            birth_time=time(12),
+            birth_time_accuracy="exact",
+            birth_place="Moscow",
+            latitude=55.75,
+            longitude=37.61,
+            timezone="Europe/Moscow",
+        )
+    )
+    await db.flush()
+
+
+async def stage_historical_foundation(
+    db: AsyncSession, owner: UUID, profile: UUID, generation: UUID, *, wall_clock: bool = False
+) -> tuple[UUID, BusinessEventInput]:
+    """Synthetic historical rows and their E23 fact, not a live Self producer."""
+    repo = AstrotypeV2Repository(db)
+    chart = await repo.add(
+        self_models.NatalChart(
+            user_id=owner,
+            profile_id=profile,
+            engine_version="fixture",
+            input_hash="a" * 64,
+            birth_datetime_utc=NOW,
+            timezone="UTC",
+            latitude=55.75,
+            longitude=37.61,
+        )
+    )
+    await repo.flush()
+    report = await repo.add(
+        self_models.NatalReport(
+            chart_id=chart.id,
+            generation_id=generation,
+            deterministic_payload={"fixture": True},
+        )
+    )
+    await repo.flush()
+    await repo.add(
+        self_models.NatalReportGeneration(
+            generation_id=generation,
+            user_id=owner,
+            profile_id=profile,
+            report_id=report.id,
+            status=report.status,
+        )
+    )
+    await repo.flush()
+    occurred = (await db.execute(select(func.clock_timestamp()))).scalar_one() if wall_clock else report.created_at
+    ready = BusinessEventInput(
+        event_type=EventType.BASIC_REPORT_READY,
+        entity_id=report.id,
+        subject_id=owner,
+        product=Product.SELF,
+        occurred_at=occurred,
+    )
+    receipt = await emit_business_event(db, ready)
+    assert receipt is not None
+    await stage_self_readiness(db, event_id=receipt.id, report_id=report.id, owner_id=owner, generation_id=generation)
+    return receipt.id, ready
+
+
 @pytest.mark.usefixtures("self_report_tables")
-@pytest.mark.parametrize("first_run", ["record", "chart-off", "monitoring-off", "rollback", "broker"])
+@pytest.mark.parametrize("first_run", ["record", "chart-off", "monitoring-off", "rollback"])
 async def test_natal_chart_creation_is_atomic_and_never_backfilled_on_reuse(
     monkeypatch: pytest.MonkeyPatch, first_run: str
 ) -> None:
-    if first_run == "broker" and not all(
-        value.startswith("redis+socket://") for value in (settings.CELERY_BROKER_URL, settings.CELERY_RESULT_BACKEND)
-    ):
-        pytest.skip("broker case requires disposable Unix-socket Redis from the E23 release runner")
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", first_run != "monitoring-off")
     monkeypatch.setattr(settings, "BUSINESS_NATAL_CHART_CAPTURE_ENABLED", first_run != "chart-off")
-    monkeypatch.setattr(settings, "LLM_ENABLED", False)
-    monkeypatch.setattr(self_worker, "async_session_factory", session_factory)
-    owner, profile, generation, forced = (UUID(int=i) for i in range(51, 55))
+    owner, profile = UUID(int=51), UUID(int=52)
     async with session_factory.begin() as db:
-        db.add(User(id=owner, email="chart-owner@example.invalid", hashed_password="", is_verified=True))
-        await db.flush()
-        db.add(
-            PersonProfile(
-                id=profile,
-                user_id=owner,
-                name="Fixture",
-                birth_date=date(1990, 1, 1),
-                birth_time=time(12),
-                birth_time_accuracy="exact",
-                birth_place="Moscow",
-                latitude=55.75,
-                longitude=37.61,
-                timezone="Europe/Moscow",
-            )
-        )
-        await db.flush()
-        db.add_all(
-            self_models.NatalReportGeneration(generation_id=job, user_id=owner, profile_id=profile)
-            for job in (generation, forced)
-        )
+        await seed_self_owner(db, owner, profile)
         if first_run == "rollback":
-            await db.execute(
-                text("""
-                CREATE FUNCTION reject_chart_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN
-                    IF EXISTS (SELECT 1 FROM business_events WHERE id = NEW.event_id
-                               AND event_type = 'natal_chart_created') THEN
-                        RAISE EXCEPTION 'refuse chart outbox' USING ERRCODE = '23514';
-                    END IF;
-                    RETURN NEW;
-                END $$
-            """)
-            )
-            await db.execute(
-                text("""
-                CREATE TRIGGER reject_chart_outbox BEFORE INSERT ON business_event_outbox
-                FOR EACH ROW EXECUTE FUNCTION reject_chart_outbox()
-            """)
-            )
+            await db.execute(text("ALTER TABLE business_event_outbox ADD CONSTRAINT reject_chart CHECK (false)"))
 
-    async def run(job: UUID) -> dict[str, object]:
-        return await self_worker._generate_natal_report_v2_async(
-            user_id=str(owner), profile_id=str(profile), generation_id=str(job), force=True
-        )
+    async def prepare(db: AsyncSession) -> UUID:
+        row = await db.get(PersonProfile, profile)
+        assert row is not None
+        chart = await prepare_self_v3_chart(repository=AstrotypeV2Repository(db), profile=row, user_id=owner)
+        return chart.id
 
-    def run_broker_replay() -> tuple[dict[str, object], dict[str, object]]:
-        task_name = "astrotype_v2.generate_natal_report"
-        queue = "e23-chart-proof"
-        assert task_name in celery_app.tasks
-        with start_worker(celery_app, queues=[queue], perform_ping_check=False):
-            kwargs = {
-                "user_id": str(owner),
-                "profile_id": str(profile),
-                "generation_id": str(generation),
-                "force": True,
-            }
-            first = celery_app.send_task(task_name, kwargs=kwargs, queue=queue)
-            replay = celery_app.send_task(task_name, kwargs=kwargs, queue=queue)
-            return first.get(timeout=20), replay.get(timeout=20)
-
-    observed: list[tuple[UUID, UUID, int, bool]] = []
-
-    async def stop_narrative(*, chart_id: UUID, **_: object) -> list[self_models.ReportSegmentGeneration]:
+    async with session_factory() as db:
+        if first_run == "rollback":
+            with pytest.raises(IntegrityError, match="reject_chart"):
+                await prepare(db)
+            await db.commit()
+            async with session_factory() as fresh:
+                for model in (self_models.NatalChart, BusinessEvent, BusinessEventOutbox):
+                    assert await fresh.scalar(select(func.count()).select_from(model)) == 0
+            return
+        chart_id = await prepare(db)
         async with session_factory() as fresh:
-            artifact = await fresh.get(self_models.NatalChart, chart_id)
-            assert artifact is not None
-            ready = await fresh.scalar(
-                select(self_models.NatalInfographicData).where(self_models.NatalInfographicData.chart_id == chart_id)
-            )
+            assert await fresh.get(self_models.NatalChart, chart_id) is None
+            assert await fresh.scalar(select(BusinessEvent.id)) is None
+            assert await fresh.scalar(select(BusinessEventOutbox.id)) is None
+        await db.commit()
+
+    async def check_chart(chart_id: UUID, expected: int) -> None:
+        async with session_factory() as fresh:
+            repo = AstrotypeV2Repository(fresh)
+            artifact = await repo.get_chart(chart_id)
+            assert artifact is not None and artifact.user_id == owner
+            assert await repo.list_planet_positions_for_chart(chart_id)
+            assert await repo.list_houses_for_chart(chart_id)
             rows = (
                 await fresh.execute(
                     select(BusinessEvent, BusinessEventOutbox)
@@ -192,450 +214,148 @@ async def test_natal_chart_creation_is_atomic_and_never_backfilled_on_reuse(
                 assert (fact.product, fact.mode, fact.details, fact.source_id) == ("self", "unknown", {}, None)
                 assert fact.semantic_key == f"v1:natal_chart_created:{chart_id}:-"
                 assert artifact.created_at <= fact.occurred_at <= fact.created_at
-            observed.append(
-                (chart_id, artifact.user_id, len(rows), ready is not None and bool(ready.calculation_layer))
-            )
-        return []
+            assert len(rows) == expected
 
-    monkeypatch.setattr(self_worker, "_ensure_ready_segments", stop_narrative)
-    if first_run == "rollback":
-        with pytest.raises(IntegrityError, match="refuse chart outbox"):
-            await run(generation)
-        async with session_factory.begin() as fresh:
-            for model in (self_models.NatalChart, self_models.NatalReport):
-                assert await fresh.scalar(select(func.count()).select_from(model)) == 0
-            assert (await fresh.scalars(select(BusinessEvent.event_type))).all() == ["report_failed"]
-            assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
-            await fresh.execute(text("DROP FUNCTION reject_chart_outbox() CASCADE"))
-        assert not observed
-        return
-
-    if first_run == "broker":
-        first, replay = await asyncio.to_thread(run_broker_replay)
-    else:
-        first, replay = await asyncio.gather(run(generation), run(generation))
-    assert first["report_id"] == replay["report_id"]
-    expected = int(first_run in {"record", "broker"})
-    assert len(observed) == 1
-    chart_id = observed[0][0]
-    assert observed == [(chart_id, owner, expected, True)]
-
+    expected = int(first_run == "record")
+    await check_chart(chart_id, expected)
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
     monkeypatch.setattr(settings, "BUSINESS_NATAL_CHART_CAPTURE_ENABLED", True)
-    second = await run(forced)
-    assert second["report_id"] != first["report_id"]
-    assert observed == [(chart_id, owner, expected, True)] * 2
-    async with session_factory() as fresh:
-        assert await fresh.scalar(select(func.count()).select_from(self_models.NatalChart)) == 1
-        assert (
-            await fresh.scalar(
-                select(func.count()).select_from(BusinessEvent).where(BusinessEvent.event_type == "natal_chart_created")
-            )
-            == expected
-        )
-
-    if first_run == "record":
-        corrected = UUID(int=55)
-        async with session_factory.begin() as db:
-            profile_row = await db.get(PersonProfile, profile)
-            assert profile_row is not None
-            profile_row.birth_time = time(14)
-            db.add(self_models.NatalReportGeneration(generation_id=corrected, user_id=owner, profile_id=profile))
-        await run(corrected)
-        corrected_chart_id = observed[-1][0]
-        assert corrected_chart_id != chart_id
-        assert observed[-1] == (corrected_chart_id, owner, 1, True)
-        async with session_factory() as fresh:
-            distinct = await fresh.execute(
-                select(
-                    func.count(BusinessEvent.entity_id.distinct()), func.count(BusinessEvent.subject_id.distinct())
-                ).where(BusinessEvent.event_type == "natal_chart_created")
-            )
-            assert tuple(distinct.one()) == (2, 1)
-
-
-@pytest.mark.usefixtures("self_report_tables")
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        "off",
-        "on",
-        "outbox-failure",
-        "concurrent-replay",
-        "worker-loss",
-        "disconnect",
-        "complete",
-        "partial",
-        "terminal-outbox-failure",
-        "refinement-replay",
-        "refinement-beat",
-        "pipeline-failed",
-        "pipeline-abandoned",
-    ],
-)
-async def test_self_basic_ready_is_committed_with_foundation_before_narrative(
-    monkeypatch: pytest.MonkeyPatch, scenario: str
-) -> None:
-    enabled = scenario != "off"
-    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", enabled)
-    monkeypatch.setattr(settings, "LLM_ENABLED", False)
-    monkeypatch.setattr(self_worker, "async_session_factory", session_factory)
-    user_id, profile_id, generation_id = UUID(int=11), UUID(int=12), UUID(int=13)
-    refinement = scenario.startswith("refinement-")
-    outbox_failure = scenario == "terminal-outbox-failure" or refinement
-    revision_id: UUID | None = None
-    checkpointed_narrative: dict[str, object] | None = None
-    async with session_factory() as session:
-        session.add(User(id=user_id, email="self-owner@example.com", hashed_password="", is_verified=True))
-        await session.flush()
-        session.add(
-            PersonProfile(
-                id=profile_id,
-                user_id=user_id,
-                name="Fixture",
-                birth_date=date(1990, 1, 1),
-                birth_time=time(12),
-                birth_time_accuracy="exact",
-                birth_place="Moscow",
-                latitude=55.75,
-                longitude=37.61,
-                timezone="Europe/Moscow",
-            )
-        )
-        await session.flush()
-        if refinement:
-            accepted = await BirthDataRevisionRepository(session).create_revision(
-                user_id=user_id,
-                profile_id=profile_id,
-                generation_id=generation_id,
-                idempotency_key="fixture-revision",
-                request_hash="a" * 64,
-                new_snapshot=BirthDataSnapshot(
-                    birth_time=time(13),
-                    birth_time_accuracy="exact",
-                    birth_place="Moscow",
-                    latitude=55.75,
-                    longitude=37.61,
-                    timezone="Europe/Moscow",
-                ),
-            )
-            revision_id = accepted.revision.id
-        else:
-            session.add(
-                self_models.NatalReportGeneration(generation_id=generation_id, user_id=user_id, profile_id=profile_id)
-            )
-        if scenario == "outbox-failure":
-            await session.execute(
-                text("ALTER TABLE business_event_outbox ADD CONSTRAINT t03_self_outbox CHECK (false)")
-            )
-        await session.commit()
-
-    observed_report_ids: list[UUID] = []
-    real_narrative = self_worker._ensure_ready_segments
-
-    async def narrative_probe(
-        *,
-        repository: AstrotypeV2Repository,
-        chart_id: UUID,
-        outline: self_models.ReportOutline,
-        synthesis: NatalSynthesisV2,
-    ) -> list[self_models.ReportSegmentGeneration]:
-        async with session_factory() as fresh:
-            report = (await fresh.scalars(select(self_models.NatalReport))).one()
-
-            assert report.status == "narrative_generating"
-            assert report.deterministic_payload
-            assert report.infographic_data_id is not None
-            events = (
-                await fresh.scalars(select(BusinessEvent).where(BusinessEvent.event_type != "report_requested"))
-            ).all()
-            assert len(events) == int(enabled)
-            assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == int(enabled) + int(
-                refinement
-            )
-            if enabled:
-                assert events[0].event_type == "basic_report_ready"
-                assert (events[0].entity_id, events[0].subject_id) == (report.id, user_id)
-                assert (events[0].product, events[0].occurred_at, events[0].details) == ("self", report.created_at, {})
-            observed_report_ids.append(report.id)
-        if scenario in {"complete", "partial"} or outbox_failure:
-            if outbox_failure:
-                async with session_factory.begin() as fresh:
-                    await fresh.execute(
-                        text(
-                            "ALTER TABLE business_event_outbox "
-                            "ADD CONSTRAINT t03_terminal_outbox CHECK (false) NOT VALID"
-                        )
-                    )
-            segments = await real_narrative(
-                repository=repository, chart_id=chart_id, outline=outline, synthesis=synthesis
-            )
-            if scenario == "partial":
-                for segment in segments[1:]:
-                    await repository.session.delete(segment)
-                return segments[:1]
-            return segments
-        if scenario in {"worker-loss", "disconnect"}:
-            persisted_outline = await repository.get_outline_for_chart(report.chart_id)
-            assert persisted_outline is not None
-            await repository.add(
-                self_models.ReportSegmentGeneration(
-                    chart_id=report.chart_id,
-                    outline_id=persisted_outline.id,
-                    section_key=persisted_outline.section_keys[0],
-                    status="running",
-                    provider="fixture",
-                    model="fixture",
-                    prompt_version="v1",
-                    payload={},
-                )
-            )
-            await repository.session.commit()
-        if scenario == "disconnect":
-            assert await self_worker._reconcile_interrupted_narratives(before=datetime.max.replace(tzinfo=UTC)) == 0
-            owner_pid = await repository.session.scalar(text("SELECT pg_backend_pid()"))
-            async with session_factory() as killer:
-                assert await killer.scalar(text("SELECT pg_terminate_backend(:pid)"), {"pid": owner_pid})
-            await repository.session.execute(text("SELECT 1"))
-            pytest.fail("The fenced connection should be dead")
-        if scenario == "worker-loss":
-            raise asyncio.CancelledError
-        return []
-
-    monkeypatch.setattr(self_worker, "_ensure_ready_segments", narrative_probe)
-
-    if scenario == "outbox-failure":
-        with pytest.raises(IntegrityError):
-            await self_worker._generate_natal_report_v2_async(
-                user_id=str(user_id), profile_id=str(profile_id), generation_id=str(generation_id), force=True
-            )
-        assert observed_report_ids == []
-        async with session_factory() as fresh:
-            for model in (
-                self_models.NatalReport,
-                self_models.NatalChart,
-                self_models.NatalFact,
-                BusinessEvent,
-                BusinessEventOutbox,
-            ):
-                assert await fresh.scalar(select(func.count()).select_from(model)) == 0
-            await fresh.execute(text("ALTER TABLE business_event_outbox DROP CONSTRAINT t03_self_outbox"))
-            await fresh.commit()
-
-    async def force_same_generation() -> dict[str, object]:
-        return await self_worker._generate_natal_report_v2_async(
-            user_id=str(user_id),
-            profile_id=str(profile_id),
-            generation_id=str(generation_id),
-            revision_id=str(revision_id) if revision_id is not None else None,
-            force=True,
-        )
-
-    if scenario in {"pipeline-failed", "pipeline-abandoned"}:
-
-        async def fail_profile(*_: object, **__: object) -> None:
-            if scenario == "pipeline-abandoned":
-                raise asyncio.CancelledError
-            raise ValueError("private deterministic error")
-
-        monkeypatch.setattr(self_worker, "_load_profile", fail_profile)
-        if scenario == "pipeline-failed":
-            with pytest.raises(ValueError, match="private deterministic error"):
-                await force_same_generation()
-        else:
-            with pytest.raises(asyncio.CancelledError):
-                await force_same_generation()
-            async with session_factory() as fresh:
-                assert await fresh.scalar(select(self_models.NatalReportGeneration.status)) == "running"
-            assert await self_worker._reconcile_interrupted_narratives(before=NOW) == 0
-            cutoff = datetime.max.replace(tzinfo=UTC)
-            assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 1
-            assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        async with session_factory() as fresh:
-            job = (await fresh.scalars(select(self_models.NatalReportGeneration))).one()
-            assert job.status == "failed" and job.report_id is None
-            failure = (await fresh.scalars(select(BusinessEvent))).one()
-            assert (failure.event_type, failure.entity_id, failure.occurred_at, failure.details) == (
-                "report_failed",
-                generation_id,
-                job.updated_at,
-                {},
-            )
-            assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
-        assert (await force_same_generation())["status"] == "failed"
-        assert not observed_report_ids
-        return
-
-    expected_status = "complete" if outbox_failure else scenario
-    if expected_status not in {"complete", "partial"}:
-        expected_status = "narrative_failed"
-    if outbox_failure:
-        with pytest.raises(IntegrityError):
-            await force_same_generation()
-        async with session_factory.begin() as fresh:
-            pending = (await fresh.scalars(select(self_models.NatalReport))).one()
-            assert pending.status == "narrative_generating"
-            assert pending.pending_publication is not None and pending.pending_publication["status"] == "complete"
-            checkpointed_narrative = pending.pending_publication["narrative_payload"]
-            assert checkpointed_narrative and pending.narrative_payload != checkpointed_narrative
-            assert await fresh.scalar(select(self_models.NatalReportGeneration.status)) == "narrative_generating"
-            expected_events = {"basic_report_ready", "report_requested"} if refinement else {"basic_report_ready"}
-            assert set((await fresh.scalars(select(BusinessEvent.event_type))).all()) == expected_events
-            assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == len(expected_events)
-            segment_count = await fresh.scalar(select(func.count()).select_from(self_models.ReportSegmentGeneration))
-            assert segment_count is not None and segment_count > 0
-            await fresh.execute(text("ALTER TABLE business_event_outbox DROP CONSTRAINT t03_terminal_outbox"))
-        if scenario == "refinement-beat":
-            cutoff = datetime.max.replace(tzinfo=UTC)
-            assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 1
-            assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        result = await force_same_generation()
-    elif scenario == "worker-loss":
-        with pytest.raises(asyncio.CancelledError):
-            await force_same_generation()
-        result = await force_same_generation()
-    elif scenario == "disconnect":
-        with pytest.raises(DBAPIError):
-            await force_same_generation()
-        assert await self_worker._reconcile_interrupted_narratives(before=NOW) == 0
-        cutoff = datetime.max.replace(tzinfo=UTC)
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 1
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        result = await force_same_generation()
-    elif scenario == "concurrent-replay":
-        first, second = await asyncio.gather(force_same_generation(), force_same_generation())
-        assert first["report_id"] == second["report_id"]
-        result = next(item for item in (first, second) if item["status"] == "narrative_failed")
-    else:
-        result = await force_same_generation()
-    assert result["report_status"] == expected_status
-    assert len(observed_report_ids) == 1
-    replayed = await force_same_generation()
-    assert replayed["report_id"] == result["report_id"]
-    assert replayed["status"] == result["status"]
-    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
-    reuse_id = UUID(int=14)
-    async with session_factory() as session:
-        session.add(self_models.NatalReportGeneration(generation_id=reuse_id, user_id=user_id, profile_id=profile_id))
-        await session.commit()
-    reused = await self_worker._generate_natal_report_v2_async(
-        user_id=str(user_id), profile_id=str(profile_id), generation_id=str(reuse_id)
-    )
-    assert reused["status"] == "already_exists"
-    assert len(observed_report_ids) == 1
-    async with session_factory() as fresh:
-        report = (await fresh.scalars(select(self_models.NatalReport))).one()
-        assert str(report.id) == result["report_id"]
-        assert report.status == expected_status
-        assert report.pending_publication is None
-        if checkpointed_narrative is not None:
-            assert report.narrative_payload == checkpointed_narrative
-        if revision_id is not None:
-            readback_revision = await fresh.get(ProfileBirthDataRevision, revision_id)
-            assert readback_revision is not None and readback_revision.status == "ready"
-        if scenario in {"worker-loss", "disconnect"}:
-            generation = (
-                await fresh.scalars(
-                    select(self_models.NatalReportGeneration).where(
-                        self_models.NatalReportGeneration.generation_id == generation_id
-                    )
-                )
-            ).one()
-            assert generation.status == "narrative_failed"
-            assert generation.diagnostics["error_code"] == "narrative_worker_interrupted"
-            segments = list((await fresh.scalars(select(self_models.ReportSegmentGeneration))).all())
-            assert len(segments) == 1 and segments[0].status == "running"  # shared outline, don't rewrite it
-            payload = build_report_read_payload_v2(
-                report=report, outline=None, infographic=None, facts=[], segments=segments
-            )
-            progress = payload["progress"]
-            assert (progress["status"], progress["running_segments"]) == ("narrative_failed", 0)
-            assert progress["segments"][0]["status"] == "failed"
-            assert payload["segments"][0]["status"] == "failed"
-            status = build_generation_status_payload(generation=generation, report=report, segments=segments)
-            assert status["sections"][0]["segment_status"] == "failed"
-
-            async def allow_basic_report(**_kwargs: object) -> None:
-                pass
-
-            monkeypatch.setattr(self_router, "_require_basic_report_access", allow_basic_report)
-            for job_id, expected in ((generation_id, "narrative_failed"), (reuse_id, "already_exists")):
-                polled = await self_router.get_v2_generation_status(job_id, fresh, user_id)
-                assert polled["report_id"] == str(report.id)
-                assert polled["status"] == expected
-                assert polled["links"]["progress"].endswith(f"/{report.id}/progress")
-                assert polled["sections"] and all(item["segment_status"] == "failed" for item in polled["sections"])
-            # The foreign principal must exist: authentication precedes the
-            # cross-generation ownership probe (which also checks V3 jobs).
-            fresh.add(User(id=UUID(int=99), email="foreign@example.invalid", hashed_password="", is_verified=True))
-            await fresh.flush()
-            with pytest.raises(HTTPException) as denied:
-                await self_router.get_v2_generation_status(reuse_id, fresh, UUID(int=99))
-            assert denied.value.status_code == 404
-            assert (
-                await AstrotypeV2Repository(fresh).get_report_for_user(
-                    report_id=report.id, user_id=user_id, profile_id=UUID(int=99)
-                )
-                is None
-            )
-        events = {item.event_type: item for item in (await fresh.scalars(select(BusinessEvent))).all()}
-        terminal_type = {"complete": "report_ready", "partial": "report_partial", "narrative_failed": "report_failed"}[
-            expected_status
-        ]
-        if enabled:
-            assert set(events) == (
-                {"basic_report_ready", terminal_type, "report_requested"}
-                if refinement
-                else {"basic_report_ready", terminal_type}
-            )
-            terminal = events[terminal_type]
-            assert terminal.entity_id == (generation_id if terminal_type == "report_failed" else report.id)
-            assert (terminal.subject_id, terminal.product, terminal.details) == (user_id, "self", {})
-            assert terminal.occurred_at == report.updated_at
-        else:
-            assert not events
-        assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == len(events)
-
-
-@pytest.mark.usefixtures("self_report_tables")
-@pytest.mark.parametrize(
-    "scenario",
-    ["interrupted", "delayed", "worker-before-receipt", "outbox-rollback", "flag-off", "pending", "dispatching"],
-)
-async def test_self_recovers_only_dispatched_refinements_with_a_persisted_worker_claim(
-    monkeypatch: pytest.MonkeyPatch, scenario: str
-) -> None:
-    enabled = scenario != "flag-off"
-    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", enabled)
-    monkeypatch.setattr(settings, "LLM_ENABLED", False)
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
-    monkeypatch.setattr(self_worker, "async_session_factory", session_factory)
-    user_id, profile_id, generation_id = UUID(int=21), UUID(int=22), UUID(int=23)
+    async with session_factory.begin() as one, session_factory.begin() as two:
+        assert tuple(await asyncio.gather(prepare(one), prepare(two))) == (chart_id, chart_id)
+    await check_chart(chart_id, expected)
     async with session_factory.begin() as db:
-        db.add(User(id=user_id, email="refinement-owner@example.invalid", hashed_password="", is_verified=True))
+        row = await db.get(PersonProfile, profile)
+        assert row is not None
+        row.birth_time = time(14)
         await db.flush()
-        db.add(
-            PersonProfile(
-                id=profile_id,
-                user_id=user_id,
-                name="Fixture",
-                birth_date=date(1990, 1, 1),
-                birth_time=time(12),
-                birth_time_accuracy="exact",
-                birth_place="Moscow",
-                latitude=55.75,
-                longitude=37.61,
-                timezone="Europe/Moscow",
+        corrected = await prepare(db)
+    assert corrected != chart_id
+    await check_chart(corrected, 1)
+    async with session_factory() as fresh:
+        assert await fresh.scalar(select(func.count()).select_from(self_models.NatalChart)) == 2
+        for table in (BusinessEvent, BusinessEventOutbox):
+            assert await fresh.scalar(select(func.count()).select_from(table)) == expected + 1
+
+
+@pytest.mark.usefixtures("self_report_tables")
+async def test_historical_self_outbox_rejection_rolls_back_foundation() -> None:
+    owner, profile = UUID(int=11), UUID(int=12)
+    async with session_factory.begin() as db:
+        await seed_self_owner(db, owner, profile)
+        await db.execute(text("ALTER TABLE business_event_outbox ADD CONSTRAINT reject_self CHECK (false)"))
+    async with session_factory() as db:
+        with pytest.raises(IntegrityError, match="reject_self"):
+            await stage_historical_foundation(db, owner, profile, UUID(int=13))
+        await db.commit()
+    async with session_factory() as fresh:
+        for model in (
+            self_models.NatalChart,
+            self_models.NatalReport,
+            self_models.NatalReportGeneration,
+            BusinessEvent,
+            BusinessEventOutbox,
+            SelfReadinessEvidence,
+        ):
+            assert await fresh.scalar(select(func.count()).select_from(model)) == 0
+
+
+@pytest.mark.usefixtures("self_report_tables")
+@pytest.mark.parametrize("outcome", [EventType.REPORT_READY, EventType.REPORT_PARTIAL, EventType.REPORT_FAILED])
+@pytest.mark.parametrize("reject", [True, False])
+async def test_historical_self_outbox_transaction_boundaries(
+    monkeypatch: pytest.MonkeyPatch, outcome: EventType, reject: bool
+) -> None:
+    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
+    owner, profile, generation = UUID(int=11), UUID(int=12), UUID(int=13)
+    async with session_factory.begin() as db:
+        await seed_self_owner(db, owner, profile)
+        event_id, ready = await stage_historical_foundation(db, owner, profile, generation)
+    assert await observe_self_readiness(session_factory, event_id=event_id) == 1
+    if reject:
+        async with session_factory.begin() as db:
+            await db.execute(
+                text("ALTER TABLE business_event_outbox ADD CONSTRAINT reject_self CHECK (false) NOT VALID")
             )
+    status = {
+        EventType.REPORT_READY: "complete",
+        EventType.REPORT_PARTIAL: "partial",
+        EventType.REPORT_FAILED: "narrative_failed",
+    }[outcome]
+    async with session_factory() as db:
+        repo = AstrotypeV2Repository(db)
+        report = await repo.get_report_for_generation(generation_id=generation, user_id=owner, profile_id=profile)
+        assert report is not None and report.id == ready.entity_id and report.deterministic_payload
+        assert await repo.get_report_for_user(report_id=report.id, user_id=UUID(int=99), profile_id=profile) is None
+        report.status = status
+        await repo.flush()
+        await db.refresh(report)
+        terminal = BusinessEventInput(
+            event_type=outcome,
+            entity_id=generation if outcome == EventType.REPORT_FAILED else report.id,
+            subject_id=owner,
+            product=Product.SELF,
+            occurred_at=report.updated_at,
         )
-        await db.flush()
-        accepted = await BirthDataRevisionRepository(db).create_revision(
-            user_id=user_id,
-            profile_id=profile_id,
-            generation_id=generation_id,
-            idempotency_key="refinement-interruption",
-            request_hash="b" * 64,
-            new_snapshot=BirthDataSnapshot(
+        if reject:
+            with pytest.raises(IntegrityError, match="reject_self"):
+                await emit_business_event(db, terminal)
+        else:
+            assert await emit_business_event(db, terminal) is not None
+        await db.commit()
+
+    async def replay() -> UUID:
+        async with session_factory.begin() as db:
+            receipt = await emit_business_event(db, ready)
+            assert receipt is not None
+            return receipt.id
+
+    assert tuple(await asyncio.gather(replay(), replay())) == (event_id, event_id)
+    async with session_factory() as fresh:
+        saved = await fresh.get(self_models.NatalReport, ready.entity_id)
+        assert saved is not None and saved.status == ("deterministic_ready" if reject else status)
+        proof = await fresh.get(SelfReadinessEvidence, event_id)
+        assert proof is not None and proof.observed_at is not None
+        events = (await fresh.scalars(select(BusinessEvent))).all()
+        assert len(events) == (1 if reject else 2)
+        assert set(await fresh.scalars(select(BusinessEventOutbox.event_id))) == {item.id for item in events}
+        for item in events:
+            expected = ready if item.id == event_id else terminal
+            assert (item.event_type, item.entity_id, item.occurred_at) == (
+                expected.event_type,
+                expected.entity_id,
+                expected.occurred_at,
+            )
+            assert (item.subject_id, item.product, item.details) == (owner, "self", {})
+
+
+@pytest.mark.usefixtures("self_report_tables")
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize(
+    "scenario", ["accepted", "publish-error", "late-receipt", "concurrent-replay", "outbox-rejected"]
+)
+async def test_self_refinement_request_is_persisted_before_v3_dispatch(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, scenario: str
+) -> None:
+    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", enabled)
+    monkeypatch.setattr(settings, "self_v3_write_enabled", True)
+    monkeypatch.setattr(settings, "LLM_ENABLED", False)
+    monkeypatch.setattr(settings, "LLM_MODEL", "mock")
+    owner, profile = UUID(int=21), UUID(int=22)
+    async with session_factory.begin() as db:
+        await seed_self_owner(db, owner, profile)
+        await db.execute(self_models.self_generation_control.update().values(mode="v3_only"))
+        if scenario == "outbox-rejected":
+            await db.execute(text("ALTER TABLE business_event_outbox ADD CONSTRAINT reject_request CHECK (false)"))
+
+    async def refine(db: AsyncSession) -> BirthDataRevisionCreateResult:
+        service = BirthDataRefinementService(
+            db, timezone_resolver=Mock(spec=TimezoneResolver), geocode_token_secret=settings.SECRET_KEY
+        )
+        return await service.create(
+            user_id=owner,
+            profile_id=profile,
+            idempotency_key=UUID(int=23),
+            request=BirthDataRefinementRequest(
                 birth_time=time(13),
                 birth_time_accuracy="exact",
                 birth_place="Moscow",
@@ -644,363 +364,86 @@ async def test_self_recovers_only_dispatched_refinements_with_a_persisted_worker
                 timezone="Europe/Moscow",
             ),
         )
-        revision_id = accepted.revision.id
-        snapshot = accepted.revision.new_snapshot.copy()
 
-    cutoff = datetime.now(UTC) + timedelta(hours=1)
-    sent: list[dict[str, UUID]] = []
-
-    def send(**kwargs: UUID) -> None:
-        sent.append(kwargs)
-
-    def forbid_provider(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("this test must never enter the provider")
-
-    monkeypatch.setattr(self_worker, "get_llm_provider", forbid_provider)
-    original_load = self_worker._load_profile
-
-    async def deliver() -> dict[str, object]:
-        (message,) = sent
-        return await self_worker._generate_natal_report_v2_async(
-            user_id=str(message["user_id"]),
-            profile_id=str(message["profile_id"]),
-            generation_id=str(message["generation_id"]),
-            revision_id=str(message["revision_id"]),
-            force=True,
-        )
-
-    async def observe_claim_and_interrupt(db: AsyncSession, *, profile_id: UUID, user_id: UUID) -> PersonProfile:
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        async with session_factory() as fresh:
-            revision = await fresh.get(ProfileBirthDataRevision, revision_id)
-            assert revision is not None and revision.status == "processing" and revision.report_id is None
-            assert await fresh.scalar(select(self_models.NatalReportGeneration.status)) == "running"
-            assert (
-                await fresh.scalar(select(BusinessEvent.id).where(BusinessEvent.event_type == "report_failed")) is None
-            )
-        if scenario == "delayed":
-            return await original_load(db, profile_id=profile_id, user_id=user_id)
-        raise asyncio.CancelledError
-
-    async def interrupt_worker() -> None:
-        with pytest.raises(asyncio.CancelledError):
-            await deliver()
-
-    monkeypatch.setattr(self_worker, "_load_profile", observe_claim_and_interrupt)
-    mark_dispatched = BirthDataRevisionRepository.mark_dispatched
-
-    async def reconcile_during_dispatch(repository: BirthDataRevisionRepository, *, revision_id: UUID) -> None:
-        # Publication succeeded, but the real dispatcher has not yet written its receipt.
-        assert len(sent) == 1
-        async with session_factory() as fresh:
-            revision = await fresh.get(ProfileBirthDataRevision, revision_id)
-            assert revision is not None and (revision.status, revision.dispatch_status) == ("queued", "dispatching")
-            assert await fresh.scalar(select(self_models.NatalReportGeneration.status)) == "queued"
-        if scenario == "worker-before-receipt":
-            await interrupt_worker()
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        await mark_dispatched(repository, revision_id=revision_id)
-
-    if scenario in {"delayed", "worker-before-receipt"}:
-        monkeypatch.setattr(BirthDataRevisionRepository, "mark_dispatched", reconcile_during_dispatch)
-
-    async with session_factory() as db:
-        if scenario == "dispatching":
-            assert await BirthDataRevisionRepository(db).claim_dispatch(revision_id=revision_id, stale_before=NOW)
-            await db.commit()
-        elif scenario != "pending":
-            assert await dispatch_birth_data_revision(db, revision_id=revision_id, sender=send)
-
-    if scenario in {"pending", "dispatching"}:
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
+    async def check_committed(expected: bool) -> None:
         async with session_factory() as db:
-            revision = await db.get(ProfileBirthDataRevision, revision_id)
-            assert revision is not None and (revision.status, revision.dispatch_status) == ("queued", scenario)
-            assert await db.scalar(select(self_models.NatalReportGeneration.status)) == "queued"
-            assert (await db.scalars(select(BusinessEvent.event_type))).all() == ["report_requested"]
-        return
-
-    assert sent == [dict(revision_id=revision_id, profile_id=profile_id, user_id=user_id, generation_id=generation_id)]
-
-    if scenario == "delayed":
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        async with session_factory() as fresh:
-            revision = await fresh.get(ProfileBirthDataRevision, revision_id)
-            assert revision is not None and (revision.status, revision.dispatch_status) == ("queued", "dispatched")
-            assert revision.dispatched_at is not None and revision.dispatched_at < cutoff
-            assert await fresh.scalar(select(self_models.NatalReportGeneration.status)) == "queued"
-            assert (await fresh.scalars(select(BusinessEvent.event_type))).all() == ["report_requested"]
-        assert (await deliver())["status"] == "complete"  # Local deterministic fallback, no provider.
-        async with session_factory() as fresh:
-            revision = await fresh.get(ProfileBirthDataRevision, revision_id)
-            job = (await fresh.scalars(select(self_models.NatalReportGeneration))).one()
-            assert revision is not None and (revision.status, revision.dispatch_status) == ("ready", "dispatched")
-            assert job.status == "complete" and job.report_id == revision.report_id is not None
-            assert set((await fresh.scalars(select(BusinessEvent.event_type))).all()) == {
-                "basic_report_ready",
-                "report_ready",
-                "report_requested",
-            }
-        return
-
-    if scenario != "worker-before-receipt":
-        await interrupt_worker()
-
-    async with session_factory.begin() as db:
-        revision = await db.get(ProfileBirthDataRevision, revision_id)
-        assert revision is not None and revision.status == "processing" and revision.dispatched_at is not None
-        dispatched_at = revision.dispatched_at
-        assert await db.scalar(select(self_models.NatalReportGeneration.status)) == "running"
-        if scenario == "outbox-rollback":
-            await db.execute(
-                text("ALTER TABLE business_event_outbox ADD CONSTRAINT t03_refine CHECK (false) NOT VALID")
-            )
-
-    # The generation predates the dispatch receipt, which must also be stale.
-    assert await self_worker._reconcile_interrupted_narratives(before=dispatched_at) == 0
-    if scenario == "outbox-rollback":
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        async with session_factory.begin() as db:
-            revision = await db.get(ProfileBirthDataRevision, revision_id)
-            assert revision is not None and revision.status == "processing" and revision.error_code is None
-            assert await db.scalar(select(self_models.NatalReportGeneration.status)) == "running"
-            assert (await db.scalars(select(BusinessEvent.event_type))).all() == ["report_requested"]
-            assert await db.scalar(select(func.count()).select_from(BusinessEventOutbox)) == 1
-            await db.execute(text("ALTER TABLE business_event_outbox DROP CONSTRAINT t03_refine"))
-
-    if scenario == "worker-before-receipt":
-        # The dispatcher does not hold the generation advisory guard; it writes
-        # the revision row directly. Skip an in-flight update without waiting.
-        async with session_factory.begin() as dispatcher:
-            assert await dispatcher.get(ProfileBirthDataRevision, revision_id, with_for_update=True)
-            assert await asyncio.wait_for(self_worker._reconcile_interrupted_narratives(before=cutoff), 5) == 0
-        recovered = await asyncio.gather(
-            self_worker._reconcile_interrupted_narratives(before=cutoff),
-            self_worker._reconcile_interrupted_narratives(before=cutoff),
-        )
-        assert sorted(recovered) == [0, 1]
-    else:
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 1
-    assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-    assert (await deliver())["status"] == "failed"
-    async with session_factory() as db:
-        assert await dispatch_pending_birth_data_revisions(db, sender=send) == (0, 0)
-        assert len(sent) == 1
-        revision = await db.get(ProfileBirthDataRevision, revision_id)
-        assert revision is not None
-        assert (revision.status, revision.error_code, revision.report_id, revision.chart_id) == (
-            "failed",
-            "report_generation_failed",
-            None,
-            None,
-        )
-        assert (revision.dispatch_status, revision.dispatch_attempts, revision.dispatched_at) == (
-            "dispatched",
-            1,
-            dispatched_at,
-        )
-        assert revision.new_snapshot == snapshot
-        profile = await db.get(PersonProfile, profile_id)
-        assert profile is not None and profile.birth_time == time(13)
-        job = (await db.scalars(select(self_models.NatalReportGeneration))).one()
-        assert job.status == "failed" and job.report_id is None
-        assert job.diagnostics == {
-            "stage": "pipeline",
-            "source": "birth_data_refinement",
-            "error_code": "self_refinement_interrupted",
-        }
-        assert await db.scalar(select(func.count()).select_from(self_models.NatalReport)) == 0
-        assert await db.scalar(select(func.count()).select_from(self_models.NatalChart)) == 0
-        facts = (await db.scalars(select(BusinessEvent))).all()
-        assert sorted(fact.event_type for fact in facts) == (["report_failed", "report_requested"] if enabled else [])
-        if enabled:
-            failure = next(fact for fact in facts if fact.event_type == "report_failed")
-            assert (failure.entity_id, failure.subject_id, failure.product, failure.occurred_at, failure.details) == (
-                generation_id,
-                user_id,
-                "self",
-                job.updated_at,
-                {},
-            )
-        assert await db.scalar(select(func.count()).select_from(BusinessEventOutbox)) == len(facts)
-
-
-@pytest.mark.usefixtures("self_report_tables")
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        "off",
-        "on",
-        "outbox-failure",
-        "publish-error",
-        "publish-error-off",
-        "terminal-rollback",
-        "claimed",
-        "late-receipt",
-        "delayed-delivery",
-    ],
-)
-async def test_self_request_is_persisted_with_event_before_queue_dispatch(
-    monkeypatch: pytest.MonkeyPatch, scenario: str
-) -> None:
-    monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", scenario not in {"off", "publish-error-off"})
-    monkeypatch.setattr(settings, "LLM_ENABLED", False)
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
-    monkeypatch.setattr(self_worker, "async_session_factory", session_factory)
-    user_id, profile_id = UUID(int=11), UUID(int=12)
-    async with session_factory.begin() as db:
-        db.add(User(id=user_id, email="request-owner@example.invalid", hashed_password="", is_verified=True))
-        await db.flush()
-        db.add(
-            PersonProfile(
-                id=profile_id,
-                user_id=user_id,
-                name="Fixture",
-                birth_date=date(1990, 1, 1),
-                birth_place="Moscow",
-                latitude=55.75,
-                longitude=37.61,
-                timezone="Europe/Moscow",
-            )
-        )
-        if scenario == "outbox-failure":
-            await db.execute(text("ALTER TABLE business_event_outbox ADD CHECK (false)"))
-
-    calls: list[dict[str, object]] = []
-
-    def dispatch(**kwargs: object) -> SimpleNamespace:
-        calls.append(kwargs)
-        if scenario in {"publish-error", "publish-error-off", "terminal-rollback", "claimed"}:
-            raise OSError("private broker diagnostic")
-        return SimpleNamespace(id="fixture-task-id")
-
-    async def deliver() -> dict[str, object]:
-        (message,) = calls
-        return await self_worker._generate_natal_report_v2_async(
-            profile_id=str(message["profile_id"]),
-            user_id=str(message["user_id"]),
-            generation_id=str(message["generation_id"]),
-            force=True,
-        )
+            assert await db.scalar(select(PersonProfile.birth_time)) == time(13 if expected else 12)
+            assert await db.scalar(select(self_models.NatalReportGeneration.id)) is None
+            for model in (
+                ProfileBirthDataRevision,
+                self_models.SelfJobV3,
+                self_models.SelfSnapshotV3,
+                self_models.SelfEditionV3,
+                self_models.SelfQuotaDebitV3,
+            ):
+                assert await db.scalar(select(func.count()).select_from(model)) == int(expected)
+            for table in (BusinessEvent, BusinessEventOutbox):
+                assert await db.scalar(select(func.count()).select_from(table)) == int(enabled and expected)
+            if expected:
+                revision = (await db.scalars(select(ProfileBirthDataRevision))).one()
+                job = (await db.scalars(select(self_models.SelfJobV3))).one()
+                assert revision.generation_id is None and revision.self_job_id == job.id
+                if enabled:
+                    event = (await db.scalars(select(BusinessEvent))).one()
+                    assert (event.event_type, event.entity_id, event.subject_id, event.product, event.details) == (
+                        "report_requested",
+                        job.id,
+                        owner,
+                        "self",
+                        {},
+                    )
+                    assert event.occurred_at == revision.created_at
+                    assert await db.scalar(select(BusinessEventOutbox.event_id)) == event.id
 
     async with session_factory() as db:
-        refresh = db.refresh
-
-        async def refresh_after_publish(
-            generation: self_models.NatalReportGeneration,
-            *,
-            with_for_update: bool = False,
-            attribute_names: list[str] | None = None,
-        ) -> None:
-            if not with_for_update:
-                await refresh(generation, attribute_names=attribute_names)
-                return
-            assert len(calls) == 1 and generation.status == "queued"
-            if scenario in {"claimed", "late-receipt"}:
-
-                async def interrupt_profile(*_args: object, **_kwargs: object) -> None:
-                    raise asyncio.CancelledError
-
-                # The publisher still has a stale queued object when delivery wins the real claim.
-                with monkeypatch.context() as worker_patch:
-                    worker_patch.setattr(self_worker, "_load_profile", interrupt_profile)
-                    with pytest.raises(asyncio.CancelledError):
-                        await deliver()
-            elif scenario == "delayed-delivery":
-                assert (
-                    await self_worker._reconcile_interrupted_narratives(before=datetime.now(UTC) + timedelta(hours=1))
-                    == 0
-                )
-            else:
-                async with session_factory.begin() as other:
-                    await other.execute(text("ALTER TABLE business_event_outbox ADD CHECK (false) NOT VALID"))
-            await refresh(generation, with_for_update=with_for_update)
-
-        if scenario in {"terminal-rollback", "claimed", "late-receipt", "delayed-delivery"}:
-            monkeypatch.setattr(db, "refresh", refresh_after_publish)
-        request = self_router._enqueue_persisted_v2_generation(
-            repository=AstrotypeV2Repository(db),
-            db=db,
-            profile_id=profile_id,
-            user_id=user_id,
-            queue=SimpleNamespace(delay=dispatch),
-            force=True,
-        )
-        if scenario in {"outbox-failure", "terminal-rollback"}:
-            with pytest.raises(IntegrityError):
-                await request
+        if enabled and scenario == "outbox-rejected":
+            with pytest.raises(IntegrityError, match="reject_request"):
+                await refine(db)
             await db.commit()
-        elif scenario in {"publish-error", "publish-error-off"}:
-            with pytest.raises(HTTPException) as error:
-                await request
-            assert error.value.status_code == 503
-            assert (await deliver())["status"] == "failed"
-        else:
-            accepted = await request
-            assert accepted.status_code == 202
-            assert calls == [
-                {
-                    "user_id": str(user_id),
-                    "profile_id": str(profile_id),
-                    "force": True,
-                    "generation_id": accepted.payload["generation_id"],
-                }
-            ]
+            await check_committed(False)
+            return
+        accepted = await refine(db)
+        assert accepted.created
+        await check_committed(False)
+        await db.commit()
+    await check_committed(True)
 
-    if scenario == "delayed-delivery":
-        cutoff = datetime.now(UTC) + timedelta(hours=1)
-        assert await self_worker._reconcile_interrupted_narratives(before=cutoff) == 0
-        async with session_factory() as fresh:
-            job = (await fresh.scalars(select(self_models.NatalReportGeneration))).one()
-            assert job.updated_at < cutoff and job.status == "queued" and job.celery_task_id == "fixture-task-id"
-            assert (await fresh.scalars(select(BusinessEvent.event_type))).all() == ["report_requested"]
-        assert (await deliver())["status"] == "complete"  # Local deterministic fallback, no provider.
-        async with session_factory() as fresh:
-            job = (await fresh.scalars(select(self_models.NatalReportGeneration))).one()
-            assert job.status == "complete" and job.report_id is not None
-            assert set((await fresh.scalars(select(BusinessEvent.event_type))).all()) == {
-                "basic_report_ready",
-                "report_ready",
-                "report_requested",
-            }
-        return
+    async def replay() -> None:
+        async with session_factory.begin() as db:
+            result = await refine(db)
+            assert not result.created and result.revision.id == accepted.revision.id
 
-    async with session_factory() as fresh:
-        jobs = list((await fresh.scalars(select(self_models.NatalReportGeneration))).all())
-        events = list((await fresh.scalars(select(BusinessEvent))).all())
-        if scenario == "outbox-failure":
-            assert not calls and not jobs
-        elif scenario in {"off", "on"}:
-            assert len(jobs) == 1 and jobs[0].celery_task_id == "fixture-task-id"
-        else:
-            (job,) = jobs
-            assert job.status == {"terminal-rollback": "queued", "claimed": "running", "late-receipt": "running"}.get(
-                scenario, "failed"
-            )
-            assert job.celery_task_id is None and job.report_id is None
-            assert len(calls) == 1
-        by_type = {recorded.event_type: recorded for recorded in events}
-        assert len(by_type) == len(events)
-        if scenario in {"on", "claimed", "late-receipt", "terminal-rollback", "publish-error"}:
-            recorded = by_type.pop("report_requested")
-            assert (recorded.entity_id, recorded.subject_id, recorded.product, recorded.occurred_at) == (
-                jobs[0].generation_id,
-                user_id,
-                "self",
-                jobs[0].created_at,
-            )
-            assert (recorded.event_type, recorded.details) == ("report_requested", {})
+    if scenario == "concurrent-replay":
+        await asyncio.gather(replay(), replay())
+    sent: list[UUID] = []
+
+    async def send(edition: UUID) -> None:
+        await check_committed(True)
+        async with session_factory.begin() as observer:
+            repo = AstrotypeV2Repository(observer)
+            assert await repo.claim_self_dispatch() is None
+            job = (await observer.scalars(select(self_models.SelfJobV3))).one()
+            assert job.edition_id == edition and job.dispatch_token is not None and job.dispatched_at is None
+            if scenario == "late-receipt" and not sent:
+                assert await repo.requeue_self_job(edition)
+        sent.append(edition)
+        if scenario == "publish-error" and len(sent) == 1:
+            raise RuntimeError("delivery failed")
+
+    async with session_factory() as db:
+        dispatch = AstrotypeV2Repository(db).dispatch_self_job
         if scenario == "publish-error":
-            failed = by_type.pop("report_failed")
-            assert (failed.entity_id, failed.subject_id, failed.product, failed.occurred_at, failed.details) == (
-                jobs[0].generation_id,
-                user_id,
-                "self",
-                jobs[0].updated_at,
-                {},
-            )
-        assert not by_type
-        assert await fresh.scalar(select(func.count()).select_from(BusinessEventOutbox)) == len(events)
+            with pytest.raises(RuntimeError, match="delivery failed"):
+                await dispatch(send)
+        elif scenario == "late-receipt":
+            assert await dispatch(send) == sent[0]
+        assert await dispatch(send) == sent[0]
+        assert await dispatch(send) is None
+    assert sent == [sent[0]] * (2 if scenario in {"publish-error", "late-receipt"} else 1)
+    await replay()
+    await check_committed(True)
+    async with session_factory() as db:
+        assert await db.scalar(select(self_models.SelfJobV3.dispatched_at)) is not None
 
 
 @pytest.fixture
@@ -1698,37 +1141,17 @@ async def _assert_migrated_d7_history(
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
     monkeypatch.setattr(settings, "LLM_ENABLED", False)
     monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
-    monkeypatch.setattr(self_worker, "async_session_factory", sessions)
     user_id, profile_id, generation_id = UUID(int=51), UUID(int=52), UUID(int=53)
     signup = datetime.now(UTC) - timedelta(days=1)
     async with sessions.begin() as db:
-        db.add(User(id=user_id, email="migrated-d7@example.com", hashed_password=NO_LOGIN_HASH, is_verified=True))
-        await db.flush()
-        db.add(
-            PersonProfile(
-                id=profile_id,
-                user_id=user_id,
-                name="Fixture",
-                birth_date=date(1990, 1, 1),
-                birth_time=time(12),
-                birth_time_accuracy="exact",
-                birth_place="Moscow",
-                latitude=55.75,
-                longitude=37.61,
-                timezone="Europe/Moscow",
-            )
-        )
-        await db.flush()
-        db.add(self_models.NatalReportGeneration(generation_id=generation_id, user_id=user_id, profile_id=profile_id))
+        await seed_self_owner(db, user_id, profile_id)
         await emit_business_event(
             db,
             BusinessEventInput(event_type=EventType.REGISTRATION_COMPLETED, entity_id=user_id, occurred_at=signup),
         )
-    result = await self_worker._generate_natal_report_v2_async(
-        user_id=str(user_id), profile_id=str(profile_id), generation_id=str(generation_id), force=True
-    )
-    assert result["status"] == "complete"
-    report_id = UUID(result["report_id"])
+        event_id, ready = await stage_historical_foundation(db, user_id, profile_id, generation_id)
+    report_id = ready.entity_id
+    assert await observe_self_readiness(sessions, event_id=event_id) == 1
     async with sessions() as db:
         proof = (await db.scalars(select(SelfReadinessEvidence))).one()
         assert proof.observed_at is not None and proof.report_id == report_id

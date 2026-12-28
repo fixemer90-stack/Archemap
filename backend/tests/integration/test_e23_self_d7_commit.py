@@ -1,42 +1,38 @@
-"""Real Self publication, independent PostgreSQL visibility, and E23 overview."""
+"""Historical Self fixture, independent PostgreSQL visibility, and E23 overview."""
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 import pytest
 from sqlalchemy import func, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.modules.analytics.models import BusinessEvent, BusinessEventOutbox, SelfReadinessEvidence
 from app.modules.analytics.overview import build_overview
 from app.modules.analytics.schemas import BusinessEventInput, EventType
 from app.modules.analytics.self_readiness import observe_self_readiness
-from app.modules.analytics.service import RecordedBusinessEvent, emit_business_event
+from app.modules.analytics.service import emit_business_event
 from app.modules.astrotype_v2 import models as self_models
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.authorization.models import Entitlement
 from app.modules.payments.models import Payment, YooKassaMerchantBinding
-from app.modules.profiles.models import PersonProfile
 from app.modules.subscriptions.models import Subscription, SubscriptionPlan
-from app.modules.users.models import User
 from tests.conftest import test_engine
 from tests.conftest import test_session_factory as sessions
 from tests.integration.test_business_event_outbox import (
     _setup_database,
     pytestmark,
     registration_tables,
+    seed_self_owner,
     self_report_tables,
+    stage_historical_foundation,
 )
-from workers.tasks import astrotype_v2 as self_worker
 
 # Import pytest fixture dependencies and the destructive-suite opt-in marker.
 __all__ = ["_setup_database", "pytestmark", "registration_tables", "self_report_tables"]
-NO_LOGIN_HASH = "!"
 
 
 @pytest.fixture
@@ -69,28 +65,9 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
     monkeypatch.setattr(settings, "BUSINESS_MONITORING_ENABLED", True)
     monkeypatch.setattr(settings, "LLM_ENABLED", False)
     monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
-    monkeypatch.setattr(self_worker, "async_session_factory", sessions)
     user_id, profile_id, generation_id = UUID(int=81), UUID(int=82), UUID(int=83)
     async with sessions.begin() as db:
-        db.add(User(id=user_id, email="self-d7@example.com", hashed_password=NO_LOGIN_HASH, is_verified=True))
-        await db.flush()
-        db.add(
-            PersonProfile(
-                id=profile_id,
-                user_id=user_id,
-                name="Fixture",
-                birth_date=date(1990, 1, 1),
-                birth_time=time(12),
-                birth_time_accuracy="exact",
-                birth_place="Moscow",
-                latitude=55.75,
-                longitude=37.61,
-                timezone="Europe/Moscow",
-            )
-        )
-        await db.flush()
-        db.add(self_models.NatalReportGeneration(generation_id=generation_id, user_id=user_id, profile_id=profile_id))
-
+        await seed_self_owner(db, user_id, profile_id)
     crosses_deadline = scenario in {"late-commit", "precommit-wall-clock"}
     advisory_wait = scenario == "intent-advisory-wait"
     advisory_key = 230704071
@@ -124,18 +101,6 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
             """)
             )
 
-    if scenario == "precommit-wall-clock":
-
-        async def emit_with_wall_clock(db: AsyncSession, fact: BusinessEventInput) -> RecordedBusinessEvent | None:
-            if fact.event_type == EventType.BASIC_REPORT_READY:
-                now = await db.scalar(select(func.clock_timestamp()))
-                assert now is not None
-                fact = fact.model_copy(update={"occurred_at": now})
-            return await emit_business_event(db, fact)
-
-        monkeypatch.setattr(self_worker, "emit_business_event", emit_with_wall_clock)
-
-    real_generation_session = self_worker._generation_session
     deadline: datetime | None = None
     pre_commit: datetime | None = None
     post_commit: datetime | None = None
@@ -145,60 +110,46 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
     generation_started = asyncio.Event()
     timeout_settings = text("SELECT current_setting('statement_timeout'), current_setting('lock_timeout')")
 
-    @asynccontextmanager
-    async def generation_session_with_deadline(generation: UUID) -> AsyncIterator[AsyncSession]:
-        async with real_generation_session(generation) as db:
-            real_commit = db.commit
-
-            async def commit() -> None:
-                nonlocal deadline, pre_commit, post_commit, invisible_before_commit, accessible_after_commit
-                nonlocal generation_pid
-                if deadline is not None:
-                    await real_commit()
-                    return
-                report_id = await db.scalar(select(self_models.NatalReport.id))
-                if report_id is None:
-                    await real_commit()  # Initial running checkpoint.
-                    await db.execute(text("SET LOCAL statement_timeout = '8s'"))
-                    await db.execute(text("SET LOCAL lock_timeout = '7s'"))
-                    generation_pid = await db.scalar(select(func.pg_backend_pid()))
-                    generation_started.set()
-                    return
-                assert (await db.execute(timeout_settings)).one() == ("8s", "7s")
-                async with sessions() as observer:
-                    delay = timedelta(milliseconds=100) if crosses_deadline else timedelta(seconds=30)
-                    deadline = await observer.scalar(select(func.clock_timestamp() + delay))
-                    assert deadline is not None
-                    if crosses_deadline:
-                        await observer.execute(select(func.pg_sleep_until(deadline)))
-                    pre_commit = await observer.scalar(select(func.clock_timestamp()))
-                    invisible_before_commit = (
-                        await observer.get(self_models.NatalReport, report_id) is None
-                        and await observer.scalar(select(SelfReadinessEvidence.event_id)) is None
-                    )
-                await real_commit()
-                async with sessions() as observer:
-                    visible = await AstrotypeV2Repository(observer).get_report_for_user(
-                        report_id=report_id, user_id=user_id, profile_id=profile_id
-                    )
-                    accessible_after_commit = visible is not None and bool(visible.deterministic_payload)
-                    post_commit = await observer.scalar(select(func.clock_timestamp()))
-
-            monkeypatch.setattr(db, "commit", commit)
-            yield db
-
-    monkeypatch.setattr(self_worker, "_generation_session", generation_session_with_deadline)
-
-    async def run_worker() -> dict[str, object]:
-        return await self_worker._generate_natal_report_v2_async(
-            user_id=str(user_id), profile_id=str(profile_id), generation_id=str(generation_id), force=True
-        )
+    async def publish() -> tuple[UUID, BusinessEventInput]:
+        nonlocal deadline, pre_commit, post_commit, invisible_before_commit, accessible_after_commit, generation_pid
+        async with sessions() as db:
+            await db.execute(text("SET LOCAL statement_timeout = '8s'"))
+            await db.execute(text("SET LOCAL lock_timeout = '7s'"))
+            generation_pid = await db.scalar(select(func.pg_backend_pid()))
+            generation_started.set()
+            event_id, ready = await stage_historical_foundation(
+                db, user_id, profile_id, generation_id, wall_clock=scenario == "precommit-wall-clock"
+            )
+            report_id = ready.entity_id
+            assert (await db.execute(timeout_settings)).one() == ("8s", "7s")
+            async with sessions() as observer:
+                delay = timedelta(milliseconds=100) if crosses_deadline else timedelta(seconds=30)
+                deadline = await observer.scalar(select(func.clock_timestamp() + delay))
+                assert deadline is not None
+                if crosses_deadline:
+                    await observer.execute(select(func.pg_sleep_until(deadline)))
+                pre_commit = await observer.scalar(select(func.clock_timestamp()))
+                invisible_before_commit = (
+                    await observer.get(self_models.NatalReport, report_id) is None
+                    and await observer.get(BusinessEvent, event_id) is None
+                    and await observer.scalar(select(BusinessEventOutbox.id)) is None
+                    and await observer.scalar(select(SelfReadinessEvidence.event_id)) is None
+                )
+            await db.commit()
+            async with sessions() as observer:
+                visible = await AstrotypeV2Repository(observer).get_report_for_user(
+                    report_id=report_id, user_id=user_id, profile_id=profile_id
+                )
+                accessible_after_commit = visible is not None and bool(visible.deterministic_payload)
+                post_commit = await observer.scalar(select(func.clock_timestamp()))
+        await observe_self_readiness(sessions, event_id=event_id)
+        return event_id, ready
 
     if advisory_wait:
         async with sessions.begin() as holder:
             holder_pid = await holder.scalar(select(func.pg_backend_pid()))
             await holder.execute(select(func.pg_advisory_xact_lock(advisory_key)))
-            task = asyncio.create_task(run_worker())
+            task = asyncio.create_task(publish())
             try:
                 async with asyncio.timeout(5), sessions() as observer:
                     await generation_started.wait()
@@ -217,7 +168,7 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
                         await asyncio.sleep(0.01)
                 done, _ = await asyncio.wait({task}, timeout=3)
                 assert task in done, "proof INSERT must time out server-side while its advisory blocker is still held"
-                result = task.result()
+                event_id, ready = task.result()
                 async with sessions() as observer:
                     assert not await observer.scalar(select(func.pg_try_advisory_xact_lock(advisory_key)))
                     committed = (
@@ -228,7 +179,7 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
                             .where(BusinessEvent.event_type == "basic_report_ready")
                         )
                     ).one()
-                    assert str(committed[0]) == result["report_id"]
+                    assert committed[:2] == (ready.entity_id, event_id)
             finally:
                 await holder.rollback()
                 if not task.done():
@@ -237,8 +188,7 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
             await db.execute(text("DROP TRIGGER wait_for_d7_proof ON business_self_readiness_evidence"))
             await db.execute(text("DROP FUNCTION wait_for_d7_proof()"))
     else:
-        result = await run_worker()
-    assert result["status"] == "complete"
+        event_id, ready = await publish()
     assert invisible_before_commit and accessible_after_commit
     assert deadline is not None and pre_commit is not None and post_commit is not None
     assert (pre_commit >= deadline) is crosses_deadline
@@ -264,8 +214,8 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
             assert await observe_self_readiness(sessions, event_id=proof.event_id) == 0
             async with sessions.begin() as db:
                 await db.execute(update(self_models.NatalReportGeneration).values(report_id=proof.report_id))
-            # Recover a terminal foundation via the reconciler, not by regenerating.
-            assert await self_worker._reconcile_interrupted_narratives(before=post_commit) == 0
+            # Recover committed intent without regenerating the historical report.
+            assert await observe_self_readiness(sessions) == 1
             async with sessions() as db:
                 recovered = await db.get(SelfReadinessEvidence, proof.event_id)
                 assert recovered is not None and recovered.observed_at is not None
@@ -276,10 +226,10 @@ async def test_self_foundation_commit_controls_overview_d7(monkeypatch: pytest.M
         else:
             assert proof.observed_at is not None and proof.observed_at >= post_commit
 
-    # A forced duplicate delivery reuses the same foundation and cannot create or
-    # replace proof (even after a proof-only write error has cleared).
-    replay = await run_worker()
-    assert replay["report_id"] == result["report_id"]
+    # Replaying the same fact cannot create or replace publication evidence.
+    async with sessions.begin() as db:
+        replay = await emit_business_event(db, ready)
+        assert replay is not None and replay.id == event_id
     assert await observe_self_readiness(sessions) == 0
     async with sessions() as db:
         final_proof = (await db.scalars(select(SelfReadinessEvidence))).one_or_none()

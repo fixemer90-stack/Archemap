@@ -1,0 +1,586 @@
+{
+  "facts": [
+    {
+      "body": "Ascendant",
+      "property": "longitude",
+      "value": 190.50828088634697
+    },
+    {
+      "body": "Ascendant",
+      "property": "sign",
+      "value": "Libra"
+    },
+    {
+      "body": "Ascendant",
+      "property": "sign_degree",
+      "value": 10.508280886346967
+    },
+    {
+      "body": "Jupiter",
+      "property": "house",
+      "value": 11
+    },
+    {
+      "body": "Jupiter",
+      "property": "longitude",
+      "value": 162.4405492090249
+    },
+    {
+      "body": "Jupiter",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Jupiter",
+      "property": "sign",
+      "value": "Virgo"
+    },
+    {
+      "body": "Jupiter",
+      "property": "sign_degree",
+      "value": 12.440549209024908
+    },
+    {
+      "participants": ["Jupiter", "Neptune"],
+      "aspect": "trine",
+      "orb": 4.919545174329727,
+      "limit": 7,
+      "applying": true
+    },
+    {
+      "participants": ["Jupiter", "Saturn"],
+      "aspect": "quincunx",
+      "orb": 4.207852467743038,
+      "limit": 5,
+      "applying": true
+    },
+    {
+      "participants": ["Jupiter", "Uranus"],
+      "aspect": "trine",
+      "orb": 3.2099971919197685,
+      "limit": 7,
+      "applying": true
+    },
+    {
+      "body": "Lilith",
+      "property": "house",
+      "value": 5
+    },
+    {
+      "body": "Lilith",
+      "property": "longitude",
+      "value": 319.7746771414531
+    },
+    {
+      "body": "Lilith",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Lilith",
+      "property": "sign",
+      "value": "Aquarius"
+    },
+    {
+      "body": "Lilith",
+      "property": "sign_degree",
+      "value": 19.774677141453083
+    },
+    {
+      "participants": ["Lilith", "Mars"],
+      "aspect": "square",
+      "orb": 3.7776121982596464,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Lilith", "Mercury"],
+      "aspect": "opposition",
+      "orb": 2.572413439457449,
+      "limit": 8,
+      "applying": true
+    },
+    {
+      "participants": ["Lilith", "Moon"],
+      "aspect": "conjunction",
+      "orb": 4.187223196383513,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "participants": ["Lilith", "Pluto"],
+      "aspect": "square",
+      "orb": 0.42404855991526347,
+      "limit": 7,
+      "applying": true
+    },
+    {
+      "participants": ["Lilith", "Saturn"],
+      "aspect": "conjunction",
+      "orb": 3.1262754646851363,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "body": "MC",
+      "property": "longitude",
+      "value": 103.81178467318888
+    },
+    {
+      "body": "MC",
+      "property": "sign",
+      "value": "Cancer"
+    },
+    {
+      "body": "MC",
+      "property": "sign_degree",
+      "value": 13.811784673188882
+    },
+    {
+      "body": "Mars",
+      "property": "house",
+      "value": 8
+    },
+    {
+      "body": "Mars",
+      "property": "longitude",
+      "value": 53.55228933971274
+    },
+    {
+      "body": "Mars",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Mars",
+      "property": "sign",
+      "value": "Taurus"
+    },
+    {
+      "body": "Mars",
+      "property": "sign_degree",
+      "value": 23.552289339712743
+    },
+    {
+      "participants": ["Mars", "Mercury"],
+      "aspect": "square",
+      "orb": 6.35002563771711,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Mars", "Moon"],
+      "aspect": "square",
+      "orb": 0.4096109981238669,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Mars", "Neptune"],
+      "aspect": "trine",
+      "orb": 6.192194956358094,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Mars", "Pluto"],
+      "aspect": "opposition",
+      "orb": 3.353563638344383,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "participants": ["Mars", "Saturn"],
+      "aspect": "square",
+      "orb": 6.903887662944783,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Mars", "Sun"],
+      "aspect": "sextile",
+      "orb": 1.531421864601569,
+      "limit": 6,
+      "applying": false
+    },
+    {
+      "body": "Mercury",
+      "property": "house",
+      "value": 10
+    },
+    {
+      "body": "Mercury",
+      "property": "longitude",
+      "value": 137.20226370199563
+    },
+    {
+      "body": "Mercury",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Mercury",
+      "property": "sign",
+      "value": "Leo"
+    },
+    {
+      "body": "Mercury",
+      "property": "sign_degree",
+      "value": 17.202263701995633
+    },
+    {
+      "participants": ["Mercury", "Moon"],
+      "aspect": "opposition",
+      "orb": 6.7596366358409625,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "participants": ["Mercury", "Neptune"],
+      "aspect": "quincunx",
+      "orb": 0.1578306813590018,
+      "limit": 5,
+      "applying": true
+    },
+    {
+      "participants": ["Mercury", "Pluto"],
+      "aspect": "square",
+      "orb": 2.9964619993727126,
+      "limit": 7,
+      "applying": true
+    },
+    {
+      "participants": ["Mercury", "Saturn"],
+      "aspect": "opposition",
+      "orb": 0.5538620252276871,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "participants": ["Mercury", "Uranus"],
+      "aspect": "quincunx",
+      "orb": 1.5517173010509566,
+      "limit": 5,
+      "applying": false
+    },
+    {
+      "body": "Moon",
+      "property": "house",
+      "value": 5
+    },
+    {
+      "body": "Moon",
+      "property": "longitude",
+      "value": 323.9619003378366
+    },
+    {
+      "body": "Moon",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Moon",
+      "property": "sign",
+      "value": "Aquarius"
+    },
+    {
+      "body": "Moon",
+      "property": "sign_degree",
+      "value": 23.961900337836596
+    },
+    {
+      "participants": ["Moon", "Pluto"],
+      "aspect": "square",
+      "orb": 3.76317463646825,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Moon", "Saturn"],
+      "aspect": "conjunction",
+      "orb": 7.31349866106865,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "participants": ["Moon", "Sun"],
+      "aspect": "quincunx",
+      "orb": 1.1218108664777162,
+      "limit": 5,
+      "applying": false
+    },
+    {
+      "body": "Neptune",
+      "property": "house",
+      "value": 4
+    },
+    {
+      "body": "Neptune",
+      "property": "longitude",
+      "value": 287.36009438335464
+    },
+    {
+      "body": "Neptune",
+      "property": "retrograde",
+      "value": true
+    },
+    {
+      "body": "Neptune",
+      "property": "sign",
+      "value": "Capricorn"
+    },
+    {
+      "body": "Neptune",
+      "property": "sign_degree",
+      "value": 17.360094383354635
+    },
+    {
+      "participants": ["Neptune", "Pluto"],
+      "aspect": "sextile",
+      "orb": 2.838631318013711,
+      "limit": 6,
+      "applying": false
+    },
+    {
+      "participants": ["Neptune", "Sun"],
+      "aspect": "opposition",
+      "orb": 7.723616820959677,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "participants": ["Neptune", "Uranus"],
+      "aspect": "conjunction",
+      "orb": 1.7095479824099584,
+      "limit": 8,
+      "applying": false
+    },
+    {
+      "body": "North Node",
+      "property": "house",
+      "value": 3
+    },
+    {
+      "body": "North Node",
+      "property": "longitude",
+      "value": 270.52689517367145
+    },
+    {
+      "body": "North Node",
+      "property": "retrograde",
+      "value": true
+    },
+    {
+      "body": "North Node",
+      "property": "sign",
+      "value": "Capricorn"
+    },
+    {
+      "body": "North Node",
+      "property": "sign_degree",
+      "value": 0.5268951736714484
+    },
+    {
+      "participants": ["North Node", "Venus"],
+      "aspect": "quincunx",
+      "orb": 3.8480031688140173,
+      "limit": 5,
+      "applying": false
+    },
+    {
+      "body": "Pluto",
+      "property": "house",
+      "value": 2
+    },
+    {
+      "body": "Pluto",
+      "property": "longitude",
+      "value": 230.19872570136835
+    },
+    {
+      "body": "Pluto",
+      "property": "retrograde",
+      "value": true
+    },
+    {
+      "body": "Pluto",
+      "property": "sign",
+      "value": "Scorpio"
+    },
+    {
+      "body": "Pluto",
+      "property": "sign_degree",
+      "value": 20.198725701368346
+    },
+    {
+      "participants": ["Pluto", "Saturn"],
+      "aspect": "square",
+      "orb": 3.5503240246003998,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Pluto", "Sun"],
+      "aspect": "trine",
+      "orb": 4.884985502945966,
+      "limit": 7,
+      "applying": false
+    },
+    {
+      "participants": ["Pluto", "Uranus"],
+      "aspect": "sextile",
+      "orb": 4.548179300423669,
+      "limit": 6,
+      "applying": false
+    },
+    {
+      "body": "Saturn",
+      "property": "house",
+      "value": 4
+    },
+    {
+      "body": "Saturn",
+      "property": "longitude",
+      "value": 316.64840167676795
+    },
+    {
+      "body": "Saturn",
+      "property": "retrograde",
+      "value": true
+    },
+    {
+      "body": "Saturn",
+      "property": "sign",
+      "value": "Aquarius"
+    },
+    {
+      "body": "Saturn",
+      "property": "sign_degree",
+      "value": 16.648401676767946
+    },
+    {
+      "body": "Sun",
+      "property": "house",
+      "value": 10
+    },
+    {
+      "body": "Sun",
+      "property": "longitude",
+      "value": 115.08371120431431
+    },
+    {
+      "body": "Sun",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Sun",
+      "property": "sign",
+      "value": "Cancer"
+    },
+    {
+      "body": "Sun",
+      "property": "sign_degree",
+      "value": 25.083711204314312
+    },
+    {
+      "body": "Uranus",
+      "property": "house",
+      "value": 4
+    },
+    {
+      "body": "Uranus",
+      "property": "longitude",
+      "value": 285.6505464009447
+    },
+    {
+      "body": "Uranus",
+      "property": "retrograde",
+      "value": true
+    },
+    {
+      "body": "Uranus",
+      "property": "sign",
+      "value": "Capricorn"
+    },
+    {
+      "body": "Uranus",
+      "property": "sign_degree",
+      "value": 15.650546400944677
+    },
+    {
+      "body": "Venus",
+      "property": "house",
+      "value": 10
+    },
+    {
+      "body": "Venus",
+      "property": "longitude",
+      "value": 124.37489834248547
+    },
+    {
+      "body": "Venus",
+      "property": "retrograde",
+      "value": false
+    },
+    {
+      "body": "Venus",
+      "property": "sign",
+      "value": "Leo"
+    },
+    {
+      "body": "Venus",
+      "property": "sign_degree",
+      "value": 4.374898342485466
+    }
+  ],
+  "limits": [
+    {
+      "body": "Chiron",
+      "unavailable": "sign"
+    }
+  ],
+  "units": {
+    "longitude": "degrees 0..360",
+    "sign_degree": "degrees 0..30",
+    "orb": "degrees",
+    "share": "fraction 0..1"
+  },
+  "book": {
+    "part1": {
+      "title": "Ваша личность",
+      "sections": {
+        "core": "Ядро вашей личности",
+        "impression": "Каким вас видят и какой вы внутри"
+      }
+    },
+    "part2": {
+      "title": "Ваш внутренний мир",
+      "sections": {
+        "perception": "Как вы воспринимаете мир и мыслите",
+        "emotions": "Ваши эмоции и переживания"
+      }
+    },
+    "part3": {
+      "title": "Ваши желания и поступки",
+      "sections": {
+        "desires": "Чего вы на самом деле хотите",
+        "action": "Как вы принимаете решения и действуете"
+      }
+    },
+    "part4": {
+      "title": "Близость и внутренние противоречия",
+      "sections": {
+        "closeness": "Близость, доверие и уязвимость",
+        "conflict": "Ваши внутренние противоречия"
+      }
+    },
+    "part5": {
+      "title": "Самопознание и потенциал",
+      "sections": {
+        "blindspots": "Что вы можете не замечать в себе",
+        "potential": "Ваши сильные стороны и нереализованный потенциал"
+      }
+    }
+  }
+}

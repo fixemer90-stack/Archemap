@@ -1,0 +1,290 @@
+[
+  {
+    "stage": "L74-synthesis",
+    "usage": {
+      "prompt_tokens": 2658,
+      "completion_tokens": 6173,
+      "total_tokens": 8831,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 2658
+    },
+    "estimated_usd": 0.008205
+  },
+  {
+    "stage": "L74-plan",
+    "usage": {
+      "prompt_tokens": 8777,
+      "completion_tokens": 1518,
+      "total_tokens": 10295,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 8777
+    },
+    "estimated_usd": 0.0044547
+  },
+  {
+    "stage": "L74-part1",
+    "usage": {
+      "prompt_tokens": 10311,
+      "completion_tokens": 1069,
+      "total_tokens": 11380,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 10311
+    },
+    "estimated_usd": 0.0043761
+  },
+  {
+    "stage": "L74-part2",
+    "usage": {
+      "prompt_tokens": 10313,
+      "completion_tokens": 884,
+      "total_tokens": 11197,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 10313
+    },
+    "estimated_usd": 0.0041547
+  },
+  {
+    "stage": "L74-part3",
+    "usage": {
+      "prompt_tokens": 10315,
+      "completion_tokens": 901,
+      "total_tokens": 11216,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 10315
+    },
+    "estimated_usd": 0.0041757
+  },
+  {
+    "stage": "L74-part4",
+    "usage": {
+      "prompt_tokens": 10320,
+      "completion_tokens": 1870,
+      "total_tokens": 12190,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 10320
+    },
+    "estimated_usd": 0.00534
+  },
+  {
+    "stage": "L74-part5",
+    "usage": {
+      "prompt_tokens": 10315,
+      "completion_tokens": 1433,
+      "total_tokens": 11748,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 10315
+    },
+    "estimated_usd": 0.0048141
+  },
+  {
+    "stage": "L74-edit",
+    "usage": {
+      "prompt_tokens": 16631,
+      "completion_tokens": 1109,
+      "total_tokens": 17740,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 16631
+    },
+    "estimated_usd": 0.0063201
+  },
+  {
+    "stage": "V53-synthesis",
+    "usage": {
+      "prompt_tokens": 1788,
+      "completion_tokens": 3943,
+      "total_tokens": 5731,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 1788
+    },
+    "estimated_usd": 0.005268
+  },
+  {
+    "stage": "V53-plan",
+    "usage": {
+      "prompt_tokens": 5677,
+      "completion_tokens": 1168,
+      "total_tokens": 6845,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 5677
+    },
+    "estimated_usd": 0.0031047
+  },
+  {
+    "stage": "V53-part1",
+    "usage": {
+      "prompt_tokens": 6869,
+      "completion_tokens": 632,
+      "total_tokens": 7501,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 6869
+    },
+    "estimated_usd": 0.0028191
+  },
+  {
+    "stage": "V53-part2",
+    "usage": {
+      "prompt_tokens": 6871,
+      "completion_tokens": 866,
+      "total_tokens": 7737,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 6871
+    },
+    "estimated_usd": 0.0031005
+  },
+  {
+    "stage": "V53-part3",
+    "usage": {
+      "prompt_tokens": 6873,
+      "completion_tokens": 1315,
+      "total_tokens": 8188,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 6873
+    },
+    "estimated_usd": 0.0036399
+  },
+  {
+    "stage": "V53-part4",
+    "usage": {
+      "prompt_tokens": 6878,
+      "completion_tokens": 741,
+      "total_tokens": 7619,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 6878
+    },
+    "estimated_usd": 0.0029526
+  },
+  {
+    "stage": "V53-part5",
+    "usage": {
+      "prompt_tokens": 6873,
+      "completion_tokens": 1675,
+      "total_tokens": 8548,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 6873
+    },
+    "estimated_usd": 0.0040719
+  },
+  {
+    "stage": "V53-edit",
+    "usage": {
+      "prompt_tokens": 12251,
+      "completion_tokens": 269,
+      "total_tokens": 12520,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "safety_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 12251
+    },
+    "estimated_usd": 0.0039981
+  }
+]

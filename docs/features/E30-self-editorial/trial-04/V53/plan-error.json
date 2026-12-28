@@ -1,0 +1,4 @@
+{
+  "kind": "LLMInvalidResponseError",
+  "reason": "LLM provider returned JSON that does not match schema: {\"errors\": [{\"loc\": [\"chapter_plan\"], \"type\": \"missing\"}], \"keys\": [\"part1\", \"part2\", \"part3\", \"part4\", \"part5\"], \"schema\": \"Plan\", \"type\": \"dict\"}"
+}

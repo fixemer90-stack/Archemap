@@ -66,8 +66,17 @@ class AcceptedSelf:
     plan: SelfOutline
 
 
-def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
+def accept_self(packet: SelfPacket, raw: object, *, prompt: str = "self_chapter_v3_output") -> AcceptedSelf:
+    if prompt == "self_chapter_v3_portrait":
+        from app.modules.astrotype_v2.self_portrait import accept_portrait
+
+        return accept_portrait(packet, raw)
     result = SelfSynthesis.model_validate(raw)
+    plan = _checked_plan(packet, result.hypotheses, result.conflicts)
+    return AcceptedSelf(packet, result.model_dump_json(), plan)
+
+
+def _checked_plan(packet: SelfPacket, hypotheses: list[SelfHypothesis], conflicts: list[SelfHypothesis]) -> SelfOutline:
     refs = packet.refs
     claims: dict[str, object] = {}
     for key, encoded in packet.rows:
@@ -79,10 +88,10 @@ def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
         else:
             claims[key] = fact.get("value", fact.get("share"))
     ideas = []
-    for item in result.conflicts:
+    for item in conflicts:
         if item.role != "tension" or not item.counterpoints:
             raise ValueError("invalid_self_conflict")
-    for row in result.hypotheses + result.conflicts:
+    for row in hypotheses + conflicts:
         used = row.supports + row.counterpoints
         if len(used) != len(set(used)) or not set(used) <= refs.keys():
             raise ValueError("invalid_self_reference")
@@ -96,7 +105,7 @@ def accept_self(packet: SelfPacket, raw: object) -> AcceptedSelf:
     plan = plan_self(claims, tuple(ideas))
     if not plan.complete or any(ch.excluded for ch in plan.chapters):
         raise ValueError("incomplete_self_outline")
-    return AcceptedSelf(packet, result.model_dump_json(), plan)
+    return plan
 
 
 class SelfChapter(_SelfResponse):

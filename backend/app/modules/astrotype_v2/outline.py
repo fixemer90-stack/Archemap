@@ -380,6 +380,13 @@ class SelfIdea:
     counter: tuple[str, ...] = ()
 
 
+def self_role_for_chapter(key: str) -> str:
+    for role, owner in _SELF_OWNERS.items():
+        if owner == key:
+            return role
+    raise ValueError("unknown_self_chapter")
+
+
 def assign_self_ideas(ideas: tuple[SelfIdea, ...]) -> dict[str, tuple[SelfIdea, ...]]:
     owned: dict[str, list[SelfIdea]] = {}
     seen: set[str] = set()

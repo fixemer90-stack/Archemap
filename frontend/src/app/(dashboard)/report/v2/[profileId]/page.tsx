@@ -1,12 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { useParams } from "next/navigation";
 
 import { SelfEditions } from "@/components/astrotype-v2/report/SelfEditions";
-import { V2ReportReader } from "@/components/astrotype-v2/report/V2ReportReader";
+import {
+  ReportActions,
+  V2ReportReader,
+} from "@/components/astrotype-v2/report/V2ReportReader";
 import styles from "@/components/report/reader-layout.module.css";
 import {
   Card,
@@ -22,16 +24,6 @@ import {
 } from "@/lib/api/astrotype-v2";
 import { buildV2ReportReaderViewModel } from "@/lib/astrotype-v2/report-view-model";
 import { useV2ReportGeneration } from "@/lib/astrotype-v2/use-v2-report-generation";
-
-function ReportReturnAction() {
-  return (
-    <div className={`${styles.actions} flex justify-start`}>
-      <Button variant="outline" asChild>
-        <Link href="/dashboard">В кабинет</Link>
-      </Button>
-    </div>
-  );
-}
 
 function ReportReady({
   profileId,
@@ -125,7 +117,7 @@ function ProfileReport({ profileId }: { profileId: string }) {
 
   return (
     <main className={`${styles.frame} ${styles.stack} mx-auto max-w-3xl py-6`}>
-      <ReportReturnAction />
+      <ReportActions />
       <Card>
         <CardHeader>
           <CardDescription>Натальный портрет</CardDescription>

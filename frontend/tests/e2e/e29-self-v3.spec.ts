@@ -1589,7 +1589,7 @@ test("e29_14_08: explicit separate edition, resume and retry without losing the 
       return route.fulfill({
         json: {
           ...legacy,
-          can_upgrade: true,
+          can_upgrade: writes.length === 1,
           candidate_report_id: writes.length > 1 ? report_id : null,
           active_report_id: legacy.report.id,
         },
@@ -1659,9 +1659,20 @@ test("e29_14_08: explicit separate edition, resume and retry without losing the 
   expect(writes.at(-1)).toEqual({ scope: "failed_only", generation_id });
   await expect(old).toHaveCount(0);
 });
-test("e29_14_09: history switches saved web and PDF identities using only GET", async ({
-  page,
-}) => {
+
+for (const theme of ["light", "dark"] as const) {
+  test(`e29_14_09: ${theme} history switches saved web and PDF identities using only GET`, async ({
+    page,
+  }) => {
+    await checkEditionHistory(page, theme);
+  });
+}
+
+async function checkEditionHistory(page: BrowserPage, theme: "light" | "dark") {
+  // Start in system mode with the opposite preference, including after reload.
+  await page.emulateMedia({
+    colorScheme: theme === "light" ? "dark" : "light",
+  });
   await mockThemeMatrixApi(page);
   const api = "/api/v1/astrotype-v2/reports";
   const active_report_id = "00000000-0000-4000-8000-000000000091";
@@ -1708,6 +1719,7 @@ test("e29_14_09: history switches saved web and PDF identities using only GET", 
       return route.fulfill({
         json: {
           ...navigation,
+          can_upgrade: true, // Older servers allowed another order on a finished V3.
           report: { ...current.report, id: active_report_id },
           progress: { ...current.progress, report_id: active_report_id },
         },
@@ -1717,6 +1729,24 @@ test("e29_14_09: history switches saved web and PDF identities using only GET", 
   await page.goto("/report/v2/profile-1");
   const last = page.getByText(sections[9].body);
   await expect(last).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Обновить портрет" }),
+  ).toHaveCount(0);
+  const toggle = page.getByRole("button", {
+    name: theme === "light" ? "Включить светлую тему" : "Включить тёмную тему",
+  });
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  if (test.info().project.use.hasTouch) await toggle.tap();
+  else await toggle.press("Enter");
+  const root = page.locator("html");
+  await expect(root).toHaveClass(new RegExp(theme));
+  expect(
+    await page.evaluate(() => localStorage.getItem("astrotype-theme")),
+  ).toBe(theme);
+  await page.reload();
+  await expect(last).toBeVisible();
+  await expect(root).toHaveClass(new RegExp(theme));
   calls.length = 0;
   await page
     .getByText("История редакций", { exact: true })
@@ -1727,6 +1757,7 @@ test("e29_14_09: history switches saved web and PDF identities using only GET", 
   ).toBeVisible();
   await expect(page.getByText("Текст главы 6.")).toBeVisible();
   await expect(last).toHaveCount(0);
+  await expect(root).toHaveClass(new RegExp(theme));
   const pdf = page.getByRole("button", { name: /Скачать PDF/ });
   await pdf.click();
   await expect
@@ -1754,7 +1785,8 @@ test("e29_14_09: history switches saved web and PDF identities using only GET", 
         document.documentElement.clientWidth,
     ),
   ).toBe(true);
-});
+}
+
 test("e29_14_08: lost receipt keeps the old PDF and reuses consent key only after confirmation", async ({
   page,
 }) => {

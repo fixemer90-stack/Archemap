@@ -38,10 +38,13 @@ export function SelfEditions({ profileId, data, onSelect }: Props) {
   }>();
   const operation = useRef<AbortController | null>(null);
   const active = id === data.active_report_id;
-  const eligible =
+  const canUpgrade =
     active &&
+    data.report.narrative_version !== "self_v3" &&
     data.can_upgrade &&
     ["ready", "complete"].includes(data.report.status);
+
+  const canContinue = active && progress?.retry === true;
 
   useEffect(() => () => operation.current?.abort(), []);
 
@@ -128,7 +131,7 @@ export function SelfEditions({ profileId, data, onSelect }: Props) {
   }, [job, refresh, slot, onSelect]);
 
   async function submit() {
-    if (operation.current || !eligible) return;
+    if (operation.current || !(job ? canContinue : canUpgrade)) return;
     const controller = new AbortController();
     operation.current = controller;
     const { signal } = controller;
@@ -175,7 +178,7 @@ export function SelfEditions({ profileId, data, onSelect }: Props) {
     }
   }
   const history = data.history?.filter((item) => item.report_id !== id) ?? [];
-  if (!eligible && !job && !history.length && active) return null;
+  if (!canUpgrade && !job && !history.length && active) return null;
   return (
     <section
       aria-label="Редакции портрета"
@@ -206,7 +209,7 @@ export function SelfEditions({ profileId, data, onSelect }: Props) {
               Обновить статус
             </Button>
           )}
-          {!busy && !error && progress?.retry && eligible && (
+          {!busy && !error && canContinue && (
             <Button
               className="h-auto whitespace-normal"
               variant="outline"
@@ -216,7 +219,7 @@ export function SelfEditions({ profileId, data, onSelect }: Props) {
             </Button>
           )}
         </div>
-      ) : !eligible ? null : confirm ? (
+      ) : !canUpgrade ? null : confirm ? (
         <div className="space-y-3">
           <p>
             Создадим отдельную редакцию портрета по данным вашего профиля. Когда

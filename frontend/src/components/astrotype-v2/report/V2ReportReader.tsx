@@ -1,3 +1,4 @@
+import { QuickThemeToggle } from "@/components/layout/header";
 import Link from "next/link";
 import { Component, createRef, useState } from "react";
 
@@ -19,6 +20,19 @@ import { V2GlossaryText } from "./V2GlossaryText";
 import { V2CalculationLayer } from "./V2CalculationLayer";
 import { V2NarrativeSectionCard } from "./V2NarrativeSectionCard";
 import { V2ReportHero } from "./V2ReportHero";
+
+export function ReportActions() {
+  return (
+    <div
+      className={`${styles.actions} flex items-center gap-3 [&_button]:min-w-11`}
+    >
+      <Button variant="outline" asChild>
+        <Link href="/dashboard">В кабинет</Link>
+      </Button>
+      <QuickThemeToggle />
+    </div>
+  );
+}
 
 interface V2ReportReaderProps {
   editions?: React.ReactNode;
@@ -77,11 +91,7 @@ export function V2ReportReader({
     >
       <ReaderHelpProvider>
         <div className={`${styles.stack} mx-auto w-full max-w-[1840px]`}>
-          <div className={`${styles.actions} flex justify-start`}>
-            <Button variant="outline" asChild>
-              <Link href="/dashboard">В кабинет</Link>
-            </Button>
-          </div>
+          <ReportActions />
 
           <V2ReportHero
             hero={viewModel.hero}

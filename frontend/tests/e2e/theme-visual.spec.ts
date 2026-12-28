@@ -33,16 +33,19 @@ const surfaces = [
     key: "v2-report",
     path: "/report/v2/profile-1",
     ready: "main",
+    quickThemeSwitch: true,
   },
   {
     key: "v2-report-loading",
     path: "/report/v2/profile-loading",
     ready: "main",
+    quickThemeSwitch: true,
   },
   {
     key: "v2-report-error",
     path: "/report/v2/profile-error",
     ready: "main",
+    quickThemeSwitch: true,
   },
   {
     key: "career-report",

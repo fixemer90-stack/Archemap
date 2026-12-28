@@ -23,10 +23,12 @@ from app.modules.astrotype_v2.self_prompts_v3 import (
     CHAPTER_V3,
     CHAPTER_V3_EXPLICIT,
     CHAPTER_V3_FREE,
+    PORTRAIT_V1,
     REPAIR_ADVICE,
     REPAIR_V3,
     SYNTHESIS_V3,
     depth_prompt,
+    portrait_prompt,
 )
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
@@ -139,6 +141,7 @@ class SelfRequest:
         "self_chapter_v3_depth",
         "self_chapter_v3_wording",
         "self_chapter_v3_output",
+        "self_chapter_v3_portrait",
     ] = "self_chapter_v3_output"
 
     repair: ChapterRepair | None = None
@@ -150,15 +153,31 @@ class SelfRequest:
     def messages(self) -> list[dict[str, str]]:
         if isinstance(self.source, SelfPacket) and self.key is None:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
+            if self.chapter_prompt == "self_chapter_v3_portrait":
+                from app.modules.astrotype_v2.outline import SELF_V3
+
+                prompt = PORTRAIT_V1
+                payload.pop("version")
+                payload["topics"] = [{"key": t.key, "title": t.title} for t in SELF_V3]
         elif isinstance(self.source, AcceptedSelf) and self.key is not None:
-            payload = self_chapter(self.source, self.key)
+            portrait = self.chapter_prompt == "self_chapter_v3_portrait"
+            if portrait:
+                from app.modules.astrotype_v2.self_portrait import author_context
+
+                payload = author_context(self.source, self.key)
+            else:
+                payload = self_chapter(self.source, self.key)
             facts = cast(list[dict[str, object]], payload["facts"])
-            if self.chapter_prompt in ("self_chapter_v3_depth", "self_chapter_v3_wording", "self_chapter_v3_output"):
+            if portrait or self.chapter_prompt in (
+                "self_chapter_v3_depth",
+                "self_chapter_v3_wording",
+                "self_chapter_v3_output",
+            ):
                 output_only = self.chapter_prompt == "self_chapter_v3_output"
                 if output_only:
                     # Keep the input schema tag internal; the author only emits the chapter schema.
                     payload = {field: value for field, value in payload.items() if field != "version"}
-                prompt = depth_prompt(self.key, output_only=output_only)
+                prompt = portrait_prompt(self.key) if portrait else depth_prompt(self.key, output_only=output_only)
                 if self.chapter_prompt != "self_chapter_v3_depth" and any(
                     f.get("property") == "sign" and f.get("value") == "Aries" for f in facts
                 ):
@@ -220,6 +239,11 @@ async def send_self(
         record(failure)
         raise ValueError(failure.reason)
     if isinstance(request.source, SelfPacket):
+        if request.chapter_prompt == "self_chapter_v3_portrait":
+            from app.modules.astrotype_v2.self_portrait import Portrait
+
+            reading = await provider.send_messages(messages=messages, schema=Portrait)
+            return accept_self(request.source, reading.model_dump(), prompt=request.chapter_prompt)
         response = await provider.send_messages(messages=messages, schema=SelfSynthesis)
         return accept_self(request.source, response.model_dump())
     chapter = await provider.send_messages(
@@ -231,7 +255,7 @@ async def send_self(
         if rejected and exc.fact_key:
             # Resolve only against the author's projection. Never send the full snapshot key.
             fact = json.loads(dict(request.source.packet.rows)[exc.fact_key])
-            local = cast(list[dict[str, str]], self_chapter(request.source, chapter.key)["facts"])
+            local = json.loads(messages[1]["content"])["facts"]
             for row in local:
                 if row == {**fact, "ref": row["ref"]}:
                     draft = chapter.body if eligible_draft(chapter.body, exc.fact_key) else None

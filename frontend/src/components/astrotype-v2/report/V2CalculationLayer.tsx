@@ -41,6 +41,11 @@ export function V2CalculationLayer({
         <h2 className="mt-3 text-[21px] font-semibold text-text-primary md:text-[28px]">
           Карта и ключевые показатели
         </h2>
+        {fromFacts && layer.summaryNote && (
+          <p className="mt-3 text-sm leading-6 text-text-secondary">
+            {layer.summaryNote}
+          </p>
+        )}
         <V2KeyIndicators
           indicators={layer.keyIndicators}
           fromFacts={fromFacts}

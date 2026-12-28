@@ -1,6 +1,6 @@
 import { QuickThemeToggle } from "@/components/layout/header";
 import Link from "next/link";
-import { Component, createRef, useState } from "react";
+import { Component, createRef, useEffect, useState } from "react";
 
 import { ReaderHelpProvider } from "@/components/report/reader-help";
 import styles from "@/components/report/reader-layout.module.css";
@@ -66,10 +66,24 @@ export function V2ReportReader({
     reportStatus === "deterministic_ready" ||
     reportStatus === "narrative_generating";
   const [waitingForText] = useState(pending ? reportId : null);
+  const [dismissed, setDismissed] = useState(false);
   const justPublished =
+    !dismissed &&
     viewModel.selfCalculation &&
     waitingForText === reportId &&
     reportStatus === "complete";
+  useEffect(() => {
+    if (!justPublished) return;
+    // Keep the notice available until the reader closes inline help.
+    let timer: number;
+    const dismiss = () => {
+      if (document.querySelector("dialog[open]")) {
+        timer = window.setTimeout(dismiss, 1000);
+      } else setDismissed(true);
+    };
+    timer = window.setTimeout(dismiss, 6500);
+    return () => window.clearTimeout(timer);
+  }, [justPublished]);
   const loading = pending && isFollowingGeneration && !refreshFailed;
   const notice =
     reportStatus === "narrative_failed"
@@ -185,7 +199,7 @@ export function V2ReportReader({
                       notice
                         ? undefined
                         : justPublished
-                          ? "text-center text-text-primary"
+                          ? "pointer-events-none fixed inset-x-0 top-3 z-50 mx-auto w-fit rounded-full border border-border-default bg-surface px-4 py-2 text-center text-text-primary shadow-elevated"
                           : "sr-only"
                     }
                   >

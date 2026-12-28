@@ -181,7 +181,12 @@ export function selfLayer(facts: Row[]) {
         ? "В распределениях учитываются десять планет — от Солнца до Плутона. Остальные точки карты в подсчёт не входят."
         : undefined,
     key_indicators: indicators,
-    planet_positions: positions,
+    planet_positions: positions.map((point) => ({
+      ...point,
+      sampled_aspects: links.filter(
+        (link) => link.body_a === point.body || link.body_b === point.body,
+      ),
+    })),
     balance_bars: completeSigns
       ? {
           elements: balance(["fire", "earth", "air", "water"]),
@@ -201,7 +206,20 @@ export function selfLayer(facts: Row[]) {
     },
     calculation_matrix: {
       ...(completeHouses ? houseGroups(houses) : {}),
-      aspect_profile: { counts },
+      // Same groups as infographic_data.py, over every admitted pair, not just the visible edges.
+      aspect_profile: {
+        counts: links.length
+          ? {
+              ...counts,
+              resource: (counts.trine ?? 0) + (counts.sextile ?? 0),
+              tension:
+                (counts.square ?? 0) +
+                (counts.opposition ?? 0) +
+                (counts.quincunx ?? 0),
+              conjunction: counts.conjunction ?? 0,
+            }
+          : {},
+      },
     },
   };
 }

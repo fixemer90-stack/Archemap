@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CircleAlert,
   CalendarDays,
   Check,
   Clock3,
@@ -25,6 +26,8 @@ import {
   type RefinementAvailability,
   type RefinementProgress,
 } from "@/lib/api/birth-data-refinement";
+
+type SettingsProgress = RefinementProgress | { status: "unconfirmed" };
 
 const ACCURACY_LABELS = {
   exact: "Точное",
@@ -82,7 +85,7 @@ export function BirthDataSettings() {
   const [suggestions, setSuggestions] = useState<GeocodeSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [progress, setProgress] = useState<RefinementProgress | null>(null);
+  const [progress, setProgress] = useState<SettingsProgress | null>(null);
   const [error, setError] = useState("");
   const idempotencyKey = useRef("");
 
@@ -153,15 +156,41 @@ export function BirthDataSettings() {
     if (
       !profile ||
       !progress ||
-      !["queued", "processing"].includes(progress.status)
+      (progress.status !== "queued" && progress.status !== "processing")
     )
       return;
-    const timer = window.setInterval(() => {
-      void getBirthDataRefinement(profile.id, progress.revision_id)
-        .then(setProgress)
-        .catch((pollError) => setError(errorCopy(pollError)));
+    let cancelled = false;
+    let pending = false;
+    const timer = window.setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = await getBirthDataRefinement(
+          profile.id,
+          progress.revision_id,
+        );
+        if (cancelled) return;
+        setError("");
+        if (
+          next.profile_id !== profile.id ||
+          next.revision_id !== progress.revision_id ||
+          ((next.status === "ready" || next.status === "deterministic_ready") &&
+            !next.report_id?.trim())
+        ) {
+          setProgress({ status: "unconfirmed" });
+          return;
+        }
+        setProgress(next);
+      } catch (pollError) {
+        if (!cancelled) setError(errorCopy(pollError));
+      } finally {
+        pending = false;
+      }
     }, 3000);
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [profile, progress]);
 
   function beginEdit() {
@@ -339,6 +368,7 @@ export function BirthDataSettings() {
             </label>
             <select
               id="birth-profile"
+              disabled={submitting}
               value={profile.id}
               onChange={(event) => {
                 setSelectedId(event.target.value);
@@ -709,9 +739,13 @@ function ProgressState({
   progress,
 }: {
   profile: BirthProfile;
-  progress: RefinementProgress;
+  progress: SettingsProgress;
 }) {
   const content = {
+    unconfirmed: [
+      "Не удалось подтвердить обновление отчёта",
+      "Проверьте текущий отчёт позже. Повторно отправлять данные не нужно.",
+    ],
     queued: [
       "Данные сохранены",
       "Расчёт поставлен в очередь. Сохранённый отчёт по-прежнему доступен.",
@@ -740,6 +774,8 @@ function ProgressState({
       <div className="flex items-start gap-3">
         {["queued", "processing"].includes(progress.status) ? (
           <Loader2 className="mt-1 h-5 w-5 shrink-0 animate-spin text-accent-gold motion-reduce:animate-none" />
+        ) : !updated ? (
+          <CircleAlert className="mt-1 h-5 w-5 shrink-0 text-accent-gold" />
         ) : (
           <Check className="mt-1 h-5 w-5 shrink-0 text-accent-gold" />
         )}
@@ -753,7 +789,8 @@ function ProgressState({
         </div>
       </div>
       <Button asChild className="mt-5 min-h-11">
-        <Link href={`/report/v2/${profile.id}`}>
+        {/* The reader resolves the active edition by profile, not by report_id. */}
+        <Link href={`/report/v2/${encodeURIComponent(profile.id)}`}>
           {updated ? "Открыть обновлённый отчёт" : "Открыть текущий отчёт"}
         </Link>
       </Button>

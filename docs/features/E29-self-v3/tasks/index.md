@@ -2,7 +2,7 @@
 
 [Feature](../FEATURE.md) · [Все фичи](../../README.md) · [Карта проекта](../../../../PROJECT_INDEX.md) · [SRS](../../../SRS/SRS-E29-self-v3.md) · [Матрица приёмки](../ACCEPTANCE.md)
 
-**Проверено локально:** S01 (6/6), S02 (18/18), S03 (6/6), S04 (7/7), S05 (5/5), S06 (6/6), S07 (5/5), S08 (15/15), S09 (10/10, включая [решение владельца](task-09-01-partial.md)), S10 (17/17), S11 (5/5), S12 (20/20), S13 (8/12), S14 (10/15), S15 (1/2), всего 139 из 149 карточек. [Подготовка проверена локально](../ACCEPTANCE.md#t13--подготовка-и-пилот). Четыре пилотные карточки отменены, не засчитаны. На проде подтверждены [14.11](task-14-11-permit.md), [14.12](task-14-12-drain.md), [14.13](task-14-13-cutover.md) и [14.14](task-14-14-observe.md). Далее — [14.15](task-14-15-remove.md).
+**Проверено локально:** S01 (6/6), S02 (18/18), S03 (6/6), S04 (7/7), S05 (5/5), S06 (6/6), S07 (5/5), S08 (15/15), S09 (10/10, включая [решение владельца](task-09-01-partial.md)), S10 (17/17), S11 (5/5), S12 (20/20), S13 (8/12), S14 (10/15), S15 (2/2), всего 140 из 149 карточек. [Подготовка проверена локально](../ACCEPTANCE.md#t13--подготовка-и-пилот). Четыре пилотные карточки отменены, не засчитаны. На проде подтверждены [14.11](task-14-11-permit.md), [14.12](task-14-12-drain.md), [14.13](task-14-13-cutover.md) и [14.14](task-14-14-observe.md). Далее — [14.15](task-14-15-remove.md).
 
 [Приёмка 02.17](task-02-17-refine.md) — `3cad195`, `3dc7378`. [CI №51599298409](https://github.com/fixemer90-stack/Archemap/actions/runs/51599298409) на `8ad5e13`: 8/8 проверок прошли. [03.01](task-03-01-priority.md) согласована, T03 принят в ветке PR #63. [CI №51869288993](https://github.com/fixemer90-stack/Archemap/actions/runs/51869288993) на `94dd3b8`: 8/8 проверок прошли. T04: 11/11 PostgreSQL, [CI №51877317865](https://github.com/fixemer90-stack/Archemap/actions/runs/51877317865) на `1668e14` — 8/8. T05: 6/6 на `4681031`. [CI №51914236643](https://github.com/fixemer90-stack/Archemap/actions/runs/51914236643) на `249e021` — 8/8. [CI №51917840286](https://github.com/fixemer90-stack/Archemap/actions/runs/51917840286) на `ce6e8c1`: 8/8. T07: 50/50 на `45eab97`. [CI №51922296241](https://github.com/fixemer90-stack/Archemap/actions/runs/51922296241) на `fb9acdf`: 8/8. [T08](../S08-jobs.md): `3ca52b9`. [CI №51932566895](https://github.com/fixemer90-stack/Archemap/actions/runs/51932566895) на `98be5d3`: 8/8. PR #63 влит в main (`5ab2436`).
 
@@ -298,4 +298,4 @@ flowchart LR
 [Условия группы](../S15-saved-graphics.md) · FR-E29.15 · T15
 
 - [x] [15.01 · Данные редакции](task-15-01-projection.md) — после 10.17.
-- [ ] [15.02 · Чтение и проверка](task-15-02-reader.md) — после 15.01.
+- [x] [15.02 · Чтение и проверка](task-15-02-reader.md) — локально после 15.01.

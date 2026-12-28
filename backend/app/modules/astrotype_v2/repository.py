@@ -20,6 +20,7 @@ from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
 from app.modules.astrotype_v2.outline import SELF_V3, restore_self_outline
 from app.modules.astrotype_v2.reference_data import canonicalize_body_pair
 from app.modules.astrotype_v2.segment_inputs import self_packet
+from app.modules.astrotype_v2.self_prompts_v3 import PORTRAIT_PROMPTS
 from app.modules.profiles.models import PersonProfile, ProfileActiveNatalReport
 from app.modules.users.models import User
 
@@ -413,7 +414,7 @@ class AstrotypeV2Repository:
         numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
         labels = {"prompt", "model"}
         if "editor" in policy:
-            if policy["editor"] != "self_edit_v1" or policy.get("prompt") != "self_chapter_v3_portrait":
+            if policy["editor"] != "self_edit_v1" or policy.get("prompt") not in PORTRAIT_PROMPTS:
                 raise ValueError("invalid_policy")
             labels.add("editor")
         policy = dict(policy)
@@ -805,4 +806,4 @@ class AstrotypeV2Repository:
             or (edition.plan_version, edition.plan) != (plan.version, plan.keys)
         ):
             raise ValueError("self_synthesis_mismatch")
-        return AcceptedSelf(packet, accepted.synthesis_json, plan)
+        return AcceptedSelf(packet, accepted.synthesis_json, plan, accepted.revised)

@@ -38,7 +38,7 @@ class Portrait(_SelfResponse):
     _text = field_validator("portrait")(_validate_text)
 
 
-def accept_portrait(packet: SelfPacket, raw: object) -> AcceptedSelf:
+def accept_portrait(packet: SelfPacket, raw: object, *, revised: bool = False) -> AcceptedSelf:
     result = Portrait.model_validate(raw)
     threads = {t.id: t for t in result.threads}
     if len(threads) != len(result.threads) or tuple(a.key for a in result.chapter_plan) != tuple(
@@ -76,7 +76,7 @@ def accept_portrait(packet: SelfPacket, raw: object) -> AcceptedSelf:
             )
         )
     # Reuse the same evidence/ownership checks; never persist this compatibility projection.
-    return AcceptedSelf(packet, result.model_dump_json(), _checked_plan(packet, hypotheses, []))
+    return AcceptedSelf(packet, result.model_dump_json(), _checked_plan(packet, hypotheses, []), revised)
 
 
 def portrait_context(accepted: AcceptedSelf) -> dict[str, object]:
@@ -84,7 +84,7 @@ def portrait_context(accepted: AcceptedSelf) -> dict[str, object]:
 
     packet = accepted.packet
     raw = json.loads(accepted.synthesis_json)
-    if accept_portrait(packet, raw) != accepted:
+    if accept_portrait(packet, raw, revised=accepted.revised) != accepted:
         raise ValueError("self_synthesis_mismatch")
     labels = {ref: f"f{i}" for i, ref in enumerate(packet.refs, 1)}
     payload = packet.payload()

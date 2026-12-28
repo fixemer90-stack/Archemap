@@ -18,8 +18,8 @@ from tests.integration.test_e29_s08_fence import url as url
 from tests.unit.test_astrotype_v2.test_e30_s01 import portrait
 
 
-async def test_e30_resume_portrait(factory: Factory) -> None:
-    revision = "self_chapter_v3_portrait"
+@pytest.mark.parametrize("revision", ["self_chapter_v3_portrait", "self_chapter_v3_portrait2"])
+async def test_e30_resume_portrait(factory: Factory, revision: str) -> None:
     eid = await seed(factory, prompt=revision)
     jobs = Jobs(factory)
     token = await jobs.claim(eid, "")

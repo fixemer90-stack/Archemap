@@ -23,12 +23,16 @@ from app.modules.astrotype_v2.self_prompts_v3 import (
     CHAPTER_V3,
     CHAPTER_V3_EXPLICIT,
     CHAPTER_V3_FREE,
+    PORTRAIT_PROMPTS,
     PORTRAIT_V1,
+    PORTRAIT_V2,
     REPAIR_ADVICE,
     REPAIR_V3,
     SYNTHESIS_V3,
     depth_prompt,
+    portrait_format,
     portrait_prompt,
+    revised_author,
 )
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
@@ -66,13 +70,14 @@ class AcceptedSelf:
     packet: SelfPacket
     synthesis_json: str
     plan: SelfOutline
+    revised: bool = False
 
 
 def accept_self(packet: SelfPacket, raw: object, *, prompt: str = "self_chapter_v3_output") -> AcceptedSelf:
-    if prompt == "self_chapter_v3_portrait":
+    if prompt in PORTRAIT_PROMPTS:
         from app.modules.astrotype_v2.self_portrait import accept_portrait
 
-        return accept_portrait(packet, raw)
+        return accept_portrait(packet, raw, revised=prompt == "self_chapter_v3_portrait2")
     result = SelfSynthesis.model_validate(raw)
     plan = _checked_plan(packet, result.hypotheses, result.conflicts)
     return AcceptedSelf(packet, result.model_dump_json(), plan)
@@ -142,6 +147,7 @@ class SelfRequest:
         "self_chapter_v3_wording",
         "self_chapter_v3_output",
         "self_chapter_v3_portrait",
+        "self_chapter_v3_portrait2",
     ] = "self_chapter_v3_output"
 
     repair: ChapterRepair | None = None
@@ -151,16 +157,19 @@ class SelfRequest:
         return _input_bytes(self.messages())
 
     def messages(self) -> list[dict[str, str]]:
+        revised = self.chapter_prompt == "self_chapter_v3_portrait2"
         if isinstance(self.source, SelfPacket) and self.key is None:
             prompt, payload = SYNTHESIS_V3, self.source.payload()
-            if self.chapter_prompt == "self_chapter_v3_portrait":
+            if self.chapter_prompt in PORTRAIT_PROMPTS:
                 from app.modules.astrotype_v2.outline import SELF_V3
 
-                prompt = PORTRAIT_V1
+                prompt = portrait_format(PORTRAIT_V2, payload["facts"]) if revised else PORTRAIT_V1
                 payload.pop("version")
                 payload["topics"] = [{"key": t.key, "title": t.title} for t in SELF_V3]
         elif isinstance(self.source, AcceptedSelf) and self.key is not None:
-            portrait = self.chapter_prompt == "self_chapter_v3_portrait"
+            if self.source.revised != revised:
+                raise ValueError("self_synthesis_mismatch")
+            portrait = self.chapter_prompt in PORTRAIT_PROMPTS
             if portrait:
                 from app.modules.astrotype_v2.self_portrait import author_context
 
@@ -168,7 +177,9 @@ class SelfRequest:
             else:
                 payload = self_chapter(self.source, self.key)
             facts = cast(list[dict[str, object]], payload["facts"])
-            if portrait or self.chapter_prompt in (
+            if revised:
+                prompt = portrait_format(revised_author(self.key), facts)
+            elif portrait or self.chapter_prompt in (
                 "self_chapter_v3_depth",
                 "self_chapter_v3_wording",
                 "self_chapter_v3_output",
@@ -239,7 +250,7 @@ async def send_self(
         record(failure)
         raise ValueError(failure.reason)
     if isinstance(request.source, SelfPacket):
-        if request.chapter_prompt == "self_chapter_v3_portrait":
+        if request.chapter_prompt in PORTRAIT_PROMPTS:
             from app.modules.astrotype_v2.self_portrait import Portrait
 
             reading = await provider.send_messages(messages=messages, schema=Portrait)

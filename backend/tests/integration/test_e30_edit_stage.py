@@ -27,9 +27,8 @@ from tests.unit.test_astrotype_v2.test_e30_s01 import portrait
 from workers.tasks.self_jobs import run_self_job
 
 
-async def ready(factory: Sessions, calls: int = 12) -> UUID:
+async def ready(factory: Sessions, calls: int = 12, prompt: str = "self_chapter_v3_portrait") -> UUID:
     source, _, _ = await setup(factory)
-    prompt = "self_chapter_v3_portrait"
     async with factory.begin() as db:
         eid = await AstrotypeV2Repository(db).admit_self_job(
             user_id=source.user_id,
@@ -91,12 +90,13 @@ def response() -> dict[str, object]:
     )
 
 
+@pytest.mark.parametrize("revision", ["self_chapter_v3_portrait", "self_chapter_v3_portrait2"])
 async def test_edit_once(
-    tmp_path: Path, sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+    revision: str, tmp_path: Path, sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from unittest.mock import AsyncMock
 
-    eid = await ready(sessions)
+    eid = await ready(sessions, prompt=revision)
     await login(client, sessions, eid)
     with respx.mock(assert_all_mocked=True) as mock:
         route = mock.post(URL).respond(200, json=response())
@@ -104,6 +104,8 @@ async def test_edit_once(
             before_publish.setattr(Jobs, "publish", AsyncMock())
             await asyncio.gather(*(run_self_job(eid, Jobs(sessions), provider()) for _ in range(2)))
         assert route.call_count == 1
+        system = json.loads(route.calls[0].request.content)["messages"][0]["content"]
+        assert ("смысловой разрыв" in system) == revision.endswith("portrait2")
         async with sessions() as db:
             row = await db.scalar(select(m.SelfEditV1).filter_by(edition_id=eid))
             assert (

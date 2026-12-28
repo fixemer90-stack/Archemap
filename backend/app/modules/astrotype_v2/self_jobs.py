@@ -26,6 +26,7 @@ from app.modules.astrotype_v2.outline import accepts_self_core
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.astrotype_v2.self_cutover import self_mode
+from app.modules.astrotype_v2.self_prompts_v3 import PORTRAIT_PROMPTS
 from app.modules.astrotype_v2.self_publication import publication_pin
 from app.modules.authorization.report_access import ReportAccessPolicy
 from app.modules.authorization.service import EntitlementsService
@@ -97,7 +98,7 @@ _JOB_PROMPTS = (
     "self_chapter_v3_depth",
     "self_chapter_v3_wording",
     "self_chapter_v3_output",
-    "self_chapter_v3_portrait",
+    *PORTRAIT_PROMPTS,
 )
 
 

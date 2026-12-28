@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.report_assembler import check_manuscript, load_self_original
 from app.modules.astrotype_v2.self_portrait import portrait_context
-from app.modules.astrotype_v2.self_prompts_v3 import EDITOR_V1
+from app.modules.astrotype_v2.self_prompts_v3 import EDITOR_V1, EDITOR_V2, portrait_format
 from app.modules.llm.providers.deepseek import DeepSeekProvider
 
 
@@ -43,7 +43,7 @@ class Manuscript:
     @property
     def digest(self) -> str:
         data = (
-            "self_edit_v1",
+            "self_edit_v1:portrait2" if self.accepted.revised else "self_edit_v1",
             str(self.edition_id),
             str(self.accepted.packet.snapshot_id),
             self.accepted.synthesis_json,
@@ -109,8 +109,9 @@ def editor_messages(source: Manuscript) -> list[dict[str, str]]:
         dict(key=k, title=row.topic.title, body=b)
         for (k, b), row in zip(source.bodies, source.accepted.plan.chapters, strict=True)
     ]
+    prompt = portrait_format(EDITOR_V2, data["facts"]) if source.accepted.revised else EDITOR_V1
     return [
-        {"role": "system", "content": EDITOR_V1},
+        {"role": "system", "content": prompt},
         {
             "role": "user",
             "content": json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")),

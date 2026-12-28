@@ -13,11 +13,9 @@ from app.chart_engine.chart import build_chart
 from app.config import Settings
 from app.modules.astrotype_v2.chart_adapter import NatalTimingProvenance, build_natal_chart_rows
 from app.modules.astrotype_v2.fact_extractor import build_balance_pattern_fact_rows, build_placement_fact_rows
-from app.modules.astrotype_v2.llm_segments import StructuredSegmentProviderAdapter, run_segment_generation_v2
 from app.modules.astrotype_v2.outline import build_report_outline_v2
 from app.modules.astrotype_v2.schemas import ReportSegmentOutputV2, SectionRenderInputV2
 from app.modules.astrotype_v2.segment_inputs import build_section_render_inputs_v2
-from app.modules.astrotype_v2.segment_validation import validate_segment_output_v2
 from app.modules.astrotype_v2.synthesis import build_natal_synthesis_v2
 from app.modules.llm.provider import get_llm_provider
 from app.modules.llm.providers.mock import MockLLMProvider
@@ -55,7 +53,7 @@ def _no_network(*args: object, **kwargs: object) -> None:
 
 @pytest.mark.parametrize("environment", ["development", "staging"])
 @pytest.mark.parametrize("section_index", range(6))
-async def test_native_mock_completes_real_v2_segment_with_only_input_grounding(
+async def test_native_mock_supports_legacy_schema_with_only_input_grounding(
     canonical_inputs: list[SectionRenderInputV2], monkeypatch: pytest.MonkeyPatch, section_index: int, environment: str
 ) -> None:
     monkeypatch.setattr(socket, "create_connection", _no_network)
@@ -63,18 +61,12 @@ async def test_native_mock_completes_real_v2_segment_with_only_input_grounding(
     config = Settings(
         APP_ENV=environment, LLM_ENABLED=True, LLM_PROVIDER="mock", LLM_MODEL="mock-self-v1", LLM_API_KEY=""
     )
-    provider = StructuredSegmentProviderAdapter(
-        provider=get_llm_provider(config), provider_name=config.LLM_PROVIDER, model_name=config.LLM_MODEL
-    )
+    provider = get_llm_provider(config)
+    assert isinstance(provider, MockLLMProvider)
     assert len(canonical_inputs) == 6
     section_input = canonical_inputs[section_index]
     original = section_input.to_payload()
-    segment = await run_segment_generation_v2(provider=provider, section_input=section_input, outline_id=uuid.uuid4())
-    assert segment.status == "ready"
-    assert segment.error is None
-    assert (segment.provider, segment.model) == ("mock", "mock-self-v1")
-    output = ReportSegmentOutputV2.model_validate(segment.payload["response"])
-    assert validate_segment_output_v2(output=output, section_input=section_input) == output
+    output = await provider.generate_structured(prompt="", narrative_input=section_input, schema=ReportSegmentOutputV2)
     assert output.section_id == section_input.section_id
     assert output.title == section_input.section_title
     assert "Демонстрационный текст локального mock-провайдера" in output.body
@@ -84,8 +76,10 @@ async def test_native_mock_completes_real_v2_segment_with_only_input_grounding(
     assert not set(output.covered_theme_ids) & set(section_input.forbidden_theme_ids)
     assert output.continuation_complete is True
     assert section_input.to_payload() == original
-    repeated = await run_segment_generation_v2(provider=provider, section_input=section_input, outline_id=uuid.uuid4())
-    assert repeated.payload == segment.payload
+    repeated = await provider.generate_structured(
+        prompt="", narrative_input=section_input, schema=ReportSegmentOutputV2
+    )
+    assert repeated == output
 
 
 def _thin_input(section: SectionRenderInputV2) -> SectionRenderInputV2:
@@ -112,13 +106,9 @@ async def test_native_mock_accepts_cached_themes_without_optional_depth_fields(
     monkeypatch.setattr(socket.socket, "connect", _no_network)
     section = _thin_input(canonical_inputs[section_index])
     config = Settings(APP_ENV="staging", LLM_ENABLED=True, LLM_PROVIDER="mock")
-    provider = StructuredSegmentProviderAdapter(
-        provider=get_llm_provider(config), provider_name="mock", model_name="mock-self-v1"
-    )
-    segment = await run_segment_generation_v2(provider=provider, section_input=section, outline_id=uuid.uuid4())
-    assert segment.status == "ready"
-    output = ReportSegmentOutputV2.model_validate(segment.payload["response"])
-    assert validate_segment_output_v2(output=output, section_input=section) == output
+    provider = get_llm_provider(config)
+    assert isinstance(provider, MockLLMProvider)
+    output = await provider.generate_structured(prompt="", narrative_input=section, schema=ReportSegmentOutputV2)
     assert output.evidence_ids == section.evidence_ids
     assert output.covered_theme_ids == [theme.id for theme in section.owned_themes]
     assert "Демонстрационный текст локального mock-провайдера" in output.body
@@ -135,14 +125,20 @@ async def test_native_mock_assembles_all_thin_cached_sections_without_duplicate_
     monkeypatch.setattr(socket.socket, "connect", _no_network)
     inputs = [_thin_input(section) for section in canonical_inputs]
     chart_id, outline_id = inputs[0].chart_id, uuid.uuid4()
-    provider = StructuredSegmentProviderAdapter(
-        provider=get_llm_provider(Settings(APP_ENV="staging", LLM_ENABLED=True, LLM_PROVIDER="mock")),
-        provider_name="mock",
-        model_name="mock-self-v1",
-    )
-    segments = [
-        await run_segment_generation_v2(provider=provider, section_input=s, outline_id=outline_id) for s in inputs
-    ]
+    provider = get_llm_provider(Settings(APP_ENV="staging", LLM_ENABLED=True, LLM_PROVIDER="mock"))
+    assert isinstance(provider, MockLLMProvider)
+    segments = []
+    for section in inputs:
+        output = await provider.generate_structured(prompt="", narrative_input=section, schema=ReportSegmentOutputV2)
+        segments.append(
+            models.ReportSegmentGeneration(
+                chart_id=chart_id,
+                outline_id=outline_id,
+                section_key=section.section_id,
+                status="ready",
+                payload={"response": output.model_dump(mode="json")},
+            )
+        )
     report = assemble_natal_report_v2(
         chart_id=chart_id,
         synthesis_row=models.NatalSynthesis(
@@ -208,8 +204,7 @@ async def test_production_factory_cannot_publish_native_v2_mock(
     canonical_inputs: list[SectionRenderInputV2],
 ) -> None:
     config = Settings(LLM_ENABLED=True, LLM_PROVIDER="mock").model_copy(update={"APP_ENV": "production"})
-    provider = StructuredSegmentProviderAdapter(
-        provider=get_llm_provider(config), provider_name="mock", model_name="mock-self-v1"
-    )
+    provider = get_llm_provider(config)
+    assert isinstance(provider, MockLLMProvider)
     with pytest.raises(ValueError, match="production"):
-        await run_segment_generation_v2(provider=provider, section_input=canonical_inputs[0], outline_id=uuid.uuid4())
+        await provider.generate_structured(prompt="", narrative_input=canonical_inputs[0], schema=ReportSegmentOutputV2)

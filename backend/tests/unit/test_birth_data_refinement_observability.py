@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
@@ -129,125 +129,22 @@ def test_otel_instrument_names_are_native_and_prometheus_series_are_documented_s
         assert forbidden not in source
 
 
-def test_refinement_worker_logs_use_strict_allowlist_and_preserve_non_refinement_context() -> None:
+def test_retired_refinement_delivery_does_not_log_private_fields(caplog: pytest.LogCaptureFixture) -> None:
+    from structlog.testing import capture_logs
+
     from workers.tasks import astrotype_v2
 
-    refinement_logger = MagicMock()
-    astrotype_v2._log_generation_started(
-        refinement_logger,
-        generation_id="generation-1",
-        revision_id="revision-1",
-        profile_id="profile-private",
-        user_id="user-private",
-        force=True,
-    )
-    astrotype_v2._log_generation_finished(
-        refinement_logger,
-        generation_id="generation-1",
-        revision_id="revision-1",
-        report_id="report-private",
-        profile_id="profile-private",
-        status="ready",
-    )
-    astrotype_v2._log_generation_finished(
-        refinement_logger,
-        generation_id="generation-1",
-        revision_id="revision-1",
-        report_id="report-private",
-        profile_id="profile-private",
-        status="private-status-Moscow",
-    )
-    astrotype_v2._log_generation_narrative_failed(
-        refinement_logger,
-        generation_id="generation-1",
-        revision_id="revision-1",
-        report_id="report-private",
-        profile_id="profile-private",
-    )
-    astrotype_v2._log_generation_failed(
-        refinement_logger,
-        generation_id="generation-1",
-        revision_id="revision-1",
-        profile_id="profile-private",
-        user_id="user-private",
-    )
-
-    assert refinement_logger.info.call_args_list == [
-        call("birth_data_refinement_generation_started", generation_id="generation-1", revision_id="revision-1"),
-        call(
-            "birth_data_refinement_generation_finished",
-            generation_id="generation-1",
-            revision_id="revision-1",
-            status="ready",
-        ),
-        call(
-            "birth_data_refinement_generation_finished",
-            generation_id="generation-1",
-            revision_id="revision-1",
-            status="unknown",
-        ),
-    ]
-    assert refinement_logger.error.call_args_list == [
-        call(
-            "birth_data_refinement_generation_narrative_failed",
-            generation_id="generation-1",
-            revision_id="revision-1",
-            error_code="narrative_generation_failed",
-        ),
-        call(
-            "birth_data_refinement_generation_failed",
-            generation_id="generation-1",
-            revision_id="revision-1",
-            error_code="report_generation_failed",
-        ),
-    ]
-    assert not refinement_logger.exception.called
-    assert "private" not in repr(refinement_logger.mock_calls)
-
-    legacy_logger = MagicMock()
-    astrotype_v2._log_generation_started(
-        legacy_logger,
-        generation_id="generation-2",
-        revision_id=None,
-        profile_id="profile-2",
-        user_id="user-2",
-        force=False,
-    )
-    astrotype_v2._log_generation_failed(
-        legacy_logger,
-        generation_id="generation-2",
-        revision_id=None,
-        profile_id="profile-2",
-        user_id="user-2",
-    )
-
-    legacy_logger.info.assert_called_once_with(
-        "astrotype_v2_generation_started",
-        generation_id="generation-2",
-        profile_id="profile-2",
-        user_id="user-2",
-        force=False,
-    )
-    legacy_logger.exception.assert_called_once_with(
-        "astrotype_v2_generation_failed",
-        generation_id="generation-2",
-        profile_id="profile-2",
-        user_id="user-2",
-        error_code="report_generation_failed",
-    )
-
-
-def test_refinement_execution_log_calls_do_not_inline_private_fields_or_exception_strings() -> None:
-    source = (REPOSITORY_ROOT / "backend/workers/tasks/astrotype_v2.py").read_text(encoding="utf-8")
-
-    for helper in (
-        "_log_generation_started",
-        "_log_generation_finished",
-        "_log_generation_narrative_failed",
-        "_log_generation_failed",
-    ):
-        assert helper in source
-    assert "error=str(exc)" not in source
+    with capture_logs() as logs:
+        result = astrotype_v2.generate_natal_report_v2.run(
+            profile_id="profile-private",
+            user_id="user-private",
+            generation_id="generation-private",
+            revision_id="revision-private",
+            force=True,
+        )
+    assert result == {"status": "retired"}
+    assert not logs
+    assert "private" not in caplog.text
 
 
 @pytest.mark.asyncio

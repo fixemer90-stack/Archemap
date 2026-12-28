@@ -489,6 +489,30 @@ class SelfQuotaDebitV3(BaseModel):
     edition_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True)
 
 
+class SelfEditV1(_SelfChild, BaseModel):
+    """Private editorial checkpoint; never an eleventh chapter."""
+
+    __tablename__ = "self_v3_edits"
+    __table_args__ = (
+        _edition_fk(),
+        UniqueConstraint("edition_id"),
+        CheckConstraint("status IN ('pending','sent','accepted','failed','unknown','rejected')"),
+        CheckConstraint("(status='accepted') = (patch IS NOT NULL AND bodies IS NOT NULL)"),
+    )
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    digest: Mapped[str] = mapped_column(Text)
+    version: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    intent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    patch: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    bodies: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
 class SelfJobV3(_SelfChild, BaseModel):
     __tablename__ = "self_v3_jobs"
     __table_args__ = (

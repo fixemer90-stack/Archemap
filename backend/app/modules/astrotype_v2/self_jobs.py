@@ -632,6 +632,10 @@ class Jobs:
             ):
                 enabled = settings.self_v3_write_enabled and await self_mode(db) in {"legacy", "v3_only"}
                 job.stop_reason = "publication_pending" if enabled else "publication_rejected"
+                if enabled and job.policy.get("editor") == "self_edit_v1":
+                    from app.modules.astrotype_v2.self_edit_stage import checkpoint
+
+                    await checkpoint(db, ed, job)
                 job.dispatch_token = job.dispatch_until = job.dispatched_at = None
             if not row.lease_until or row.lease_until <= await _now(db):
                 await db.rollback()

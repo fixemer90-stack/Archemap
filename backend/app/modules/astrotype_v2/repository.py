@@ -412,6 +412,10 @@ class AstrotypeV2Repository:
         """Reserve one owner allowance and enqueue atomically in the caller's transaction."""
         numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
         labels = {"prompt", "model"}
+        if "editor" in policy:
+            if policy["editor"] != "self_edit_v1" or policy.get("prompt") != "self_chapter_v3_portrait":
+                raise ValueError("invalid_policy")
+            labels.add("editor")
         policy = dict(policy)
         if (
             policy.keys() != numbers | labels
@@ -494,7 +498,7 @@ class AstrotypeV2Repository:
         pending = await self.session.scalar(
             select(job)
             .where(
-                job.stop_reason.is_(None) | (job.stop_reason == "publication_pending"),
+                job.stop_reason.is_(None) | job.stop_reason.in_(("publication_pending", "editing_pending")),
                 job.dispatched_at.is_(None),
                 job.dispatch_until.is_(None) | (job.dispatch_until <= func.clock_timestamp()),
             )
@@ -524,6 +528,7 @@ class AstrotypeV2Repository:
                 job.dispatch_until > func.clock_timestamp(),
                 # Until the switch commits, expiry must redeliver even an acknowledged delivery.
                 job.stop_reason.is_distinct_from("publication_pending"),
+                job.stop_reason.is_distinct_from("editing_pending"),
             )
             .values(dispatch_token=None, dispatch_until=None, dispatched_at=func.clock_timestamp())
             .returning(job.id)

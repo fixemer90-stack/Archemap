@@ -38,7 +38,7 @@ class Reading:
         if self.plan and not self.missing:
             return (
                 "narrative_generating"
-                if self.job.stop_reason == "publication_pending"
+                if self.job.stop_reason in ("publication_pending", "editing_pending")
                 and self.job.policy.get("publication", {}).get("revision")
                 else "narrative_failed"
             )

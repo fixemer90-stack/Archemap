@@ -65,7 +65,6 @@ async def test_e29_14_05_duplicate_and_unversioned(sessions: Sessions, monkeypat
     gid = uuid4()
     async with sessions.begin() as db:
         db.add(m.NatalReportGeneration(user_id=uid, profile_id=pid, generation_id=gid))
-    monkeypatch.setattr(worker, "async_session_factory", sessions)
     send, enqueue = AsyncMock(side_effect=AssertionError), Mock(side_effect=AssertionError)
     monkeypatch.setattr(AsyncClient, "send", send)
     monkeypatch.setattr(worker.generate_natal_report_v2, "apply_async", enqueue)
@@ -73,7 +72,7 @@ async def test_e29_14_05_duplicate_and_unversioned(sessions: Sessions, monkeypat
         async with sessions.begin() as db:
             await transition(db, expected_epoch=epoch, target=target)
         for job in (gid, gid, previous):
-            result = await worker._generate_natal_report_v2_async(
+            result = worker.generate_natal_report_v2.run(
                 user_id=str(uid), profile_id=str(pid), generation_id=str(job), force=True
             )
             assert result["status"] == "retired"
@@ -168,51 +167,16 @@ async def test_e29_14_01_drain_serializes_admitted_work(sessions: Sessions) -> N
         assert await self_mode(db) == "draining"
 
 
-@pytest.mark.parametrize("drain_after", ["running", "provider"])
-async def test_e29_14_06_provider_boundary(
-    sessions: Sessions, monkeypatch: pytest.MonkeyPatch, drain_after: str
-) -> None:
-    from unittest.mock import AsyncMock
+def test_e29_14_06_provider_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
 
-    from sqlalchemy import select
-
-    from app.modules.astrotype_v2 import models as m
-    from app.modules.astrotype_v2.repository import AstrotypeV2Repository
-    from app.modules.astrotype_v2.self_cutover import transition
-    from tests.integration.test_e29_s09_access import legacy
-    from tests.unit.test_astrotype_v2.test_worker_runtime import _outline, _ready_segment, _synthesis
     from workers.tasks import astrotype_v2 as worker
 
-    await legacy(sessions)
-    async with sessions.begin() as db:
-        chart = (await db.scalars(select(m.NatalChart))).one()
-        outline = _outline(chart.id)
-        db.add(outline)
-
-    probe = AsyncMock(
-        side_effect=[_ready_segment(key, chart_id=chart.id, outline_id=outline.id) for key in outline.section_keys]
-    )
-    monkeypatch.setattr(worker, "run_segment_generation_v2", probe)
-    monkeypatch.setattr(worker, "get_llm_provider", object)
-    async with sessions() as db:
-        commit = db.commit
-
-        async def checkpoint() -> None:
-            await commit()
-            if drain_after == "running" or probe.await_count:
-                for epoch, target in enumerate(("draining", "v3_only")):
-                    async with sessions.begin() as writer:
-                        await transition(writer, expected_epoch=epoch, target=target)
-
-        monkeypatch.setattr(db, "commit", checkpoint)
-        with pytest.raises(RuntimeError, match="self_v2_retired"):
-            await worker._ensure_llm_segments(
-                repository=AstrotypeV2Repository(db),
-                outline=outline,
-                synthesis=_synthesis(chart.id),
-                existing_segments=[],
-            )
-    assert probe.await_count == (0 if drain_after == "running" else len(outline.section_keys))
-    async with sessions() as db:
-        rows = (await db.scalars(select(m.ReportSegmentGeneration))).all()
-        assert len(rows) == len(outline.section_keys) and all(row.status == "running" for row in rows)
+    provider = Mock(side_effect=AssertionError)
+    monkeypatch.setattr("app.modules.llm.provider.get_llm_provider", provider)
+    assert not hasattr(worker, "_ensure_llm_segments")
+    assert worker.reconcile_interrupted_narratives.run() == 0
+    assert worker.generate_natal_report_v2.run(
+        profile_id="old", user_id="old", generation_id="old", revision_id="old", force=True
+    ) == {"status": "retired"}
+    provider.assert_not_called()

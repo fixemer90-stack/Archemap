@@ -388,10 +388,10 @@ def test_repository_ownership_queries_join_v2_chart_user_and_profile() -> None:
         assert marker in source
 
 
-def test_deterministic_worker_core_segment_is_reader_prose_not_raw_fact_dump() -> None:
+def test_historical_outline_still_resolves_without_deterministic_worker() -> None:
     from app.modules.astrotype_v2.outline import build_report_outline_v2
     from app.modules.astrotype_v2.synthesis import NatalSynthesisV2, SynthesisThemeV2
-    from workers.tasks.astrotype_v2 import _segment_output
+    from workers.tasks import astrotype_v2
 
     chart_id = uuid.uuid4()
     themes = (
@@ -429,17 +429,8 @@ def test_deterministic_worker_core_segment_is_reader_prose_not_raw_fact_dump() -
     synthesis = NatalSynthesisV2(chart_id=chart_id, source_version="v2.0", dominant_themes=themes)
     section = build_report_outline_v2(synthesis=synthesis).to_payload()["sections"][0]
 
-    output = _segment_output(section=section, synthesis=synthesis)
-
-    assert output.section_id == "core_pattern"
-    assert output.title == "Ядро личности"
-    assert "Ядро личности:" not in output.body
-    assert "Ascendant is in" not in output.body
-    assert "with orb" not in output.body
-    assert "Асцендент в Близнецах в 1 доме" in output.body
-    assert "Солнце в Тельце в 12 доме" in output.body
-    assert "Луна секстиль Меркурий" in output.body
-    assert len(output.body.split("\n\n")) >= 3
+    assert section["id"] == "core_pattern"
+    assert not hasattr(astrotype_v2, "_segment_output")
 
 
 def test_worker_task_is_registered_but_runtime_module_does_not_import_legacy_pipeline() -> None:
@@ -449,14 +440,11 @@ def test_worker_task_is_registered_but_runtime_module_does_not_import_legacy_pip
     assert "@app.task" in task_source
     assert 'name="astrotype_v2.generate_natal_report"' in task_source
     assert "def generate_natal_report_v2" in task_source
-    assert "run_async_in_worker" in task_source
+    assert "run_async_in_worker" not in task_source
     assert "build_natal_chart_rows" in task_source
-    assert "build_deterministic_natal_report_row" in task_source
-    assert "astrotype_v2_generation_started" in task_source
-    assert "astrotype_v2_generation_finished" in task_source
-    assert "astrotype_v2_generation_failed" in task_source
-    assert task_source.index("build_deterministic_natal_report_row") < task_source.index("_ensure_ready_segments")
-    assert 'report.status = "narrative_generating"' in task_source
+    assert "build_deterministic_natal_report_row" not in task_source
+    assert "_ensure_ready_segments" not in task_source
+    assert "_generate_natal_report_v2_async" not in task_source
     for fragment in ("report_narratives", "socionics", "model_a", "function_strength"):
         assert fragment not in runtime_source
 

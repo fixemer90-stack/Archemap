@@ -166,7 +166,7 @@ def test_e29_02_15_only_stable_evidence_reaches_core(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(admission, "strict_positions", positions)
     monkeypatch.setattr(ephemeris, "strict_engine_version", lambda: "2.10.03")
     provider = Mock(side_effect=AssertionError("Unexpected LLM call"))
-    monkeypatch.setattr(worker, "get_llm_provider", provider)
+    monkeypatch.setattr("app.modules.llm.provider.get_llm_provider", provider)
 
     def core(claims: dict[str, object]) -> bool:
         assert "Moon.sign" not in claims and "Moon.house" not in claims
@@ -188,7 +188,7 @@ def test_e29_02_15_strict_engine_and_no_core(monkeypatch: pytest.MonkeyPatch) ->
 
     profile = worker._RevisionChartInput(uuid4(), date(2000, 1, 1), time(12), "exact", "PRIVATE", 52.0, 12.0, "UTC")
     provider = Mock(side_effect=AssertionError("Unexpected LLM call"))
-    monkeypatch.setattr(worker, "get_llm_provider", provider)
+    monkeypatch.setattr("app.modules.llm.provider.get_llm_provider", provider)
     if ephemeris._HAS_SWISSEPH:
         result = worker.prepare_self_v3_evidence(profile, accepts_core=lambda c: "Sun.sign" in c, zone_version="test")
         assert "Sun.longitude" in result.claims

@@ -106,18 +106,18 @@ npm run test:e2e
 
 ## Документация
 
-| Где искать                                                                                                                                               | Что там                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| [Карта проекта](PROJECT_INDEX.md)                                                                                                                        | Маршруты, модули, фоновые задачи и точки входа в код          |
-| [Индекс фич](docs/features/README.md) · [Roadmap](docs/ROADMAP-v2.md)                                                                                    | Текущие задачи, границы фич и статусы приёмки                 |
-| [Self: архитектура](docs/architecture/astrotype-v2-c4-architecture.md) · [Генерация отчёта](docs/architecture/astrotype-v2-natal-report-architecture.md) | Как строятся и сохраняются расчёты и главы                    |
-| [Self V3 · проект](docs/features/E29-self-v3/FEATURE.md) · [Главы](docs/features/E29-self-v3/CHAPTERS.md)                                                | Переработка портрета по итогам аудита Self и опыта Child      |
-| [Вход и регистрация](docs/features/E2-identity/FEATURE.md) · [Правила доступа](docs/architecture/account-levels-report-access-policy.md)                 | Авторизация, сессии, Free, Plus и прежние права               |
-| [Нейротаро: требования](docs/SRS/SRS-E27-tarot.md) · [Выпуск и приёмка](docs/features/E27-tarot/S11-release.md)                                          | Расклады, карта дня, дневник, ограничения и открытые проверки |
-| [Бизнес-мониторинг](docs/features/E23-business-monitoring/FEATURE.md) · [Метрики и приватность](docs/architecture/business-monitoring-contract.md)       | Защищённые агрегаты и условия включения источников            |
-| [OpenAPI](contracts/openapi.yaml) · [AsyncAPI](contracts/asyncapi.yaml)                                                                                  | Контракты API и событий в репозитории                         |
-| [Журнал выкладок](PATCHLOG.md) · [Production](docs/deployment/production-vps.md)                                                                         | Протоколы выпуска, эксплуатация и откат                       |
-| [Архив](docs/archive/README.md)                                                                                                                          | Исторические материалы; не действующие контракты              |
+| Где искать                                                                                                                                                        | Что там                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| [Карта проекта](PROJECT_INDEX.md)                                                                                                                                 | Маршруты, модули, фоновые задачи и точки входа в код          |
+| [Индекс фич](docs/features/README.md) · [Roadmap](docs/ROADMAP-v2.md)                                                                                             | Текущие задачи, границы фич и статусы приёмки                 |
+| [Self: архитектура](docs/architecture/astrotype-v2-c4-architecture.md) · [Генерация отчёта](docs/architecture/astrotype-v2-natal-report-architecture.md)          | Как строятся и сохраняются расчёты и главы                    |
+| [Self V3](docs/features/E29-self-v3/FEATURE.md) · [Главы](docs/features/E29-self-v3/CHAPTERS.md) · [Качество текста](docs/features/E30-self-editorial/FEATURE.md) | Выпущено. Редакторская доработка — E30                        |
+| [Вход и регистрация](docs/features/E2-identity/FEATURE.md) · [Правила доступа](docs/architecture/account-levels-report-access-policy.md)                          | Авторизация, сессии, Free, Plus и прежние права               |
+| [Нейротаро: требования](docs/SRS/SRS-E27-tarot.md) · [Выпуск и приёмка](docs/features/E27-tarot/S11-release.md)                                                   | Расклады, карта дня, дневник, ограничения и открытые проверки |
+| [Бизнес-мониторинг](docs/features/E23-business-monitoring/FEATURE.md) · [Метрики и приватность](docs/architecture/business-monitoring-contract.md)                | Защищённые агрегаты и условия включения источников            |
+| [OpenAPI](contracts/openapi.yaml) · [AsyncAPI](contracts/asyncapi.yaml)                                                                                           | Контракты API и событий в репозитории                         |
+| [Журнал выкладок](PATCHLOG.md) · [Production](docs/deployment/production-vps.md)                                                                                  | Протоколы выпуска, эксплуатация и откат                       |
+| [Архив](docs/archive/README.md)                                                                                                                                   | Исторические материалы; не действующие контракты              |
 
 Код API и продуктовых модулей — в `backend/app/`, фоновые задачи — в `backend/workers/`, веб-интерфейс — в `frontend/src/`.
 

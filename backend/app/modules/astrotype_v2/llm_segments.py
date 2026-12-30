@@ -163,11 +163,13 @@ class SelfRequest:
         "self_chapter_v3_named",
         "self_expert_v1",
         "self_expert_ru_v1",
+        "self_expert_repair_v1",
     ] = "self_chapter_v3_output"
 
     repair: ChapterRepair | None = None
     research: str | None = None
     original_digest: str | None = None
+    proof_answers: tuple[str, ...] = ()
 
     @property
     def input_bytes(self) -> int:
@@ -177,11 +179,12 @@ class SelfRequest:
         if self.chapter_prompt in expert.PROMPTS:
             if (
                 not isinstance(self.source, SelfPacket)
-                or self.key not in expert.STAGES
-                or (self.key == "proof") != (self.research is not None)
+                or self.key
+                not in (("expert", *expert.PROOF_KEYS) if self.chapter_prompt == expert.REPAIR else expert.STAGES)
+                or (self.key != "expert") != (self.research is not None)
             ):
                 raise ValueError("invalid_expert_request")
-            return expert.messages(self.source, self.research, prompt=self.chapter_prompt)
+            return expert.messages(self.source, self.research, prompt=self.chapter_prompt, answers=self.proof_answers)
         if self.chapter_prompt in five.PROMPTS:
             person = self.chapter_prompt in five.PERSON_PROMPTS
             named = self.chapter_prompt == five.NAMED
@@ -299,7 +302,12 @@ async def send_self(
             schema=expert.Result,
             markdown=request.key == "expert",
             decode=lambda r: expert.decode(
-                r, packet, request.research, request.original_digest, prompt=request.chapter_prompt
+                r,
+                packet,
+                request.research,
+                request.original_digest,
+                prompt=request.chapter_prompt,
+                answers=request.proof_answers,
             ),
         )
     if request.chapter_prompt in five.PROMPTS:

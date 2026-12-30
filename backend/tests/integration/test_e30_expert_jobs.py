@@ -28,7 +28,25 @@ from workers.tasks.self_jobs import run_self_job
 
 
 @pytest.mark.parametrize(
-    "case", ["legacy_expert", "order", "refine", "reject", "timeout", "restart", "switch", "short", "pdf"]
+    "case",
+    [
+        "legacy_expert",
+        "legacy_ru",
+        "cap2",
+        "cap3",
+        "repair",
+        "stall",
+        "full",
+        "repair_timeout",
+        "order",
+        "refine",
+        "reject",
+        "timeout",
+        "restart",
+        "switch",
+        "short",
+        "pdf",
+    ],
 )
 async def test_expert_job(
     sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str, tmp_path: Path
@@ -46,8 +64,14 @@ async def test_expert_job(
     monkeypatch.setattr("celery.app.task.Task.apply_async", Mock(side_effect=AssertionError))
     from app.modules.astrotype_v2 import self_expert
 
-    if case == "legacy_expert":
-        monkeypatch.setattr("app.modules.astrotype_v2.self_admission.expert.RUSSIAN", self_expert.PROMPT)
+    cap = int(case[-1]) if case.startswith("cap") else 4
+    monkeypatch.setenv("SELF_V3_CALLS", str(cap))
+    old = case in ("legacy_expert", "legacy_ru")
+    expected_prompt = {"legacy_expert": self_expert.PROMPT, "legacy_ru": self_expert.RUSSIAN}.get(
+        case, "self_expert_repair_v1"
+    )
+    if old:
+        monkeypatch.setattr("app.modules.astrotype_v2.self_admission.NEW_EXPERT", expected_prompt)
     uid, pid = await profile(client, sessions)
     path = f"/api/v1/profiles/{pid}/birth-data-refinements"
     if case == "refine":
@@ -58,12 +82,12 @@ async def test_expert_job(
         resp = await client.post(path, json=BODY, headers={"Idempotency-Key": str(uuid4())})
     else:
         resp = await client.post(BASE, json={"profile_id": str(pid), "request_id": str(uuid4())})
-    if case == "legacy_expert":
-        monkeypatch.setattr(self_expert, "RUSSIAN", "self_expert_ru_v1")
+
     assert resp.status_code == 202
     async with sessions() as db:
         job = (await db.scalars(select(m.SelfJobV3))).one()
-        assert job.policy["prompt"] == (self_expert.PROMPT if case == "legacy_expert" else self_expert.RUSSIAN)
+        assert job.policy["prompt"] == expected_prompt
+        assert job.policy["calls"] == (2 if old else cap)
         eid = job.edition_id
     monkeypatch.delenv("SELF_V3_EXPERT_ENABLED")
     source = "# Решение\r\n\r\n##Тема\r\n\r\nВажноо подумать.  "
@@ -73,6 +97,9 @@ async def test_expert_job(
             "## Тема\n\nПервый шаг.\n\n### В общем деле\n\nДайте себе время.\n\n"
             "## Тема\n\nДругой шаг.\n\n### В разговоре\n\nСпросите о сроке."
         )
+    partial = case in ("repair", "stall", "full", "repair_timeout")
+    if partial:
+        source += "\n\nДайте — время."
     calls = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -84,7 +111,7 @@ async def test_expert_job(
             source
             if len(calls) == 1
             else "{}"
-            if case == "reject"
+            if case in {"reject", "cap2", "cap3"}
             else json.dumps(
                 dict(
                     version="proof_v2",
@@ -93,6 +120,24 @@ async def test_expert_job(
                 )
             )
         )
+        if partial and len(calls) > 1:
+            index = len(calls) - int(case == "full")
+            good = dict(block_id=3, original="Важноо", replacement="Важно", reason="typo")
+            bad = dict(block_id=4, original="Дайте — время", replacement="Уделите время", reason="grammar")
+            fixed = dict(block_id=4, original="Дайте", replacement="Уделите", reason="grammar")
+            if index > 2 and case == "repair_timeout":
+                raise httpx.ReadTimeout("unknown")
+            content = (
+                "{}"
+                if index == 1
+                else json.dumps(
+                    dict(
+                        version="proof_v2",
+                        title_hint=None,
+                        corrections=[good, bad] if index == 2 or case == "stall" else [fixed],
+                    )
+                )
+            )
         return httpx.Response(
             200,
             json={
@@ -131,6 +176,16 @@ async def test_expert_job(
                 pending = (await client.get(f"{BASE}/{eid}")).json()
                 assert pending["report"]["narrative_payload"] is None
                 assert pending["progress"]["status"] in {"deterministic_ready", "narrative_generating"}
+        if partial:
+            from contextlib import nullcontext
+
+            await run_self_job(eid, Jobs(sessions), provider(), admission=lambda: nullcontext(len(calls) < 2))
+            assert len(calls) == 2
+            pending_detail = (await client.get(f"{BASE}/{eid}")).json()
+            assert pending_detail["report"]["narrative_payload"] is None
+            assert pending_detail["progress"]["status"] in {"deterministic_ready", "narrative_generating"}
+            async with sessions() as db:
+                assert not await db.scalar(select(m.SelfPublicationV3.id))
         await asyncio.gather(*(run_self_job(eid, Jobs(sessions), provider()) for _ in range(2)))
         await run_self_job(eid, Jobs(sessions), provider())
         from sqlalchemy import update
@@ -159,7 +214,14 @@ async def test_expert_job(
             assert (await client.get(f"{BASE}/{eid}/pdf")).status_code == 404
         client.cookies.clear()
         client.cookies.set("access_token", create_access_token(str(uid))[0])
-        assert len(calls) == (1 if case == "short" else 2)
+        assert len(calls) == (
+            4 if case == "full" else 3 if partial or case in {"reject", "cap3"} else 1 if case == "short" else 2
+        )
+        if partial:
+            retry = json.loads(calls[-1]["messages"][1]["content"])
+            assert [b["id"] for b in retry["blocks"]] == [4]
+            if case == "full":
+                assert len(json.loads(calls[2]["messages"][1]["content"])["blocks"]) == 4
     russian = case != "legacy_expert"
     assert ("профессиональные термины" in calls[0]["messages"][0]["content"]) == russian
     chart_data = json.loads(calls[0]["messages"][1]["content"])
@@ -174,18 +236,30 @@ async def test_expert_job(
         assert calls[1]["response_format"] == {"type": "json_object"}
     async with sessions() as db:
         saved = await db.scalar(select(m.SelfPublicationV3.result).filter_by(edition_id=eid))
-        if case in ("short", "timeout"):
+        if case in ("short", "timeout", "repair_timeout"):
             assert saved is None and detail["progress"]["status"] == "narrative_failed"
             return
         assert saved and saved == detail["report"]["narrative_payload"]
-        if case == "pdf":
+        if partial:
+            assert saved["blocks"][2]["text"] == "Важно подумать.  "
+            assert saved["blocks"][3]["text"] == ("Дайте — время." if case == "stall" else "Уделите — время.")
+        elif case == "pdf":
             assert saved["blocks"][2]["text"] == "Важно подумать."
         else:
             assert saved["title"] == "Решение" and saved["outline"]["chapters"][0]["heading_id"] == 2
-            assert saved["blocks"][-1]["text"] == ("Важноо подумать.  " if case == "reject" else "Важно подумать.  ")
+            assert saved["blocks"][-1]["text"] == (
+                "Важноо подумать.  " if case in {"reject", "cap2", "cap3"} else "Важно подумать.  "
+            )
         rows = {c.chapter_key: c for c in await db.scalars(select(m.SelfChapterV3).filter_by(edition_id=eid))}
-        assert rows["expert"].body == source and rows["proof"].provenance["rejected"] == (case == "reject")
+        assert rows["expert"].body == source and rows["proof"].provenance["rejected"] == (
+            partial or case in {"reject", "cap2", "cap3"}
+        )
+        assert len(rows) == len(calls)
+        if partial:
+            assert rows["proof"].provenance["pending"]
         assert detail["progress"]["status"] == "complete"
+        assert (await Jobs(sessions).prepare(eid))[1] == ()
+        assert await Jobs(sessions).claim(eid, "proof_retry2") is None
     if case == "refine":
         assert (await client.get(path + "/" + resp.json()["revision_id"])).json()["status"] == "ready"
 

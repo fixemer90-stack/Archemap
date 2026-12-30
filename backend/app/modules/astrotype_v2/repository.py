@@ -418,14 +418,16 @@ class AstrotypeV2Repository:
         if policy.get("prompt") in five.PROMPTS and "editor" not in policy:
             raise ValueError("invalid_policy")
         if policy.get("prompt") in expert.PROMPTS:
+            budget = policy.get("calls")
+            if type(budget) is not int or budget not in ((2, 3, 4) if policy["prompt"] == expert.REPAIR else (2,)):
+                raise ValueError("invalid_policy")
             if (
                 policy.get("editor"),
                 policy.get("fallback"),
                 policy.get("parser"),
-                policy.get("calls"),
                 policy.get("parallel"),
                 policy.get("attempts"),
-            ) != ("proof_v2", "checked_original", "self_md_v2", 2, 1, 1):
+            ) != ("proof_v2", "checked_original", "self_md_v2", 1, 1):
                 raise ValueError("invalid_policy")
             labels.update(("editor", "fallback", "parser"))
         elif "editor" in policy:

@@ -57,6 +57,8 @@ def preparation(prompt: str, succeeded: set[str]) -> str:
     """Return the next private stage; the empty key denotes planning."""
     from app.modules.astrotype_v2 import self_expert as expert
 
+    if prompt == expert.REPAIR and "expert" in succeeded:
+        return next((key for key in expert.PROOF_KEYS if key not in succeeded), expert.PROOF_KEYS[-1])
     if prompt in expert.PROMPTS:
         return "proof" if "expert" in succeeded else "expert"
     if prompt in PROMPTS and "research" not in succeeded:

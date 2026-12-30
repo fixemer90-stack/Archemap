@@ -48,3 +48,25 @@ def test_invalid_item_and_overlap() -> None:
     state = r.replay(DOC, (packet(A, change(2, "Важноо", "Иначе"), dict(block_id=3), B),))
     assert "Важно подумать" in state.body and "Силы есть." in state.body and state.pending
     assert not r.replay(DOC, (packet(change(1, "Выбор", "Выбор")),)).pending
+
+
+def test_same_block_locked_and_narrower_round() -> None:
+    first = packet(A, change(2, "ошибка", "исправление"), BAD)
+    second = packet(change(2, "Важноо", "Иначе"), change(3, "Дайте", "Уделите"))
+    state = r.replay(DOC, (first, second))
+    assert state.pending and state.scope == {2}
+    data = json.loads(r.messages(DOC, state)[1]["content"])
+    assert data["locked"] == [A] and [b["id"] for b in data["blocks"]] == [2]
+    last = r.replay(DOC, (first, second, packet(change(2, "Важноо", "Иначе"))))
+    assert not last.pending and last.body == SOURCE.replace("Важноо", "Важно").replace("Дайте", "Уделите")
+
+
+def test_guard_preserves_prior_and_independent_changes() -> None:
+    def guard(body: str) -> None:
+        if "Ошибка" in body:
+            raise ValueError("private")
+
+    state = r.replay(DOC, (packet(A, change(3, "Дайте", "Ошибка"), B),), guard)
+    assert state.accepted and len(state.accepted) == 2 and state.scope == {3}
+    assert "private" not in str(state.issues)
+    assert not r.replay(DOC, (MIX, "not json")).pending

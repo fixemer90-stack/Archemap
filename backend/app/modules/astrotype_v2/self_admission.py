@@ -21,6 +21,8 @@ from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.segment_inputs import self_packet
 from app.modules.profiles.models import PersonProfile
 
+NEW_EXPERT = expert.REPAIR
+
 
 class SelfLimits(BaseSettings):
     self_v3_deadline_seconds: int = 1800
@@ -48,10 +50,10 @@ class SelfLimits(BaseSettings):
         )
         if self.self_v3_expert_enabled:
             policy.update(
-                prompt=expert.RUSSIAN,
+                prompt=NEW_EXPERT,
                 parallel=1,
                 attempts=1,
-                calls=min(2, self.self_v3_calls),
+                calls=min(4 if NEW_EXPERT == expert.REPAIR else 2, self.self_v3_calls),
                 editor="proof_v2",
                 fallback="checked_original",
                 parser="self_md_v2",

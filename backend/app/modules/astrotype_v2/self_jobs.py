@@ -22,7 +22,14 @@ from app.modules.astrotype_v2 import self_expert as expert
 from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
 from app.modules.astrotype_v2.models import SelfAttemptV3 as Attempt
-from app.modules.astrotype_v2.models import SelfChapterV3, SelfPersonV1, SelfResearchV1, SelfSnapshotV3, SelfSynthesisV3
+from app.modules.astrotype_v2.models import (
+    SelfChapterV3,
+    SelfPersonV1,
+    SelfPublicationV3,
+    SelfResearchV1,
+    SelfSnapshotV3,
+    SelfSynthesisV3,
+)
 from app.modules.astrotype_v2.models import SelfEditionV3 as Edition
 from app.modules.astrotype_v2.models import SelfJobV3 as Job
 from app.modules.astrotype_v2.outline import accepts_self_core
@@ -133,7 +140,7 @@ async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.Self
         scope=(first.usage or {})["scope"],
         proof_snapshot=source.chart,
     )
-    if job.policy["prompt"] in expert.PROMPTS and key == "proof":
+    if job.policy["prompt"] in expert.PROMPTS and key in expert.PROOF_KEYS:
         draft = await db.scalar(
             select(SelfChapterV3).filter_by(
                 edition_id=ed.id, user_id=ed.user_id, profile_id=ed.profile_id, chapter_key="expert"
@@ -143,8 +150,30 @@ async def _request(db: AsyncSession, ed: Edition, key: str, job: Job) -> ll.Self
             ed.snapshot_id, job.policy, expert.checked(draft.body, packet).digest
         ):
             raise ValueError("stale_source")
+        answers: tuple[str, ...] = ()
+        if job.policy["prompt"] == expert.REPAIR:
+            previous = await db.scalars(
+                select(SelfChapterV3)
+                .filter_by(edition_id=ed.id, user_id=ed.user_id, profile_id=ed.profile_id)
+                .where(SelfChapterV3.chapter_key != "expert")
+            )
+            answers = expert.chain(
+                ed.snapshot_id,
+                job.policy,
+                packet,
+                draft.body,
+                {c.chapter_key: (c.body, c.provenance) for c in previous},
+                final=False,
+            )
+            if len(answers) != expert.PROOF_KEYS.index(key):
+                raise ValueError("invalid_proof_round")
         return ll.SelfRequest(
-            packet, key, job.policy["prompt"], research=draft.body, original_digest=draft.provenance["digest"]
+            packet,
+            key,
+            job.policy["prompt"],
+            research=draft.body,
+            original_digest=draft.provenance["digest"],
+            proof_answers=answers,
         )
     return ll.SelfRequest(packet, key or None, job.policy["prompt"], research=research)
 
@@ -440,6 +469,10 @@ class Jobs:
                 return None
             history = await _history(db, eid)
             job = await _job(db, eid)
+            if job.policy["prompt"] == expert.REPAIR and await db.scalar(
+                select(SelfPublicationV3.id).filter_by(edition_id=eid)
+            ):
+                return None
             planned = await db.scalar(select(SelfSynthesisV3.id).where(SelfSynthesisV3.edition_id == eid))
             if planned:
                 if key not in five.tasks(job.policy["prompt"], ed.plan):
@@ -487,7 +520,11 @@ class Jobs:
                     job.stop_reason = "birth_time_insufficient_core"
                     return None
             token = uuid4()
-            usage = {} if key not in ("", "research", "person", *expert.STAGES) else {"scope": secrets.token_hex(8)}
+            usage = (
+                {}
+                if key not in ("", "research", "person", "expert", *expert.PROOF_KEYS)
+                else {"scope": secrets.token_hex(8)}
+            )
             if retry_after:
                 usage["predecessor"] = str(retry_after)
             claim = Attempt(
@@ -648,7 +685,9 @@ class Jobs:
                     or req.original_digest != (row.usage or {}).get("digest")
                 ):
                     raise ValueError("wrong_expert_source")
-                provenance = expert.validate(ed.snapshot_id, job.policy, req.source, req.research, result)
+                provenance = expert.validate(
+                    ed.snapshot_id, job.policy, req.source, req.research, result, req.proof_answers
+                )
                 db.add(
                     SelfChapterV3(
                         user_id=ed.user_id,
@@ -731,6 +770,7 @@ class Jobs:
                 key
                 # Rollback can restore the exact predecessor pinned by a stale job.
                 # Preserve the final in-flight result without reviving its rejected switch.
+                and not (isinstance(result, expert.Result) and result.pending and job.stop_reason != "calls_exhausted")
                 and job.stop_reason != "publication_rejected"
                 and "publication" in job.policy
                 and set(five.tasks(job.policy["prompt"], ed.plan))
@@ -770,6 +810,10 @@ class Jobs:
             history = await _history(db, eid)
             _recover(job, history, await _now(db))
             if job.stop_reason or awaiting_clearance(history):
+                return policy, ()
+            if policy["prompt"] == expert.REPAIR and await db.scalar(
+                select(SelfPublicationV3.id).filter_by(edition_id=eid)
+            ):
                 return policy, ()
             accepted = (
                 None

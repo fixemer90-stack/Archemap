@@ -1,3 +1,4 @@
+import { aspectDirectionRu } from "@/lib/astrology/labels";
 import type { V2AspectViewModel } from "@/lib/astrotype-v2/report-view-model";
 import {
   aspectTone,
@@ -10,11 +11,13 @@ import { V2TableScroller } from "./V2TableScroller";
 import { V2GlossaryTerm } from "./V2GlossaryText";
 
 interface V2KeyAspectsTableProps {
+  fromFacts?: boolean;
   selectedAspects: V2AspectViewModel[];
   remainingAspects: V2AspectViewModel[];
 }
 
 export function V2KeyAspectsTable({
+  fromFacts = false,
   selectedAspects,
   remainingAspects,
 }: V2KeyAspectsTableProps) {
@@ -30,7 +33,7 @@ export function V2KeyAspectsTable({
         <table className="w-full min-w-[640px] text-left text-sm">
           <AspectTableHead />
           <tbody className="divide-y divide-[var(--border-default)] text-text-secondary">
-            <AspectRows aspects={selectedAspects} />
+            <AspectRows fromFacts={fromFacts} aspects={selectedAspects} />
           </tbody>
         </table>
       </V2TableScroller>
@@ -43,7 +46,7 @@ export function V2KeyAspectsTable({
             <table className="w-full min-w-[640px] text-left text-sm">
               <AspectTableHead />
               <tbody className="divide-y divide-[var(--border-default)] text-text-secondary">
-                <AspectRows aspects={remainingAspects} />
+                <AspectRows fromFacts={fromFacts} aspects={remainingAspects} />
               </tbody>
             </table>
           </V2TableScroller>
@@ -70,7 +73,13 @@ function AspectTableHead() {
   );
 }
 
-function AspectRows({ aspects }: { aspects: V2AspectViewModel[] }) {
+function AspectRows({
+  aspects,
+  fromFacts,
+}: {
+  aspects: V2AspectViewModel[];
+  fromFacts: boolean;
+}) {
   return aspects.map((aspect) => {
     const tone = aspectTone(aspect.aspectCode);
     const key = `${aspect.bodyA}|${aspect.bodyB}|${aspect.aspectCode}`;
@@ -80,11 +89,18 @@ function AspectRows({ aspects }: { aspects: V2AspectViewModel[] }) {
           {localizeAstroLabel(aspect.bodyA)} —{" "}
           {localizeAstroLabel(aspect.bodyB)}
         </td>
-        <td className="px-4 py-3">{localizeAspectLabel(aspect.aspectCode)}</td>
+        <td className="px-4 py-3">
+          {localizeAspectLabel(aspect.aspectCode)}
+          {fromFacts && typeof aspect.applying === "boolean" && (
+            <div className="text-xs text-text-secondary">
+              {aspectDirectionRu(aspect.applying)}
+            </div>
+          )}
+        </td>
         <td className="px-4 py-3">
           {aspect.orbDegrees == null
             ? "—"
-            : `${formatValue(aspect.orbDegrees)}°`}
+            : `${fromFacts ? aspect.orbDegrees.toLocaleString("ru-RU", { maximumFractionDigits: 6 }) : formatValue(aspect.orbDegrees)}°`}
         </td>
         <td className="px-4 py-3">
           <span

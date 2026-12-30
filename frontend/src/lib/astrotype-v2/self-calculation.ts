@@ -72,6 +72,7 @@ export function selfLayer(facts: Row[]) {
   const fields = new Map<string, unknown>();
   const counts: Record<string, number> = {};
   const links: Row[] = [];
+  const shownAspects = new Set<Row>();
   for (const row of facts) {
     const { participants, aspect, body, property, value } = row;
     if (Array.isArray(participants)) {
@@ -84,6 +85,7 @@ export function selfLayer(facts: Row[]) {
       )
         continue;
       counts[aspect] = (counts[aspect] ?? 0) + 1;
+      shownAspects.add(row);
       links.push({
         body_a: participants[0],
         body_b: participants[1],
@@ -150,6 +152,8 @@ export function selfLayer(facts: Row[]) {
       value:
         indices.filter((n) => n % keys.length === i).length / planets.length,
     }));
+  const elements = balance(["fire", "earth", "air", "water"]);
+  const modalities = balance(["cardinal", "fixed", "mutable"]);
   const bars = completeHouses
     ? Array.from({ length: 12 }, (_, i) => {
         const body_count = houses.filter((h) => h === i + 1).length;
@@ -167,6 +171,47 @@ export function selfLayer(facts: Row[]) {
       : undefined,
   };
   return {
+    // Compare raw identities and values before localization. The two angle
+    // cards show sign and degree only; longitude has no table column.
+    additionalFacts: facts.flatMap((fact): Row[] => {
+      if (shownAspects.has(fact)) return [];
+      const { body, property, value, category, group, share } = fact;
+      if (typeof body === "string" && typeof property === "string") {
+        const point = position(body);
+        if (point && bodies.has(body)) {
+          const displayed: Row = {
+            sign: point.sign,
+            sign_degree: point.sign_degree,
+          };
+          if (points.includes(body)) {
+            displayed.house = point.house_number;
+            displayed.retrograde = point.retrograde;
+          }
+          if (value != null && value !== "" && displayed[property] === value)
+            return [];
+        }
+      }
+      if (
+        completeSigns &&
+        typeof group === "string" &&
+        typeof share === "number"
+      ) {
+        const bars =
+          category === "element"
+            ? elements
+            : category === "modality"
+              ? modalities
+              : [];
+        if (
+          bars.some((b) => b.key === group.toLowerCase() && b.value === share)
+        ) {
+          return Array.isArray(fact.members) && fact.members.length
+            ? [{ ...fact, membersOnly: true }]
+            : [];
+        }
+      }
+      return [fact];
+    }),
     reader_blocks: [
       Object.values(indicators).some(Boolean) && "key_indicators",
       positions.length && "planet_positions",
@@ -189,8 +234,8 @@ export function selfLayer(facts: Row[]) {
     })),
     balance_bars: completeSigns
       ? {
-          elements: balance(["fire", "earth", "air", "water"]),
-          modalities: balance(["cardinal", "fixed", "mutable"]),
+          elements,
+          modalities,
         }
       : {},
     house_emphasis: {

@@ -1,5 +1,8 @@
+# Russian public labels.
+# ruff: noqa: RUF001
 import asyncio
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -23,9 +26,36 @@ from tests.integration.test_e29_s11 import pages
 from workers.tasks.self_jobs import run_self_job
 
 
+def test_person_migration(private_pg: dict[str, str]) -> None:
+    from tests.integration.test_e29_s04 import command, fresh, migrate
+
+    env = fresh(private_pg, "person_checkpoint")
+    for target, down, exists in (
+        ("e30s010002", False, False),
+        ("e30s010003", False, True),
+        ("e30s010002", True, False),
+        ("head", False, True),
+    ):
+        migrate(env, target, down=down)
+        state = command(
+            env,
+            "psql",
+            "-XAtc",
+            "SELECT to_regclass('self_v3_research') IS NOT NULL, to_regclass('self_v3_person') IS NOT NULL",
+        )
+        assert state.strip() == ("t|t" if exists else "t|f")
+
+
+@pytest.mark.parametrize("person,named", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("fallback", [True, False])
 async def test_five(
-    sessions: Sessions, fallback: bool, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+    sessions: Sessions,
+    fallback: bool,
+    person: bool,
+    named: bool,
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     source, _, _ = await setup(sessions)
     async with sessions.begin() as db:
@@ -38,8 +68,12 @@ async def test_five(
             policy={
                 **POLICY,
                 "parallel": 5,
-                "calls": 9 if fallback else 8,
-                "prompt": "self_chapter_v3_five",
+                "calls": 8 + int(fallback) + int(person),
+                "prompt": "self_chapter_v3_named"
+                if named
+                else "self_chapter_v3_person"
+                if person
+                else "self_chapter_v3_five",
                 "editor": "self_edit_v1",
             },
         )
@@ -51,27 +85,57 @@ async def test_five(
         sys, usr = json.loads(req.content)["messages"]
         data = json.loads(usr["content"])
         book = data["book"]
-        assert len(book) == 5 and data["facts"] and "limits" in data
+        assert len(book) == 5 and "limits" in data
         if not context:
             context.update(data)
-        assert all(data[k] == v for k, v in context.items())
+        if person and "portrait" in data:
+            assert data["portrait"] == "Personal synthesis" and "research" not in data
+            assert data["book"] == context["book"] and data["limits"] == context["limits"]
+            if "chapter_plan" in data:
+                rows = data["reference"]["facts"]
+                if named:
+                    assert [{k: v for k, v in row.items() if k != "ref"} for row in rows] == context["facts"]
+                    assert len({row["ref"] for row in rows}) == len(rows)
+                else:
+                    assert rows == context["facts"]
+        else:
+            assert data["facts"] and all(data[k] == v for k, v in context.items())
         answer: dict[str, object]
-        if "portrait" not in data:
+        if "research" in data:
+            assert person and data["research"] == "Private study"
+            seen.append("person")
+            answer = {"portrait": "Personal synthesis"}
+        elif "portrait" not in data:
             seen.append("research")
             answer = {"portrait": "Private study"}
         elif "chapter_plan" not in data:
             seen.append("plan")
-            assert data["portrait"] == "Private study"
+            assert data["portrait"] == ("Personal synthesis" if person else "Private study")
             plan = {k: "Idea " + k for k in book}
             answer = plan if fallback else {"chapter_plan": plan}
         elif "chapters" not in data:
             part = data["key"]
-            assert "опытного психолога" in sys["content"] and len(data["chapter_plan"]) == 5
+            assert ("опытный психолог" if person else "опытного психолога") in sys["content"] and len(
+                data["chapter_plan"]
+            ) == 5
             seen.append(part)
             sections = {k: "Original " + k for k in book[part]["sections"]}
             if fallback and part == "part3" and seen.count(part) == 1:
                 sections.pop("action")
             answer = {"sections": sections}
+            if person and part in ("part1", "part3"):
+                assert "notes" in sys["content"]
+                index = next(
+                    row["ref"] if named else i
+                    for i, row in enumerate(data["reference"]["facts"], 1)
+                    if row.get("body") == "Moon" and row.get("property") == "sign"
+                )
+                topic = "core" if part == "part1" else "action"
+                answer["notes"] = {
+                    topic: {"quote": "Original " + topic, "facts": [index], "link": "Один из вариантов прочтения."}
+                }
+                if named and part == "part1":
+                    answer["sections"] = {**sections, "notes": answer["notes"]}
         else:
             seen.append("edit")
             assert [x["key"] for x in data["chapters"]] == [k for part in book.values() for k in part["sections"]]
@@ -90,11 +154,14 @@ async def test_five(
     with respx.mock(assert_all_mocked=True) as mock:
         route = mock.post(URL).mock(side_effect=respond)
         assert not await Jobs(sessions).claim(eid, "")
-        for stage in ("research", "") if fallback else ():
+        stages = ("research", "person") if person else ("research", "")
+        for stage in stages if fallback else ():
             from app.modules.astrotype_v2.llm_segments import send_self
 
             jobs = Jobs(sessions)
             assert (await jobs.prepare(eid))[1] == (stage,)
+            if stage == "person":
+                assert not await jobs.claim(eid, "")
             token = await jobs.claim(eid, stage)
             assert token
             req = await jobs.intent(eid, stage, token)
@@ -104,14 +171,20 @@ async def test_five(
         assert not await Jobs(sessions).claim(eid, "core")
         await asyncio.gather(*(run_self_job(eid, Jobs(sessions), provider()) for _ in range(2)))
         await run_self_job(eid, Jobs(sessions), provider())
-        assert seen[:2] == ["research", "plan"] and seen[-1] == "edit", seen
-        assert seen.count("part3") == 1 + int(fallback) and route.call_count == 8 + int(fallback)
+        prefix = ["research", "person", "plan"] if person else ["research", "plan"]
+        assert seen[: len(prefix)] == prefix and seen[-1] == "edit", seen
+        assert seen.count("part3") == 1 + int(fallback) and route.call_count == 8 + int(fallback) + int(person)
     async with sessions() as db:
         result = await self_response(db, source.user_id, eid, "detail")
         assert result["progress"]["ready_segments"] == 10
         payload = result["report"]["narrative_payload"]
         assert payload == await db.scalar(select(m.SelfPublicationV3.result).filter_by(edition_id=eid))
-        assert "Private study" not in json.dumps(payload)
+        assert "Private study" not in json.dumps(payload) and "Personal synthesis" not in json.dumps(
+            result, default=str
+        )
+        if person:
+            assert await db.scalar(select(m.SelfPersonV1.portrait).filter_by(edition_id=eid)) == "Personal synthesis"
+            assert await db.scalar(select(m.SelfResearchV1.portrait).filter_by(edition_id=eid)) == "Private study"
         assert payload["sections"][5]["body"] == ("Original action" if fallback else "Edited action")
         row = await db.scalar(select(m.SelfEditV1).filter_by(edition_id=eid))
         assert row and row.status == ("failed" if fallback else "accepted")
@@ -127,12 +200,31 @@ async def test_five(
     assert pdf.status_code == 200
     text = " ".join(pages(pdf.content))
     assert all(section["body"] in text for section in payload["sections"])
-    assert "Private study" not in text
+    assert "Private study" not in text and "Personal synthesis" not in text
+    from tests.integration.test_e29_s09_openapi import DETAIL, check
+
+    check(detail, DETAIL, 200)
+    notes = [s for s in payload["sections"] if "basis" in s]
+    if not person:
+        assert not notes and "На чём основана интерпретация" not in text
+        return
+    assert [s["key"] for s in notes] == (["core", "action"] if fallback else ["core"])
+    (tmp_path / "person.pdf").write_bytes(pdf.content)
+    (tmp_path / "person.json").write_bytes(detail.content)
+    clean = " ".join(text.split())
+    appendix = clean.split("На чём основана интерпретация")[1].split("Карта и расчёты")[0]
+    for section in notes:
+        assert "Луна · Знак: Лев" in section["basis"] and "Один из вариантов прочтения." in section["basis"]
+        assert section["title"] in appendix and " ".join(section["basis"].split()) in appendix
 
 
-@pytest.mark.parametrize("case", ["order", "refine", "partial", "unknown", "reserved"])
+@pytest.mark.parametrize(
+    "person,case",
+    [(p, c) for p in (False, True) for c in ("order", "refine", "partial", "unknown", "reserved")]
+    + [(True, "unknown_person")],
+)
 async def test_five_admission(
-    sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str
+    sessions: Sessions, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str, person: bool
 ) -> None:
     from unittest.mock import Mock
 
@@ -142,8 +234,9 @@ async def test_five_admission(
     from tests.integration.test_e29_s14 import activate, profile
 
     monkeypatch.setenv("SELF_V3_FIVE_ENABLED", "true")
+    monkeypatch.setenv("SELF_V3_PERSON_ENABLED", str(person))
     if case == "reserved":
-        monkeypatch.setenv("SELF_V3_CALLS", "8")
+        monkeypatch.setenv("SELF_V3_CALLS", "9" if person else "8")
     monkeypatch.setattr(settings, "LLM_MODEL", "mock")
     monkeypatch.setattr(settings, "BIRTH_DATA_REFINEMENT_ENABLED", True)
     monkeypatch.setattr("celery.app.task.Task.apply_async", Mock(side_effect=AssertionError))
@@ -160,10 +253,14 @@ async def test_five_admission(
     assert resp.status_code == 202
     async with sessions() as db:
         job = (await db.scalars(select(m.SelfJobV3))).one()
-        assert job.policy["prompt"] == "self_chapter_v3_five" and job.policy["editor"] == "self_edit_v1"
+        assert (
+            job.policy["prompt"] == ("self_chapter_v3_named" if person else "self_chapter_v3_five")
+            and job.policy["editor"] == "self_edit_v1"
+        )
         eid = job.edition_id
         assert job.policy["parallel"] == 5
     monkeypatch.delenv("SELF_V3_FIVE_ENABLED")
+    monkeypatch.delenv("SELF_V3_PERSON_ENABLED")
     calls = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -181,7 +278,13 @@ async def test_five_admission(
             if case == "unknown":
                 raise httpx.ReadTimeout("synthetic")
             answer = {"version": "self_edit_v1", "changes": []}
+        elif "research" in data:
+            calls.append("person")
+            if case == "unknown_person":
+                raise httpx.ReadTimeout("synthetic")
+            answer = {"portrait": "personal"}
         elif "portrait" in data:
+            assert data["portrait"] == ("personal" if person else "private")
             calls.append("plan")
             answer = {"chapter_plan": {p: "Plan: " + p for p in data["book"]}}
         else:
@@ -195,16 +298,24 @@ async def test_five_admission(
         mock.post(URL).mock(side_effect=respond)
         for _ in range(2):
             await run_self_job(eid, Jobs(sessions), provider())
-    assert calls[:2] == ["study", "plan"]
+    if case == "unknown_person":
+        assert calls == ["study", "person"]
+        async with sessions() as db:
+            assert await db.scalar(select(m.SelfResearchV1.id))
+            assert not await db.scalar(select(m.SelfPersonV1.id))
+            assert not await db.scalar(select(m.SelfPublicationV3.id))
+        return
+    prefix = ["study", "person", "plan"] if person else ["study", "plan"]
+    assert calls[: len(prefix)] == prefix
     detail = (await client.get(f"{BASE}/{eid}")).json()
     if case in ("partial", "reserved"):
         attempts = 1 if case == "reserved" else 3
-        assert len(calls) == 6 + attempts and calls.count("part5") == attempts and "editor" not in calls
+        assert len(calls) == 6 + int(person) + attempts and calls.count("part5") == attempts and "editor" not in calls
         assert detail["progress"]["status"] == "partial" and detail["progress"]["ready_segments"] == 8
         assert [x["key"] for x in detail["report"]["missing_sections"]] == ["blindspots", "potential"]
         assert len(detail["report"]["narrative_payload"]["sections"]) == 8
         return
-    assert len(calls) == 8 and calls[-1] == "editor"
+    assert len(calls) == 8 + int(person) and calls[-1] == "editor"
     if case == "unknown":
         async with sessions() as db:
             assert await db.scalar(select(m.SelfEditV1.status)) == "unknown"

@@ -12,8 +12,10 @@ from sqlalchemy.orm import aliased
 
 from app.config import settings
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_expert as expert
+from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.access import BASIC_REPORT_TYPE
-from app.modules.astrotype_v2.report_assembler import load_self_payload_v3
+from app.modules.astrotype_v2.report_assembler import load_self_original
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.self_cutover import self_mode
 from app.modules.authorization.report_access import ReportAccessPolicy
@@ -81,13 +83,38 @@ async def _switch(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV3) -> bo
     if not pin["revision"] or pin != job.policy.get("publication"):
         return False
     try:
-        payload = await load_self_payload_v3(db, user_id=uid, profile_id=pid, edition_id=ed.id)
-        if job.policy.get("editor"):
-            from app.modules.astrotype_v2.self_edit_stage import accepted_bodies
+        if job.policy["prompt"] in expert.PROMPTS:
+            from app.modules.astrotype_v2.segment_inputs import self_packet
 
-            chosen = await accepted_bodies(db, ed, job)
-            for section in payload["sections"]:
-                section["body"] = chosen[section["key"]]
+            snap = await db.scalar(select(m.SelfSnapshotV3).filter_by(id=ed.snapshot_id, user_id=uid, profile_id=pid))
+            if not snap or ed.plan != list(expert.STAGES):
+                return False
+            packet = self_packet(snap.id, snap.facts, tuple(snap.limitations), proof_snapshot=snap.chart)
+            chapters = await db.scalars(
+                select(m.SelfChapterV3).filter_by(edition_id=ed.id, user_id=uid, profile_id=pid)
+            )
+            payload = expert.assemble(
+                snap.id, job.policy, packet, {c.chapter_key: (c.body, c.provenance) for c in chapters}
+            )
+        else:
+            source, payload = await load_self_original(db, user_id=uid, profile_id=pid, edition_id=ed.id)
+            if job.policy.get("editor"):
+                from app.modules.astrotype_v2.self_edit_stage import accepted_bodies
+
+                chosen = await accepted_bodies(db, ed, job)
+                basis = {}
+                if source.person:
+                    rows = await db.scalars(
+                        select(m.SelfChapterV3).filter_by(edition_id=ed.id, user_id=uid, profile_id=pid)
+                    )
+                    basis = five.public_basis(
+                        source.packet, {c.chapter_key: c.body for c in rows}, chosen, named=source.named
+                    )
+                for section in payload["sections"]:
+                    key = section["key"]
+                    section["body"] = chosen[key]
+                    if key in basis:
+                        section["basis"] = basis[key]
     except ValueError:
         return False
     # NO KEY UPDATE permits a concurrent first V2 insert. Recheck the fallback

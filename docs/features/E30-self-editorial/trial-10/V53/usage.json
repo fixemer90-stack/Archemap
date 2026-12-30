@@ -1,0 +1,30 @@
+{
+  "person": {
+    "prompt_tokens": 1576,
+    "completion_tokens": 2069
+  },
+  "plan": {
+    "prompt_tokens": 3120,
+    "completion_tokens": 1579
+  },
+  "part1": {
+    "prompt_tokens": 6088,
+    "completion_tokens": 921
+  },
+  "part2": {
+    "prompt_tokens": 6667,
+    "completion_tokens": 1577
+  },
+  "part3": {
+    "prompt_tokens": 7822,
+    "completion_tokens": 1601
+  },
+  "part4": {
+    "prompt_tokens": 8977,
+    "completion_tokens": 2252
+  },
+  "part5": {
+    "prompt_tokens": 10770,
+    "completion_tokens": 2259
+  }
+}

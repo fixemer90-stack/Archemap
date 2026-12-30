@@ -59,6 +59,7 @@ class DeepSeekProvider:
         schema: type[StructuredSchemaT],
         narrative_input: NarrativeInput | None = None,
         decode: Callable[[object], StructuredSchemaT] | None = None,
+        markdown: bool = False,
     ) -> StructuredSchemaT:
         request_payload = {
             "model": self.model_name,
@@ -67,6 +68,8 @@ class DeepSeekProvider:
             "thinking": {"type": "disabled"},
             "messages": messages,
         }
+        if markdown:
+            request_payload.pop("response_format")
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",

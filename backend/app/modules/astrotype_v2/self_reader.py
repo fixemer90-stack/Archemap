@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_expert as expert
 from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.outline import SelfOutline, restore_self_outline
 from app.modules.astrotype_v2.segment_inputs import self_packet
@@ -36,6 +37,8 @@ class Reading:
     def status(self, now: datetime) -> str:
         if self.published:
             return "complete"
+        if self.job.policy["prompt"] in expert.PROMPTS and self.job.stop_reason == "publication_pending":
+            return "narrative_generating"
         if self.plan and not self.missing:
             return (
                 "narrative_generating"
@@ -60,12 +63,13 @@ class Reading:
             and now < self.job.deadline
             and occupied < policy["parallel"]
         ):
-            study = latest.get("research")
-            waiting = policy["prompt"] == five.PROMPT and not (study and study.status == "succeeded")
-            for key in five.tasks(policy["prompt"], self.missing) if self.plan else ("research" if waiting else "",):
+            next_stage = five.preparation(
+                policy["prompt"], {k for k, row in latest.items() if row.status == "succeeded"}
+            )
+            for key in five.tasks(policy["prompt"], self.missing) if self.plan else (next_stage,):
                 if exhaustion(self.history, key, calls=policy["calls"], attempts=policy["attempts"]):
                     continue
-                if policy["prompt"] == five.PROMPT and _reserved(self.edition, self.job, self.history, key):
+                if policy["prompt"] in five.PROMPTS and _reserved(self.edition, self.job, self.history, key):
                     continue
                 last = latest.get(key)
                 if last is None or (last.status == "running" and last.intent_at is None):
@@ -90,6 +94,11 @@ async def read_state(db: AsyncSession, user_id: UUID, eid: UUID) -> Reading:
     if plan and list(plan.keys) != edition.plan:
         raise ValueError("invalid_plan")
     history = list(await db.scalars(select(m.SelfAttemptV3).filter_by(**scope).order_by(m.SelfAttemptV3.number)))
+    if job.policy["prompt"] in expert.PROMPTS:
+        published = await db.scalar(select(m.SelfPublicationV3.id).filter_by(**scope))
+        if edition.plan != list(expert.STAGES) or plan:
+            raise ValueError("invalid_expert_plan")
+        return Reading(edition, job, None, history, set(), published is not None)
     chapter = m.SelfChapterV3
     provenance = dict(
         snapshot=str(edition.snapshot_id),
@@ -101,7 +110,7 @@ async def read_state(db: AsyncSession, user_id: UUID, eid: UUID) -> Reading:
     for key, origin in await db.execute(select(chapter.chapter_key, chapter.provenance).filter_by(**scope)):
         if not plan or key not in five.tasks(job.policy["prompt"], plan.keys) or origin != provenance:
             raise ValueError("invalid_chapter")
-        ready.update(five.keys(key) if job.policy["prompt"] == five.PROMPT else (key,))
+        ready.update(five.keys(key) if job.policy["prompt"] in five.PROMPTS else (key,))
     publication = await db.scalar(select(m.SelfPublicationV3.id).filter_by(**scope))
     if publication and (not plan or ready != set(plan.keys)):
         raise ValueError("invalid_publication")
@@ -135,6 +144,12 @@ async def _detail(db: AsyncSession, state: Reading, progress: dict[str, Any]) ->
         "limitations": [{"body": body, "unavailable": field} for body, field in packet.limits],
     }
     narrative = None
+    if state.job.policy["prompt"] in expert.PROMPTS and state.published:
+        narrative = await db.scalar(
+            select(m.SelfPublicationV3.result).filter_by(edition_id=ed.id, profile_id=ed.profile_id, user_id=ed.user_id)
+        )
+        if not narrative or set(narrative) != {"title", "blocks", "outline"}:
+            raise ValueError("invalid_expert_publication")
     missing = []
     if state.plan and (state.published or (progress["status"] == "partial" and await _first(db, ed))):
         chapters = await db.scalars(select(m.SelfChapterV3).filter_by(edition_id=ed.id))
@@ -154,7 +169,7 @@ async def _detail(db: AsyncSession, state: Reading, progress: dict[str, Any]) ->
                 raise ValueError("missing_editorial_decision")
             chosen = decision.bodies if decision.status == "accepted" else None
             if (
-                state.job.policy["prompt"] == five.PROMPT
+                state.job.policy["prompt"] in five.PROMPTS
                 and decision.status == "failed"
                 and decision.reason == "invalid_edit"
                 and decision.intent_at
@@ -176,10 +191,15 @@ async def _detail(db: AsyncSession, state: Reading, progress: dict[str, Any]) ->
             check_self_prose(bodies[key], packet.rows)
             sections.append({**header, "body": bodies[key]})
         narrative = {"sections": sections}
-        if state.published and narrative != await db.scalar(
-            select(m.SelfPublicationV3.result).filter_by(edition_id=ed.id)
-        ):
-            raise ValueError("invalid_publication")
+        if state.published:
+            saved = await db.scalar(select(m.SelfPublicationV3.result).filter_by(edition_id=ed.id))
+            if state.job.policy["prompt"] in five.PERSON_PROMPTS and isinstance(saved, dict):
+                # Preserve published wording and labels across formatter upgrades.
+                for section, frozen in zip(sections, saved["sections"], strict=True):
+                    if isinstance(frozen.get("basis"), str):
+                        section["basis"] = frozen["basis"]
+            if narrative != saved:
+                raise ValueError("invalid_publication")
     report = dict(
         id=str(ed.id),
         version=ed.version,
@@ -211,6 +231,8 @@ async def self_response(
             and bool(await resumable_chapters(db, state.edition, state.job, state.history, state.missing)),
             error_code="chapter_unavailable" if status == "partial" else "narrative_unavailable" if stopped else None,
         )
+        if state.published and state.job.policy["prompt"] in expert.PROMPTS:
+            progress.update(ready_segments=1, total_segments=1, failed_segments=0)
         if view == "detail":
             return await _detail(db, state, progress)
         if view == "generation":

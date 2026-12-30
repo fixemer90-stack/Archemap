@@ -105,6 +105,7 @@ export function V2CalculationLayer({
       )}
       {(!fromFacts || layer.selectedAspects.length > 0) && (
         <V2KeyAspectsTable
+          fromFacts={fromFacts}
           selectedAspects={layer.selectedAspects}
           remainingAspects={layer.remainingAspects}
         />

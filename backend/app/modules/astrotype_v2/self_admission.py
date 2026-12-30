@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 
 from app.config import settings
 from app.modules.astrotype_v2 import models as m
+from app.modules.astrotype_v2 import self_expert as expert
 from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.api_runtime import self_receipt
 from app.modules.astrotype_v2.outline import accepts_self_core
@@ -27,6 +28,8 @@ class SelfLimits(BaseSettings):
     self_v3_parallel: int = 2
     self_v3_input_bytes: int = 100000
     self_v3_five_enabled: bool = False
+    self_v3_person_enabled: bool = False
+    self_v3_expert_enabled: bool = False
 
     def policy(self) -> dict[str, Any]:
         # Resolve defaults only at admission. Workers always consult the saved edition.
@@ -43,7 +46,19 @@ class SelfLimits(BaseSettings):
             input_bytes=limit,
             attempts=3,
         )
-        if enabled:
+        if self.self_v3_expert_enabled:
+            policy.update(
+                prompt=expert.RUSSIAN,
+                parallel=1,
+                attempts=1,
+                calls=min(2, self.self_v3_calls),
+                editor="proof_v2",
+                fallback="checked_original",
+                parser="self_md_v2",
+            )
+        elif enabled:
+            if self.self_v3_person_enabled:
+                policy["prompt"] = five.NAMED
             policy["editor"] = "self_edit_v1"
         return policy
 

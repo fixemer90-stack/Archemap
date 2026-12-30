@@ -1,3 +1,4 @@
+import { ExpertBlocks } from "./ExpertBlocks";
 import { QuickThemeToggle } from "@/components/layout/header";
 import Link from "next/link";
 import { Component, createRef, useEffect, useState } from "react";
@@ -62,6 +63,17 @@ export function V2ReportReader({
   pdfError,
 }: V2ReportReaderProps) {
   const [place, setPlace] = useState<Place>();
+  const readingTargets = viewModel.introduction?.length
+    ? [
+        {
+          id: "introduction",
+          title: viewModel.sections.length
+            ? "Вступление"
+            : viewModel.hero.title,
+        },
+        ...viewModel.sections,
+      ]
+    : viewModel.sections;
   const pending =
     reportStatus === "deterministic_ready" ||
     reportStatus === "narrative_generating";
@@ -121,11 +133,11 @@ export function V2ReportReader({
             </div>
           )}
 
-          {viewModel.selfCalculation && !!viewModel.sections.length && (
+          {viewModel.selfCalculation && !!readingTargets.length && (
             <Resume
               key={reportId}
               edition={reportId}
-              chapters={viewModel.sections}
+              chapters={readingTargets}
             />
           )}
           <div
@@ -183,6 +195,18 @@ export function V2ReportReader({
                         </ul>
                       </div>
                     )}
+                  {!!viewModel.introduction?.length && (
+                    <article
+                      id="self-section-introduction"
+                      data-v2-section-id="introduction"
+                      tabIndex={-1}
+                      className={`${styles.anchor} rounded-[22px] border border-border-default bg-[var(--hero-background)] p-[var(--reader-card-padding)]`}
+                    >
+                      <div className="mx-auto max-w-[70ch] space-y-4 text-base leading-relaxed text-text-secondary xl:text-lg">
+                        <ExpertBlocks blocks={viewModel.introduction} />
+                      </div>
+                    </article>
+                  )}
                   {viewModel.sections.map((section, index) => (
                     <V2NarrativeSectionCard key={section.id} section={section}>
                       {section.plain && (
@@ -244,7 +268,11 @@ export function V2ReportReader({
                     layer={viewModel.calculationLayer}
                     rows={viewModel.selfCalculation}
                     waiting={pending}
-                    first={viewModel.sections[0]?.id}
+                    first={
+                      viewModel.introduction?.length
+                        ? "introduction"
+                        : viewModel.sections[0]?.id
+                    }
                     place={place}
                   />
                 ) : (
@@ -301,8 +329,10 @@ class SelfCalculation extends Component<CalculationProps> {
         anchorRef={this.anchor}
       >
         {this.props.rows.length > 0 && (
-          <div className="rounded-[22px] border border-border-default bg-surface p-[var(--reader-card-padding)]">
-            <h3 className="text-[21px] font-semibold">Данные расчёта</h3>
+          <details className="rounded-[22px] border border-border-default bg-surface p-[var(--reader-card-padding)]">
+            <summary className="cursor-pointer text-[21px] font-semibold">
+              Данные расчёта
+            </summary>
             <dl className="mt-4 divide-y divide-border-default">
               {this.props.rows.map(({ label, detail }) => (
                 <div
@@ -318,7 +348,7 @@ class SelfCalculation extends Component<CalculationProps> {
                 </div>
               ))}
             </dl>
-          </div>
+          </details>
         )}
         {this.props.first && (
           <Button

@@ -53,11 +53,13 @@ export function ReaderHelpProvider({ children }: { children: ReactNode }) {
 
 export function ReaderHelp({
   term,
+  label = term,
   title = term,
   kind,
   children,
 }: {
   term: string;
+  label?: string;
   title?: string;
   kind: "self" | "career";
   children: ReactNode;
@@ -75,7 +77,7 @@ export function ReaderHelp({
         showHelp?.({ title, body: children, trigger: event.currentTarget })
       }
     >
-      {term}
+      {label}
     </button>
   );
 }

@@ -54,6 +54,22 @@ _SIGNS = dict(
         strict=True,
     )
 )
+_NOTE_POSITION = re.compile(
+    rf"\s+(?:(?:находится|стоит|расположена?|—)\s+)?во?\s+"
+    rf"(?:(?P<sign>{'|'.join(_SIGNS)})|(?P<house>1[0-2]|[1-9])(?:-м)?\s+доме)\b"
+)
+
+
+def note_position(text: str) -> tuple[str, str | int] | None:
+    """Only a positive placement immediately following the named object in a public note."""
+    match = _NOTE_POSITION.match(text.casefold())
+    if not match:
+        return None
+    if match["sign"]:
+        return "sign", _SIGNS[match["sign"]]
+    return "house", int(match["house"])
+
+
 _PLACEMENT = re.compile(
     rf"\b(?P<planet>{'|'.join(_PLANETS)})\s+(?:(?:находится|стоит|расположена?|—)\s+)?"
     rf"(?P<neg>не\s+)?в(?:о)?\s+(?:(?P<sign>{'|'.join(_SIGNS)})|(?P<house>1[0-2]|[1-9])(?:-м)?\s+доме)\b"

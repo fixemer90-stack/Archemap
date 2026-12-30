@@ -44,10 +44,16 @@ export function V2GlossaryText({ text }: V2GlossaryTextProps) {
   );
 }
 
-export function V2GlossaryTerm({ term }: { term: ReportGlossaryTerm }) {
+export function V2GlossaryTerm({
+  term,
+  label,
+}: {
+  term: ReportGlossaryTerm;
+  label?: string;
+}) {
   const entry = REPORT_GLOSSARY[term];
   return (
-    <ReaderHelp term={term} title={entry.title} kind="self">
+    <ReaderHelp term={term} label={label} title={entry.title} kind="self">
       <dl className="space-y-3">
         <div>
           <dt className="font-semibold text-text-primary">Что это</dt>
@@ -86,8 +92,7 @@ function splitGlossaryText(text: string): Array<string | ReportGlossaryTerm> {
     if (index > lastIndex) {
       parts.push(text.slice(lastIndex, index));
     }
-    const term = v2GlossaryTermFor(matched);
-    parts.push(term ?? matched);
+    parts.push(matched);
     lastIndex = index + matched.length;
   }
   if (lastIndex < text.length) {
@@ -101,7 +106,7 @@ function renderPart(part: string | ReportGlossaryTerm, key: string) {
   if (!term) {
     return part;
   }
-  return <V2GlossaryTerm key={key} term={term} />;
+  return <V2GlossaryTerm key={key} term={term} label={part} />;
 }
 
 function escapeRegExp(value: string): string {

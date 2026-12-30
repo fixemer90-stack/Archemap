@@ -84,6 +84,8 @@ export async function openSavedSelf(
   page: Page,
   theme: "light" | "dark",
   uncertain = false,
+  extras = false,
+  document?: Record<string, unknown>,
 ) {
   const generation_id = "00000000-0000-4000-8000-000000000015";
   const report_id = "00000000-0000-4000-8000-000000000029";
@@ -105,8 +107,27 @@ export async function openSavedSelf(
     status: progress.status,
     narrative_version: progress.narrative_version,
     missing_sections: [],
-    deterministic_payload: packet(uncertain),
-    narrative_payload: { sections },
+    deterministic_payload: (() => {
+      const saved = packet(uncertain);
+      if (extras)
+        saved.facts.push(
+          { body: "Sun", property: "longitude", value: 12.543216 },
+          {
+            participants: ["Venus", "Moon"],
+            aspect: "square",
+            orb: 0.123456,
+            applying: false,
+          },
+          {
+            category: "element",
+            group: "fire",
+            share: 0.4,
+            members: ["Sun", "Mercury", "Mars", "Jupiter"],
+          },
+        );
+      return saved;
+    })(),
+    narrative_payload: document ?? { sections },
   };
   await mockThemeMatrixApi(page);
   await setStoredTheme(page, theme);

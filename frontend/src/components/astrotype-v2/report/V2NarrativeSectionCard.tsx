@@ -1,3 +1,4 @@
+import { ExpertBlocks } from "./ExpertBlocks";
 import type { V2NarrativeSectionViewModel } from "@/lib/astrotype-v2/report-view-model";
 import styles from "@/components/report/reader-layout.module.css";
 import { V2GlossaryText } from "./V2GlossaryText";
@@ -34,7 +35,10 @@ export function V2NarrativeSectionCard({
                 {section.eyebrow}
               </div>
             )}
-            <h2 className="text-[21px] leading-tight font-semibold text-text-primary md:text-[28px]">
+            <h2
+              data-expert-block={section.headingId}
+              className="text-[21px] leading-tight font-semibold text-text-primary md:text-[28px]"
+            >
               {section.title}
             </h2>
           </div>
@@ -55,11 +59,15 @@ export function V2NarrativeSectionCard({
           <div
             className={`${styles.prose} min-w-0 space-y-4 text-base leading-[1.6] text-text-secondary xl:text-lg xl:leading-relaxed xl:[--reader-measure:none]`}
           >
-            {section.paragraphs.map((paragraph, index) => (
-              <p key={`${section.id}-${index}`}>
-                <V2GlossaryText text={paragraph} />
-              </p>
-            ))}
+            {section.expertBlocks ? (
+              <ExpertBlocks blocks={section.expertBlocks} />
+            ) : (
+              section.paragraphs.map((paragraph, index) => (
+                <p key={`${section.id}-${index}`}>
+                  <V2GlossaryText text={paragraph} />
+                </p>
+              ))
+            )}
           </div>
           {!section.plain && (
             <aside className="h-fit rounded-[16px] border border-border-default bg-surface-subtle p-4">
@@ -77,6 +85,33 @@ export function V2NarrativeSectionCard({
             </aside>
           )}
         </div>
+        {section.plain && section.basis && (
+          <details className="group min-w-0 border-t border-border-default pt-1">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-sm py-2 text-sm font-medium text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-gold [&::-webkit-details-marker]:hidden">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 16 16"
+                className="size-4 shrink-0 text-accent-gold transition-transform group-open:rotate-180 motion-reduce:transition-none"
+              >
+                <path
+                  d="m3 6 5 5 5-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              На чём основана интерпретация
+            </summary>
+            <div
+              data-self-basis=""
+              className="my-2 border-l-2 border-accent-gold/50 pl-4 text-base leading-relaxed whitespace-pre-line text-text-secondary [overflow-wrap:anywhere]"
+            >
+              <V2GlossaryText text={section.basis} />
+            </div>
+          </details>
+        )}
         {children}
       </div>
     </article>

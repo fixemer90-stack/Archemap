@@ -5,6 +5,42 @@ import { expect, test } from "./support/test";
 const layer = '[data-v2-reader-block="calculation_layer"]';
 const block = (name: string) => `[data-v2-calculation-block="${name}"]`;
 
+test("Self: no duplicate calculation rows", async ({ page }) => {
+  await openSavedSelf(page, "dark");
+  const calc = page.locator(layer);
+  await expect(calc.locator("[data-aspect-row]")).toHaveCount(9);
+  await expect(
+    calc
+      .locator("dl dd")
+      .filter({ hasText: /Знак:|Аспект:|Дом:|Ретроградность:/ }),
+  ).toHaveCount(0);
+  await expect(calc.getByText("Данные расчёта")).toHaveCount(0);
+  await calc
+    .getByRole("button", { name: /К началу портрета|Вернуться к тексту/ })
+    .click();
+  await expect(page.locator("#self-section-core")).toBeInViewport();
+});
+test("Self: unique calculation details", async ({ page }) => {
+  const unexpected = await openSavedSelf(page, "dark", false, true);
+  const calc = page.locator(layer);
+  const extra = calc.locator("details").filter({ hasText: "Данные расчёта" });
+  await expect(extra.locator("dl")).toBeHidden();
+  await extra.locator("summary").click();
+  await expect(extra.locator("dl > div")).toHaveCount(2);
+  await expect(extra).toContainText("12,543216°");
+  await expect(extra).toContainText("Солнце, Меркурий, Марс, Юпитер");
+  await expect(extra).not.toContainText(
+    /40 %|Знак:|Аспект:|Дом:|Ретроградность:/,
+  );
+  const row = calc
+    .locator("[data-aspect-row]")
+    .filter({ hasText: "Венера — Луна" });
+  await expect(row).toContainText("0,123456°");
+  await expect(row).toContainText("расходящийся");
+  await checkWidth(calc);
+  expect(unexpected).toEqual([]);
+});
+
 async function checkFills(chart: Locator, kind: string) {
   const fills = await chart
     .locator(`[data-chart-fill="${kind}"]`)

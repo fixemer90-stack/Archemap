@@ -93,11 +93,13 @@ async def run_self_job(
             return await jobs.finish(edition_id, key, token, result)
         return False
 
-    if missing == ("research",):
-        if not await execute("research"):
+    for stage in ("research", "person"):
+        if missing != (stage,):
+            continue
+        if not await execute(stage):
             return
         refreshed, missing = await jobs.prepare(edition_id)
-        if refreshed != policy or missing != ("",):
+        if refreshed != policy or not missing or missing == (stage,):
             return
     if "" in missing:
         if not await execute(""):

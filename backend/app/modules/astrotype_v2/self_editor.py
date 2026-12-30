@@ -111,7 +111,7 @@ def editor_messages(source: Manuscript) -> list[dict[str, str]]:
         for (k, b), row in zip(source.bodies, source.accepted.plan.chapters, strict=True)
     ]
     if source.accepted.five:
-        return five.messages("edit", data)
+        return five.messages("edit", data, person=source.accepted.person, named=source.accepted.named)
     prompt = portrait_format(EDITOR_V2, data["facts"]) if source.accepted.revised else EDITOR_V1
     return [
         {"role": "system", "content": prompt},

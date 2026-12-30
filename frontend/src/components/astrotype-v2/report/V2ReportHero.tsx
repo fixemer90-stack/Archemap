@@ -30,18 +30,26 @@ export function V2ReportHero({
           </div>
         </div>
         <div className="max-w-4xl space-y-5">
-          <h1 className="text-[clamp(1.75rem,6.5vw,3.75rem)] font-semibold tracking-tight">
+          <h1
+            data-expert-block={hero.expertTitleId ?? undefined}
+            className="text-[clamp(1.75rem,6.5vw,3.75rem)] font-semibold tracking-tight"
+          >
             {hero.title}
           </h1>
-          <p className="text-lg leading-8 text-text-secondary md:text-xl">
-            {hero.greeting}. Вот ваша натальная карта, собранная по вашим данным
-            рождения.
-          </p>
-          <p
-            className={`${styles.prose} text-base leading-7 text-text-secondary`}
-          >
-            {hero.intro}
-          </p>
+          {hero.expertTitleId === undefined && (
+            <>
+              {" "}
+              <p className="text-lg leading-8 text-text-secondary md:text-xl">
+                {hero.greeting}. Вот ваша натальная карта, собранная по вашим
+                данным рождения.
+              </p>
+              <p
+                className={`${styles.prose} text-base leading-7 text-text-secondary`}
+              >
+                {hero.intro}
+              </p>
+            </>
+          )}
         </div>
         {hero.birthDataItems.length > 0 && (
           <div className="rounded-3xl border border-border-default bg-surface-elevated/[0.04] p-5">

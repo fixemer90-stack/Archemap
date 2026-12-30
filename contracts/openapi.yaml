@@ -3112,6 +3112,49 @@ components:
         key: { enum: [core, impression, perception, emotions, desires, action, closeness, conflict, blindspots, potential] }
         title: { type: string }
 
+    SelfExpertDocument:
+      type: object
+      additionalProperties: false
+      required: [title, blocks, outline]
+      properties:
+        title: { type: string }
+        blocks:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, kind, text]
+            properties:
+              id: { type: integer, minimum: 1 }
+              kind: { type: string }
+              text: { type: string }
+        outline:
+          type: object
+          additionalProperties: false
+          required: [title_id, introduction, chapters]
+          properties:
+            title_id: { type: [integer, 'null'], minimum: 1 }
+            introduction: { type: array, items: { type: integer, minimum: 1 } }
+            chapters:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [heading_id, body, subsections]
+                properties:
+                  heading_id: { type: integer, minimum: 1 }
+                  body: { type: array, items: { type: integer, minimum: 1 } }
+                  subsections:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [heading_id, body]
+                      properties:
+                        heading_id: { type: integer, minimum: 1 }
+                        body: { type: array, items: { type: integer, minimum: 1 } }
+
     SelfV3Detail:
       type: object
       additionalProperties: false
@@ -3155,21 +3198,25 @@ components:
                 $ref: '#/components/schemas/SelfV3Heading'
                 unevaluatedProperties: false
             narrative_payload:
-              description: Only a published edition or a partial first report exposes accepted chapters.
-              type: [object, 'null']
-              additionalProperties: false
-              required: [sections]
-              properties:
-                sections:
-                  type: array
-                  minItems: 1
-                  items:
-                    $ref: '#/components/schemas/SelfV3Heading'
-                    type: object
-                    unevaluatedProperties: false
-                    required: [body]
-                    properties:
-                      body: { type: string }
+              description: Complete expert document or historical sections. Only historical sections can be partial.
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/SelfExpertDocument'
+                - type: object
+                  additionalProperties: false
+                  required: [sections]
+                  properties:
+                    sections:
+                      type: array
+                      minItems: 1
+                      items:
+                        $ref: '#/components/schemas/SelfV3Heading'
+                        type: object
+                        unevaluatedProperties: false
+                        required: [body]
+                        properties:
+                          body: { type: string }
+                          basis: { type: string, minLength: 1, description: Frozen public note for this section }
           oneOf:
             - required: [status, narrative_payload]
               properties:
@@ -3179,7 +3226,7 @@ components:
             - required: [status, narrative_payload]
               properties:
                 status: { const: partial }
-                narrative_payload: { type: object }
+                narrative_payload: { type: object, required: [sections] }
                 missing_sections: { minItems: 1 }
             - required: [status, narrative_payload]
               properties:

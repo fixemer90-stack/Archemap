@@ -1,0 +1,32 @@
+{
+  "L74-A-study": {
+    "prompt_tokens": 2380,
+    "completion_tokens": 2552,
+    "seconds": 8.364638128085062
+  },
+  "L74-A-book": {
+    "prompt_tokens": 5293,
+    "completion_tokens": 6700,
+    "seconds": 18.0071711440105
+  },
+  "L74-B-book": {
+    "prompt_tokens": 2745,
+    "completion_tokens": 2398,
+    "seconds": 8.027987753972411
+  },
+  "V53-A-study": {
+    "prompt_tokens": 1510,
+    "completion_tokens": 1268,
+    "seconds": 4.464918563957326
+  },
+  "V53-A-book": {
+    "prompt_tokens": 3139,
+    "completion_tokens": 2402,
+    "seconds": 7.4999972159275785
+  },
+  "V53-B-book": {
+    "prompt_tokens": 1875,
+    "completion_tokens": 2736,
+    "seconds": 9.669350347016007
+  }
+}

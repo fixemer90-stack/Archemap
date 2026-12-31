@@ -1,0 +1,9 @@
+{
+  "model": "deepseek-v4-flash",
+  "calls": 6,
+  "retries": 0,
+  "usd": 1,
+  "cards": ["L74", "V53"],
+  "A": "study then book",
+  "B": "book"
+}

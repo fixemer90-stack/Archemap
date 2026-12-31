@@ -1,0 +1,26 @@
+{
+  "plan": {
+    "prompt_tokens": 3106,
+    "completion_tokens": 1777
+  },
+  "part1": {
+    "prompt_tokens": 6288,
+    "completion_tokens": 1325
+  },
+  "part2": {
+    "prompt_tokens": 7215,
+    "completion_tokens": 1564
+  },
+  "part3": {
+    "prompt_tokens": 8326,
+    "completion_tokens": 1540
+  },
+  "part4": {
+    "prompt_tokens": 9418,
+    "completion_tokens": 1688
+  },
+  "part5": {
+    "prompt_tokens": 10798,
+    "completion_tokens": 1880
+  }
+}

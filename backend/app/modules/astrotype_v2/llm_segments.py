@@ -10,6 +10,7 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
+from app.modules.astrotype_v2 import self_expert as expert
 from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.outline import SelfIdea, SelfOutline, plan_self
 from app.modules.astrotype_v2.segment_inputs import SelfPacket, self_chapter
@@ -73,11 +74,13 @@ class AcceptedSelf:
     plan: SelfOutline
     revised: bool = False
     five: bool = False
+    person: bool = False
+    named: bool = False
 
 
 def accept_self(packet: SelfPacket, raw: object, *, prompt: str = "self_chapter_v3_output") -> AcceptedSelf:
-    if prompt == five.PROMPT:
-        return five.accept(packet, raw)
+    if prompt in five.PROMPTS:
+        return five.accept(packet, raw, person=prompt in five.PERSON_PROMPTS, named=prompt == five.NAMED)
     if prompt in PORTRAIT_PROMPTS:
         from app.modules.astrotype_v2.self_portrait import accept_portrait
 
@@ -132,7 +135,7 @@ class SelfChapter(_SelfResponse):
     body: str = Field(min_length=1)
 
 
-SelfResult = AcceptedSelf | SelfChapter | five.Research
+SelfResult = AcceptedSelf | SelfChapter | five.Research | expert.Result
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,26 +159,47 @@ class SelfRequest:
         "self_chapter_v3_portrait",
         "self_chapter_v3_portrait2",
         "self_chapter_v3_five",
+        "self_chapter_v3_person",
+        "self_chapter_v3_named",
+        "self_expert_v1",
+        "self_expert_ru_v1",
+        "self_expert_repair_v1",
     ] = "self_chapter_v3_output"
 
     repair: ChapterRepair | None = None
     research: str | None = None
+    original_digest: str | None = None
+    proof_answers: tuple[str, ...] = ()
 
     @property
     def input_bytes(self) -> int:
         return _input_bytes(self.messages())
 
     def messages(self) -> list[dict[str, str]]:
-        if self.chapter_prompt == five.PROMPT:
+        if self.chapter_prompt in expert.PROMPTS:
+            if (
+                not isinstance(self.source, SelfPacket)
+                or self.key
+                not in (("expert", *expert.PROOF_KEYS) if self.chapter_prompt == expert.REPAIR else expert.STAGES)
+                or (self.key != "expert") != (self.research is not None)
+            ):
+                raise ValueError("invalid_expert_request")
+            return expert.messages(self.source, self.research, prompt=self.chapter_prompt, answers=self.proof_answers)
+        if self.chapter_prompt in five.PROMPTS:
+            person = self.chapter_prompt in five.PERSON_PROMPTS
+            named = self.chapter_prompt == five.NAMED
             if isinstance(self.source, SelfPacket):
                 data = five.context(self.source)
                 if self.key == "research" and self.research is None:
                     return five.messages("synthesis", data)
+                if person and self.key == "person" and self.research:
+                    data["research"] = self.research
+                    return five.messages("person", data, person=True)
                 if self.key is None and self.research:
                     data["portrait"] = self.research
-                    return five.messages("plan", data)
-            elif self.key in five.PARTS and self.key:
-                return five.messages(self.key, five.study_context(self.source))
+                    return five.messages("plan", data, person=person, named=named)
+            elif self.source.person == person and self.source.named == named and self.key in five.PARTS and self.key:
+                return five.messages(self.key, five.study_context(self.source), person=person, named=named)
             raise ValueError("invalid_five_stage")
         revised = self.chapter_prompt == "self_chapter_v3_portrait2"
         if isinstance(self.source, SelfPacket) and self.key is None:
@@ -269,9 +293,26 @@ async def send_self(
         failure = CapacityFailure(size, limit_bytes)
         record(failure)
         raise ValueError(failure.reason)
-    if request.chapter_prompt == five.PROMPT:
+    if request.chapter_prompt in expert.PROMPTS:
+        packet = request.source
+        if not isinstance(packet, SelfPacket):
+            raise ValueError("invalid_expert_request")
+        return await provider.send_messages(
+            messages=messages,
+            schema=expert.Result,
+            markdown=request.key == "expert",
+            decode=lambda r: expert.decode(
+                r,
+                packet,
+                request.research,
+                request.original_digest,
+                prompt=request.chapter_prompt,
+                answers=request.proof_answers,
+            ),
+        )
+    if request.chapter_prompt in five.PROMPTS:
         if isinstance(request.source, SelfPacket):
-            if request.key == "research":
+            if request.key in ("research", "person"):
                 research = await provider.send_messages(
                     messages=messages, schema=five.Research, decode=lambda r: five.decode(r, five.Research)
                 )
@@ -280,10 +321,16 @@ async def send_self(
             plan = await provider.send_messages(
                 messages=messages, schema=five.Plan, decode=lambda r: five.decode(r, five.Plan)
             )
-            return five.accept(request.source, {"portrait": request.research, **plan.model_dump()})
+            return five.accept(
+                request.source,
+                {"portrait": request.research, **plan.model_dump()},
+                person=request.chapter_prompt in five.PERSON_PROMPTS,
+                named=request.chapter_prompt == five.NAMED,
+            )
         part = request.key or ""
+        pair_schema = five.pair_schema(request.chapter_prompt)
         pair = await provider.send_messages(
-            messages=messages, schema=five.Pair, decode=lambda r: five.decode(r, five.Pair)
+            messages=messages, schema=pair_schema, decode=lambda r: five.decode(r, pair_schema)
         )
         pair.checked(part, request.source.packet)
         return SelfChapter(version="self_chapter_v3", key=part, body=pair.model_dump_json())

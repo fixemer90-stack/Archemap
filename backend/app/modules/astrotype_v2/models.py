@@ -656,3 +656,27 @@ class SelfResearchV1(_SelfChild, BaseModel):
     chapter_key: Mapped[str] = mapped_column(String(80))
     scope: Mapped[str] = mapped_column(String(16))
     portrait: Mapped[str] = mapped_column(Text)
+
+
+class SelfPersonV1(_SelfChild, BaseModel):
+    """Private personality synthesis between chart research and planning."""
+
+    __tablename__ = "self_v3_person"
+    __table_args__ = (
+        UniqueConstraint("edition_id"),
+        ForeignKeyConstraint(
+            ["attempt_id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "attempt_status"],
+            [
+                f"self_v3_attempts.{k}"
+                for k in ("id", "edition_id", "profile_id", "user_id", "stage", "chapter_key", "status")
+            ],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("stage='chapter' AND attempt_status='succeeded' AND chapter_key='person'"),
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    stage: Mapped[str] = mapped_column(String(32))
+    attempt_status: Mapped[str] = mapped_column(String(32), default="succeeded")
+    chapter_key: Mapped[str] = mapped_column(String(80))
+    scope: Mapped[str] = mapped_column(String(16))
+    portrait: Mapped[str] = mapped_column(Text)

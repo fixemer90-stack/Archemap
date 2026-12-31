@@ -180,7 +180,7 @@ async def accepted_bodies(db: AsyncSession, ed: m.SelfEditionV3, job: m.SelfJobV
         raise ValueError("missing_editorial_decision")
     source = await load_manuscript(db, **scope)
     if (
-        job.policy["prompt"] == five.PROMPT
+        job.policy["prompt"] in five.PROMPTS
         and source.accepted.five
         and row.status == "failed"
         and row.reason == "invalid_edit"

@@ -312,7 +312,7 @@ async def test_revision_integrity(client: httpx.AsyncClient, sessions: Sessions,
     assert url.database.startswith("jobs_") and url.query["host"] == jobs_template["PGHOST"]
     env = {**jobs_template, "DATABASE_URL": str(url), "PGDATABASE": url.database}
     assert "generation_id" in migrate(env, "e29s140001", down=True, fail=True)
-    assert command(env, "psql", "-XAtc", "SELECT version_num FROM alembic_version").strip() == "e30s010002"
+    assert command(env, "psql", "-XAtc", "SELECT version_num FROM alembic_version").strip() == "e30s010003"
     assert (await client.get(path + "/" + receipt.json()["revision_id"])).json()["generation_id"] == receipt.json()[
         "generation_id"
     ]

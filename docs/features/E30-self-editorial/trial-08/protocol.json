@@ -1,0 +1,9 @@
+{
+  "model": "deepseek-v4-flash",
+  "calls": 10,
+  "retries": 0,
+  "usd": 1,
+  "baseline": "trial-07",
+  "revision": "8e7a683875d35f2d4cc942bb5a94059ac2651911",
+  "cards": ["L74", "V53"]
+}

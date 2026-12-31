@@ -1,0 +1,38 @@
+{
+  "research": {
+    "prompt_tokens": 1788,
+    "completion_tokens": 7961
+  },
+  "person": {
+    "prompt_tokens": 9765,
+    "completion_tokens": 2055
+  },
+  "plan": {
+    "prompt_tokens": 3155,
+    "completion_tokens": 1188
+  },
+  "part1": {
+    "prompt_tokens": 5683,
+    "completion_tokens": 1146
+  },
+  "part2": {
+    "prompt_tokens": 5685,
+    "completion_tokens": 1412
+  },
+  "part3": {
+    "prompt_tokens": 5687,
+    "completion_tokens": 1796
+  },
+  "part4": {
+    "prompt_tokens": 5692,
+    "completion_tokens": 1448
+  },
+  "part5": {
+    "prompt_tokens": 5798,
+    "completion_tokens": 2151
+  },
+  "edit": {
+    "prompt_tokens": 11258,
+    "completion_tokens": 1304
+  }
+}

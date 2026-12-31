@@ -1,0 +1,22 @@
+{
+  "part1": {
+    "prompt_tokens": 7867,
+    "completion_tokens": 1344
+  },
+  "part2": {
+    "prompt_tokens": 8787,
+    "completion_tokens": 1634
+  },
+  "part3": {
+    "prompt_tokens": 9942,
+    "completion_tokens": 1485
+  },
+  "part4": {
+    "prompt_tokens": 10907,
+    "completion_tokens": 2144
+  },
+  "part5": {
+    "prompt_tokens": 12812,
+    "completion_tokens": 3448
+  }
+}

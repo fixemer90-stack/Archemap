@@ -68,6 +68,58 @@ const current = {
     error_code: null,
   },
 };
+test("E30: основание у выбранного наблюдения", async ({ page }) => {
+  await mockThemeMatrixApi(page);
+  const basis =
+    "«Пример из повседневной жизни.»\nЛуна · Знак: Лев\nЛуна · Дом: недостаточно данных для точного расчёта\nВ этом прочтении знак не определяет характер.";
+  const saved = sections.map((s, i) => ({
+    ...s,
+    basis: i === 0 ? basis : i === 1 ? " " : undefined,
+  }));
+  await page.route(
+    `**/api/v1/astrotype-v2/reports/${legacy.report.id}`,
+    (route) =>
+      route.fulfill({
+        json: {
+          ...current,
+          report: { ...current.report, narrative_payload: { sections: saved } },
+        },
+      }),
+  );
+  await page.goto("/report/v2/profile-1");
+  const toggle = page.getByText("На чём основана интерпретация", {
+    exact: true,
+  });
+  await expect(toggle).toHaveCount(1);
+  const section = page.locator('[data-v2-section-id="core"]');
+  const content = section.locator("[data-self-basis]");
+  await expect(content).toBeHidden();
+  const calls: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/api/") && req.method() !== "GET")
+      calls.push(req.method());
+  });
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(content).toBeVisible();
+  expect(await content.textContent()).toBe(basis);
+  await expect(section.locator("p").first()).toHaveText(sections[0].body);
+  for (const width of [page.viewportSize()!.width, 820, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await content.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  await toggle.click();
+  await expect(content).toBeHidden();
+  expect(calls).toEqual([]);
+});
+
 for (const [name, response, titles] of [
   ["V2", legacy, legacyOrder.map((_, i) => `Глава ${i + 1}`)],
   ["V3", current, sections.map((s) => s.title)],
@@ -318,8 +370,13 @@ async function checkCalculationHelp(
   await expect(calc).toContainText("Овен");
   await expect(calc).toContainText("Рак");
   await expect(calc).toContainText("12,5°");
-  await expect(calc).toContainText("Дом: 4");
-  await expect(calc).toContainText("Ретроградность: нет");
+  const sun = calc
+    .locator('[data-v2-calculation-block="planet_positions"] tbody tr')
+    .filter({ hasText: "Солнце" })
+    .first()
+    .locator("td");
+  await expect(sun.nth(2)).toHaveText("4");
+  await expect(sun.nth(4)).toHaveText("нет");
   await expect(calc).toContainText("Огонь");
   await expect(calc).toContainText("30 %");
   await expect(calc).toContainText("Дом: недостаточно данных");
@@ -802,7 +859,13 @@ test("e29_10_07: long Russian words, calculation rows, help and the historical t
       await capture(chapter, "chapter");
       const calculation = page.locator("#self-calculation");
       await expect(calculation).toContainText("Стрелец");
-      await expect(calculation).toContainText("Дом: 11");
+      await expect(
+        calculation
+          .locator(
+            '[data-v2-calculation-block="planet_positions"] tbody td:nth-child(3)',
+          )
+          .first(),
+      ).toHaveText("11");
       await capture(calculation, "rows");
       await calculation
         .getByRole("button", { name: "Пояснить термин: Ретроградность" })

@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 from app.modules.astrotype_v2.segment_validation import public_legacy_prose
+from app.modules.astrotype_v2.self_calculation_labels import calculation_rows
 
 
 def _text(value: object, fallback: str = "") -> str:
@@ -105,106 +107,78 @@ def generate_v2_report_pdf(*, report_payload: dict[str, Any], profile_name: str 
     return bytes(pdf)
 
 
-_NAMES = {
-    "Sun": "Солнце",
-    "Moon": "Луна",
-    "Mercury": "Меркурий",
-    "Venus": "Венера",
-    "Mars": "Марс",
-    "Jupiter": "Юпитер",
-    "Saturn": "Сатурн",
-    "Uranus": "Уран",
-    "Neptune": "Нептун",
-    "Pluto": "Плутон",
-    "North Node": "Северный узел",
-    "Lilith": "Лилит",
-    "Chiron": "Хирон",
-    "MC": "Середина неба",
-    "Ascendant": "Асцендент",
-    "Aries": "Овен",
-    "Taurus": "Телец",
-    "Gemini": "Близнецы",
-    "Cancer": "Рак",
-    "Leo": "Лев",
-    "Virgo": "Дева",
-    "Libra": "Весы",
-    "Scorpio": "Скорпион",
-    "Sagittarius": "Стрелец",
-    "Capricorn": "Козерог",
-    "Aquarius": "Водолей",
-    "Pisces": "Рыбы",
-    "sign": "Знак",
-    "house": "Дом",
-    "sign_degree": "Градус знака",
-    "longitude": "Долгота",
-    "retrograde": "Ретроградность",
-    "conjunction": "соединение",
-    "opposition": "оппозиция",
-    "trine": "тригон",
-    "square": "квадрат",
-    "sextile": "секстиль",
-    "quincunx": "квинконс",
-    "element": "Стихия",
-    "modality": "Модальность",
-    "water": "Вода",
-    "fire": "Огонь",
-    "air": "Воздух",
-    "earth": "Земля",
-    "cardinal": "Кардинальная",
-    "fixed": "Фиксированная",
-    "mutable": "Мутабельная",
-}
+_INLINE = re.compile(r"`[^`\r\n]*`|(?<![\\*])(\*\*?)(?![\s*])([^*`\r\n]+?)(?<!\s)\1(?!\*)")
 
 
-def _decimal(value: float) -> str:
-    return f"{value:.6f}".rstrip("0").rstrip(".").replace(".", ",")
+def _expert_inline(text: str, *, heading: bool = False) -> str:
+    def render(match: re.Match[str]) -> str:
+        if not match[1]:
+            return match[0]
+        if heading:
+            return str(match[2])
+        tag = "strong" if match[1] == "**" else "em"
+        return f"<{tag}>{match[2]}</{tag}>"
+
+    return _INLINE.sub(render, html.escape(text))
 
 
-def _calculation_rows(snapshot: dict[str, Any]) -> list[str]:
-    rows = []
-    for fact in snapshot["facts"]:
-        if "property" in fact:
-            prop, value = fact["property"], fact["value"]
-            if prop == "sign":
-                label = _NAMES[value]
-            elif prop == "retrograde":
-                label = "да" if value else "нет"
-            elif prop == "house":
-                label = str(value)
-            else:
-                label = _decimal(value) + "°"
-            rows.append(f"{_NAMES[fact['body']]} · {_NAMES[prop]}: {label}")
-        elif "participants" in fact:
-            pair = " и ".join(_NAMES[name] for name in fact["participants"])
-            details = [_NAMES[fact["aspect"]]]
-            if fact["orb"] is not None:
-                details.append(f"орб {_decimal(fact['orb'])}°")
-            if fact["applying"] is not None:
-                details.append("сходящийся" if fact["applying"] else "расходящийся")
-            rows.append(f"{pair} · {', '.join(details)}")
-        elif "share" in fact:
-            group = fact["group"] if fact["category"] == "house" else _NAMES[fact["group"]]
-            members = ", ".join(_NAMES[name] for name in fact["members"])
-            rows.append(f"{_NAMES[fact['category']]} · {group}: {_decimal(100 * fact['share'])} % ({members})")
-    for limit in snapshot["limitations"]:
-        rows.append(
-            f"{_NAMES[limit['body']]} · {_NAMES[limit['unavailable']]}: недостаточно данных для точного расчёта"
+def _expert_chapters(payload: dict[str, Any]) -> str:
+    # The saved outline, not the Markdown kind or heading text, determines each role.
+    text = {
+        block["id"]: (
+            "<hr>"
+            if block["kind"] == "hr"
+            else html.escape(block["text"])
+            if block["kind"] == "code"
+            else _expert_inline(block["text"], heading=block["kind"] in {"h1", "h2", "h3"})
         )
-    return rows
+        for block in payload["blocks"]
+    }
+    outline = payload["outline"]
+
+    def paragraphs(ids: list[int]) -> str:
+        return "".join(text[key] if text[key] == "<hr>" else f"<p>{text[key]}</p>" for key in ids)
+
+    parts = [paragraphs(outline["introduction"])]
+    for chapter in outline["chapters"]:
+        parts.append(f"<section><h2>{text[chapter['heading_id']]}</h2>")
+        parts.append(paragraphs(chapter["body"]))
+        for sub in chapter["subsections"]:
+            parts.append(f"<h3>{text[sub['heading_id']]}</h3>")
+            parts.append(paragraphs(sub["body"]))
+        parts.append("</section>")
+    return "".join(parts)
+
+
+def _legacy_chapters(sections: list[dict[str, Any]]) -> str:
+    chapters = []
+    for section in sections:
+        paragraphs = "".join(f"<p>{html.escape(p)}</p>" for p in section["body"].split("\n\n") if p.strip())
+        chapters.append(f"<section><h2>{html.escape(section['title'])}</h2>{paragraphs}</section>")
+    notes = "".join(
+        f"<section><h3>{html.escape(s['title'])}</h3><p>{html.escape(s['basis'])}</p></section>"
+        for s in sections
+        if s.get("basis")
+    )
+    references = f"<aside><h2>На чём основана интерпретация</h2>{notes}</aside>" if notes else ""
+    return "".join(chapters) + references
 
 
 def generate_self_pdf(edition: dict[str, Any]) -> bytes:
     """The reader already checked this publication against its frozen plan and chapter rows."""
     from weasyprint import HTML
 
-    chapters = []
-    for section in edition["narrative_payload"]["sections"]:
-        paragraphs = "".join(f"<p>{html.escape(p)}</p>" for p in section["body"].split("\n\n") if p.strip())
-        chapters.append(f"<section><h2>{html.escape(section['title'])}</h2>{paragraphs}</section>")
-    rows = _calculation_rows(edition["deterministic_payload"])
+    payload = edition["narrative_payload"]
+    if "outline" in payload:
+        title = _expert_inline(payload["title"], heading=True)
+        content = _expert_chapters(payload)
+    else:
+        title = "Натальный портрет"
+        content = _legacy_chapters(payload["sections"])
+    rows = calculation_rows(edition["deterministic_payload"])
     appendix = "".join(f"<li>{html.escape(row)}</li>" for row in rows)
     document = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
-    <title>Натальный портрет</title><style>
+    <title>{title}</title><style>
     @page {{ size: A4; margin: 20mm 21mm 23mm;
       @bottom-right {{ content: 'Астротип · ' counter(page); font: 9pt 'DejaVu Sans'; color: #53617b; }}
     }}
@@ -214,9 +188,10 @@ def generate_self_pdf(edition: dict[str, Any]) -> bytes:
     h2 {{ font-size: 16pt; margin: 8mm 0 3mm; color: #293d5c; }}
     p {{ margin: 0 0 3mm; orphans: 3; widows: 3; white-space: pre-line; }}
     aside {{ break-before: page; }}
+    h3 {{ break-after: avoid; margin: 6mm 0 2mm; color: #293d5c; }}
     ul {{ padding: 0; list-style: none; }}
     li {{ break-inside: avoid; padding: 2mm 0; border-bottom: .5pt solid #ddd7cc; }}
-    </style></head><body><h1>Натальный портрет</h1>{"".join(chapters)}
+    </style></head><body><h1>{title}</h1>{content}
     <aside><h2>Карта и расчёты</h2><ul>{appendix}</ul>
     <h2>Как читать обозначения</h2>
     <p>Знак указывает участок зодиака, а дом — область жизни в трактовке карты.

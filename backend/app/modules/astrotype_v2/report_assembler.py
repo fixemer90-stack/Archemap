@@ -20,6 +20,7 @@ from app.modules.astrotype_v2.llm_segments import AcceptedSelf
 from app.modules.astrotype_v2.repository import AstrotypeV2Repository
 from app.modules.astrotype_v2.schemas import NatalReportSectionV2, NatalReportV2, ReportSegmentOutputV2
 from app.modules.astrotype_v2.segment_errors import public_error_code
+from app.modules.astrotype_v2.segment_inputs import SelfPacket
 from app.modules.astrotype_v2.segment_validation import SelfRefusalError, check_self_prose
 
 REPORT_CONTRACT_VERSION = "natal_report_v2"
@@ -513,7 +514,11 @@ def validate_self_chapters(
 
 
 def check_manuscript(accepted: AcceptedSelf, bodies: dict[str, str]) -> None:
-    if bodies.keys() != set(accepted.plan.keys):
+    check_self_bodies(accepted.packet, accepted.plan.keys, bodies)
+
+
+def check_self_bodies(packet: SelfPacket, keys: Sequence[str], bodies: dict[str, str]) -> None:
+    if bodies.keys() != set(keys):
         raise ValueError("self_chapter_set")
     if len(set(bodies.values())) != len(bodies):
         raise ValueError("self_duplicate_body")
@@ -523,7 +528,7 @@ def check_manuscript(accepted: AcceptedSelf, bodies: dict[str, str]) -> None:
             raise ValueError("self_chapter_empty")
         signs: set[tuple[str, str]] = set()
         try:
-            check_self_prose(body, accepted.packet.rows, asserted_signs=signs)
+            check_self_prose(body, packet.rows, asserted_signs=signs)
         except SelfRefusalError as error:
             raise ValueError("self_fact_conflict" if error.stage == "fact" else "self_chapter_invalid") from None
         # A single unsupported placement stays nonblocking. Only compare explicit

@@ -1,3 +1,4 @@
+import { expertDocument, type ExpertBlock } from "./expert-document";
 import { availableFacts, selfLayer } from "./self-calculation";
 import type { AstrotypeV2FullReportResponse } from "@/lib/api/astrotype-v2";
 import { aspectTypeRu, aspectDirectionRu } from "@/lib/astrology/labels";
@@ -17,6 +18,7 @@ export type V2ReportLayoutBlock = "hero" | "narrative" | "calculation_layer";
 export interface V2ReportHeroViewModel {
   eyebrow: string;
   title: string;
+  expertTitleId?: number | null;
   greeting: string;
   intro: string;
   birthDataItems: Array<{ label: string; value: string }>;
@@ -26,7 +28,10 @@ export interface V2ReportHeroViewModel {
 }
 
 export interface V2NarrativeSectionViewModel {
+  expertBlocks?: ExpertBlock[];
+  headingId?: number;
   plain?: boolean;
+  basis?: string;
   id: string;
   title: string;
   eyebrow: string;
@@ -134,6 +139,7 @@ export interface V2ReportReaderViewModel {
   hero: V2ReportHeroViewModel;
   sections: V2NarrativeSectionViewModel[];
   calculationLayer: V2CalculationLayerViewModel;
+  introduction?: ExpertBlock[];
   missingTitles?: string[];
   selfCalculation?: { label: string; detail: string }[];
   progress: AstrotypeV2FullReportResponse["progress"];
@@ -151,11 +157,36 @@ export function buildV2ReportReaderViewModel(
     "narrative_version" in report ? report.narrative_version : undefined;
   const hero = toHeroViewModel(asRecord(readerView.hero), payload.profile);
   let sections: V2NarrativeSectionViewModel[] = [];
-  if (format === "self_v3") {
-    sections = recordArray(narrative.sections).map(({ key, title, body }) => ({
-      ...toNarrativeSection({ section_id: key, title, body }),
+  const expert =
+    format === "self_v3" &&
+    report.status === "complete" &&
+    "blocks" in narrative
+      ? expertDocument(narrative)
+      : null;
+  if (expert) {
+    hero.title = expert.title;
+    hero.expertTitleId = expert.titleId;
+    sections = expert.chapters.map(({ heading, body }) => ({
+      ...toNarrativeSection({
+        section_id: `block-${heading.id}`,
+        title: heading.text,
+      }),
       plain: true,
+      headingId: heading.id,
+      expertBlocks: body,
+      paragraphCount: body.filter((b) => !("subheading" in b)).length,
     }));
+  } else if (format === "self_v3" && "blocks" in narrative) {
+    hero.intro =
+      "Не удалось открыть текст портрета. Обновите страницу или попробуйте позже.";
+  } else if (format === "self_v3") {
+    sections = recordArray(narrative.sections).map(
+      ({ key, title, body, basis }) => ({
+        ...toNarrativeSection({ section_id: key, title, body }),
+        plain: true,
+        basis: optionalString(basis)?.trim(),
+      }),
+    );
   } else if (
     format === undefined &&
     payload.contract_version === "astrotype_v2_report_api_v1"
@@ -170,9 +201,9 @@ export function buildV2ReportReaderViewModel(
     format === "self_v3"
       ? availableFacts(recordArray(saved.facts), recordArray(saved.limitations))
       : undefined;
-  const calculationLayer = facts
-    ? selfLayer(facts)
-    : asRecord(payload.infographic?.calculation_layer);
+  const self = facts ? selfLayer(facts) : undefined;
+  const calculationLayer =
+    self ?? asRecord(payload.infographic?.calculation_layer);
 
   return {
     reportId: report.id,
@@ -180,6 +211,7 @@ export function buildV2ReportReaderViewModel(
     version: report.version,
     layoutOrder: toLayoutOrder(readerView.layout_order),
     hero,
+    introduction: expert?.introduction,
     sections,
     calculationLayer: toCalculationLayer(calculationLayer),
     missingTitles:
@@ -188,8 +220,9 @@ export function buildV2ReportReaderViewModel(
             stringValue(item.title),
           )
         : undefined,
-    selfCalculation:
-      format === "self_v3" ? selfCalculation({ ...saved, facts }) : undefined,
+    selfCalculation: self
+      ? selfCalculation({ ...saved, facts: self.additionalFacts })
+      : undefined,
     progress: payload.progress,
   };
 }
@@ -320,7 +353,7 @@ function selfCalculation(payload: Record<string, unknown>) {
   for (const fact of recordArray(payload.facts)) {
     const property = stringValue(fact.property);
     if (propertyLabels[property]) {
-      const body = localizedAstroLabel(stringValue(fact.body));
+      const body = stringValue(fact.body);
       const value = fact.value;
       const display =
         typeof value === "boolean"
@@ -353,7 +386,12 @@ function selfCalculation(payload: Record<string, unknown>) {
             : "Дом";
       rows.push({
         label: `${category}: ${localizedAstroLabel(stringValue(fact.group))}`,
-        detail: `${number(fact.share * 100)} % · ${stringArray(fact.members).map(localizedAstroLabel).join(", ")}`,
+        detail: [
+          fact.membersOnly ? "" : `${number(fact.share * 100)} %`,
+          stringArray(fact.members).map(localizedAstroLabel).join(", "),
+        ]
+          .filter(Boolean)
+          .join(" · "),
       });
     }
   }
@@ -368,7 +406,7 @@ function selfCalculation(payload: Record<string, unknown>) {
   return [
     ...orderPlanetPositions(
       Array.from(positions, ([label, fields]) => ({
-        label,
+        label: localizedAstroLabel(label),
         detail: fields.join(" · "),
       })),
       (row) => row.label,

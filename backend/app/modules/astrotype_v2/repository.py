@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.models import BaseModel
 from app.modules.astrotype_v2 import models
+from app.modules.astrotype_v2 import self_expert as expert
 from app.modules.astrotype_v2 import self_five as five
 from app.modules.astrotype_v2.llm_segments import AcceptedSelf, accept_self
 from app.modules.astrotype_v2.outline import SELF_V3, restore_self_outline
@@ -414,10 +415,23 @@ class AstrotypeV2Repository:
         """Reserve one owner allowance and enqueue atomically in the caller's transaction."""
         numbers = {"seconds", "calls", "parallel", "lease", "input_bytes", "attempts"}
         labels = {"prompt", "model"}
-        if policy.get("prompt") == five.PROMPT and "editor" not in policy:
+        if policy.get("prompt") in five.PROMPTS and "editor" not in policy:
             raise ValueError("invalid_policy")
-        if "editor" in policy:
-            if policy["editor"] != "self_edit_v1" or policy.get("prompt") not in (*PORTRAIT_PROMPTS, five.PROMPT):
+        if policy.get("prompt") in expert.PROMPTS:
+            budget = policy.get("calls")
+            if type(budget) is not int or budget not in ((2, 3, 4) if policy["prompt"] == expert.REPAIR else (2,)):
+                raise ValueError("invalid_policy")
+            if (
+                policy.get("editor"),
+                policy.get("fallback"),
+                policy.get("parser"),
+                policy.get("parallel"),
+                policy.get("attempts"),
+            ) != ("proof_v2", "checked_original", "self_md_v2", 1, 1):
+                raise ValueError("invalid_policy")
+            labels.update(("editor", "fallback", "parser"))
+        elif "editor" in policy:
+            if policy["editor"] != "self_edit_v1" or policy.get("prompt") not in (*PORTRAIT_PROMPTS, *five.PROMPTS):
                 raise ValueError("invalid_policy")
             labels.add("editor")
         policy = dict(policy)
@@ -442,7 +456,7 @@ class AstrotypeV2Repository:
         existing = await self.session.scalar(
             select(debit.edition_id).where(debit.user_id == user_id, debit.request_id == request_id)
         )
-        plan = [topic.key for topic in SELF_V3]
+        plan = list(expert.STAGES) if policy["prompt"] in expert.PROMPTS else [topic.key for topic in SELF_V3]
         if existing is not None:
             saved = await self.session.scalar(
                 select(job.policy)

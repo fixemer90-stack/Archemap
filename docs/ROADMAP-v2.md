@@ -82,7 +82,7 @@ v2 foundation is not:
 | E27    | Нейротаро                        | Deployed; acceptance open              | Complete production smoke, editorial and release verification; account erasure deferred.                          | [Feature](features/E27-tarot/FEATURE.md) · [Acceptance gaps](features/E27-tarot/ACCEPTANCE-GAPS.md)                    |
 | E28    | Между нами (рабочее название)    | Proposed, not started                  | Compare two natal charts in context. Confirm roles, second-person permission and access before implementation.    | [Feature](features/E28-relationships/FEATURE.md) · [SRS](SRS/SRS-E28-relationships.md)                                 |
 | E29    | Self V3                          | ✅ Released · technical scope          | V3 only, saved charts, theme, one-time V2 upgrade, archive and PDF. Editorial acceptance moved to E30.            | [Feature](features/E29-self-v3/FEATURE.md) · [SRS](SRS/SRS-E29-self-v3.md)                                             |
-| E30    | Self editorial quality           | Open                                   | Shared plan, parallel chapters, whole-portrait editing and blind review of complete editions.                     | [Feature](features/E30-self-editorial/FEATURE.md) · [SRS](SRS/SRS-E30-self-editorial.md)                               |
+| E30    | Self editorial quality           | Open                                   | Expert Markdown and technical proofreading proposed; dynamic contents and blind review pending.                   | [Feature](features/E30-self-editorial/FEATURE.md) · [SRS](SRS/SRS-E30-self-editorial.md)                               |
 
 ---
 

@@ -28,7 +28,7 @@ dependencies = [
     "bcrypt>=4.1,<6",
     "structlog>=25.5.0,<27",
     # FastAPI 0.165.1 passes positional scope arguments that OTel 1.46 rejects.
-    "opentelemetry-api>=1.29,<1.46",
+    "opentelemetry-api>=1.29,<1.47",
     "opentelemetry-sdk>=1.29,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.29,<2",
     "weasyprint>=70,<71",

@@ -38,13 +38,20 @@ async def deliver(gid: UUID) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def job(resume_profile: models.CareerProfile, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> UUID:
+async def job(
+    resume_profile: models.CareerProfile,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> UUID:
+    global_mode = getattr(request, "param", None) == "all"
     profile = resume_profile
     db = db_session
     monkeypatch.setattr(worker, "async_session_factory", sessions)
     for key, value in dict(
         CAREER_EXPERT_ENABLED=True,
-        CAREER_EXPERT_USER_IDS=frozenset({profile.user_id}),
+        CAREER_EXPERT_ALL_USERS=global_mode,
+        CAREER_EXPERT_USER_IDS=frozenset() if global_mode else frozenset({profile.user_id}),
         LLM_ENABLED=True,
         LLM_PROVIDER="deepseek",
         LLM_API_KEY="offline",
@@ -113,6 +120,7 @@ async def test_removed_canary_member_cannot_dispatch(job: UUID, monkeypatch: pyt
 async def test_canary_preserves_standard_order_on_replay(
     resume_profile: models.CareerProfile, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, cohort: str
 ) -> None:
+    monkeypatch.setattr(settings, "CAREER_EXPERT_ALL_USERS", cohort == "disabled")
     owner = resume_profile.user_id
     monkeypatch.setattr(settings, "CAREER_EXPERT_ENABLED", cohort != "disabled")
     monkeypatch.setattr(settings, "CAREER_EXPERT_USER_IDS", frozenset())
@@ -135,6 +143,7 @@ async def test_canary_preserves_standard_order_on_replay(
     assert not replay.generation.pending_publication
 
 
+@pytest.mark.parametrize("job", ["canary", "all"], indirect=True)
 @pytest.mark.parametrize("mode", ["resume", "unknown", "race", "outbox", "lost", "disabled", "proof_timeout", "repair"])
 async def test_publication(job: UUID, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     calls: list[str] = []

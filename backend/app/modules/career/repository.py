@@ -265,7 +265,7 @@ class CareerRepository:
             diagnostics={},
         )
 
-        if result.created and settings.CAREER_EXPERT_ENABLED and user_id in settings.CAREER_EXPERT_USER_IDS:
+        if result.created and settings.career_expert_enabled_for(user_id):
             from app.modules.career.expert_job import freeze
 
             try:

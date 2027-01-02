@@ -149,8 +149,7 @@ async def _advance(db: AsyncSession, g: models.CareerGeneration, j: Journal) -> 
             if step.document is not None:
                 return
         if not (
-            settings.CAREER_EXPERT_ENABLED
-            and g.user_id in settings.CAREER_EXPERT_USER_IDS
+            settings.career_expert_enabled_for(g.user_id)
             and settings.CAREER_REPORT_ENABLED
             and settings.LLM_ENABLED
             and settings.LLM_PROVIDER == j.provider == "deepseek"

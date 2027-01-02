@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     # ── Career report rollout ──────────────────────────────────────────
     CAREER_REPORT_ENABLED: bool = False
     CAREER_EXPERT_ENABLED: bool = False
+    CAREER_EXPERT_ALL_USERS: bool = False
     CAREER_EXPERT_USER_IDS: frozenset[UUID] = Field(default_factory=frozenset, repr=False)
     CAREER_EXPERT_CALLS: int = Field(default=4, ge=2, le=4)
     CAREER_STUCK_AFTER_MINUTES: int = 20
@@ -167,6 +168,9 @@ class Settings(BaseSettings):
     # ── Logging ───────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "json"
+
+    def career_expert_enabled_for(self, user_id: UUID) -> bool:
+        return self.CAREER_EXPERT_ENABLED and (self.CAREER_EXPERT_ALL_USERS or user_id in self.CAREER_EXPERT_USER_IDS)
 
     @model_validator(mode="after")
     def reject_production_email_auto_verification(self) -> Settings:

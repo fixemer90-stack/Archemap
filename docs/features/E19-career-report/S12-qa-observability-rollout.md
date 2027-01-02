@@ -2,7 +2,7 @@
 
 ## Статус
 
-🟡 Stage mock rollout, observability и dashboard evidence собраны; production Career включён 2026-09-30; legacy readability, real-provider canary cost/latency и production report/PDF IDs остаются открытыми
+🟡 Stage mock rollout, observability и dashboard evidence собраны; production Career включён 2026-09-30; локальная читаемость архива подтверждена; real-provider canary cost/latency и production report/PDF IDs остаются открытыми
 
 ## Контекст
 
@@ -83,13 +83,16 @@ Career объединяет deterministic scoring, пользовательск�
 - [x] Locked/expired аккаунт не получает protected Career data в policy/API regression suites.
 - [x] Grandfathered legacy владелец сохраняет policy access; production matrix остаётся в runbook.
 - [x] Старые Career reports/PDF не мигрируются и не используются target API по explicit migration boundary.
-- [ ] Legacy Career reader/PDF readability после target migrations подтверждена отдельным regression/live matrix evidence.
+- [x] Legacy Career reader/PDF readability после target migrations подтверждена отдельным regression/live matrix evidence. Локальная регрессия, не production.
 - [x] Метрики/alerts доказывают отсутствие stuck pipeline.
 - [x] Cost/latency budgets зафиксированы в runbook.
 - [x] Staging latency/token/cost measurement и dashboard links записаны как rollout evidence.
 - [x] Rollback feature flag покрыт contract test и не выполняет destructive migration/backfill.
 - [x] Точный зелёный SHA текущего browser-smoke изменения и CI run записаны в Story.
 - [ ] Canary cohort/result и полный observation window записаны как rollout evidence.
+
+Локальная подготовка, не запуск: [ограничение S15](S13-rollout-runbook.md#экспертный-режим-s15-ограниченный-запуск) проверено на одноразовом PostgreSQL с подменой HTTP. Пустая и чужая группы, выключенный режим, повтор заказа после добавления в группу и отзыв допуска до отправки проверены в `test_e19_s15_publish.py`. Вместе с архивом, `test_career_resume`, `test_career_api`, `test_config_env` и `tests/unit/test_career` прошли 214 проверок. Compose с `.env.example` передаёт одинаковые значения API и worker в выключенном режиме и с тестовым UUID.
+
 - [ ] Production smoke report/PDF IDs записаны в Story перед `✅`.
 
 ## Аудит 2026-09-26
@@ -147,6 +150,14 @@ Career объединяет deterministic scoring, пользовательск�
 - Диагностика: 3 живых прогона каждой упавшей секции. `leadership_and_influence` — 3/3 pass; `professional_summary` — 2/3 pass, одно падение по правилу `career overclaim` (в теле встречается `гарантирует`). То есть вердикт гейта зависит от конкретного ответа, а пайплайн спрашивал секцию ровно один раз.
 - Фикс: пайплайн переспрашивает секцию, если её вердикт — `career_provider_failure` или `career_validation_failure` (до 2 попыток, персистится только финальная строка); в промпт добавлен явный список запрещённых формулировок (`career-segment-prompt-4`). Гейты не ослаблены.
 - Evidence: 601 unit-тест, включая два новых теста пайплайна (переспрос при провале гейта и отсутствие переспроса при другой причине); живая генерация `ffac0556-ac76-4083-ba3b-3c5890596b3f` → отчёт `2b7e4d6f-6ff5-439c-9422-f9ef500d9e8e` со статусом `ready` и 10/10 секций `ready` на `career-segment-prompt-4`.
+
+### S12 · Проверка архива после миграций
+
+База `f4e257cd07b856d5e7e9a907e124cdcb36ad4a2c`. Два прогона на отдельных PostgreSQL без TCP. На `d3e4f5a6b7c8` до появления таблиц нового Career созданы синтетические владелец, оплата, право Career, отчёт v1 и сохранённая версия. Затем `alembic upgrade head` до `e28s080002`. При чтении в транзакции `READ ONLY` через ASGI владелец получил 200 для отчёта, версии и PDF, чужой пользователь — три 404. Сохранённые данные совпали, pypdf извлёк контрольный текст без потерь.
+
+Варианты: с `report_data.product=career` заголовок PDF — CAREER; без этого поля при `reports.product=career` — SELF. Причина: `backend/app/modules/reports/pdf.py` подставляет `self` при отсутствии ключа. Текст читается в обоих случаях. Ошибка маркировки отложена, архив не переписывался.
+
+Отдельно 193 теста прошли без пропусков: `tests/unit/test_career`, интеграционные `test_career_api`, `test_e19_s15_publish`, `test_e19_s15_archive`, `test_e20_legacy_career_retirement`. В изолированном Next.js — 36/36 Chromium desktop и mobile (`e20-legacy-career.spec.ts`, подмена API): сохранённый текст, доступ к PDF, отсутствие повторной генерации, отказ в доступе. Проверка `check-legacy-career-retirement.mjs` прошла. Это не проверка клиентских данных или платного провайдера.
 
 ### Что остаётся открытым после этих фиксов
 

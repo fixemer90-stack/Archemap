@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import html
+import json
 from typing import Any
 
 from app.modules.career.presentation import build_career_report_presentation
@@ -111,8 +112,39 @@ def _roles_block(block: dict[str, Any]) -> str:
     )
 
 
+def _expert_html(publication: dict[str, Any]) -> str:
+    # Reuse Self's saved-outline renderer, without its fallback title or chart appendix.
+    from app.modules.astrotype_v2.pdf import _expert_chapters, _expert_inline
+    from app.modules.astrotype_v2.self_markdown import Outline
+
+    outline = Outline.model_validate_json(json.dumps(publication["outline"]))
+    blocks = publication["blocks"]
+    if not blocks or outline.ids() != tuple(block["id"] for block in blocks):
+        raise ValueError("Invalid Career publication order")
+    title = ""
+    if outline.title_id is not None:
+        title = _expert_inline(blocks[0]["text"], heading=True)
+    heading = f"<h1>{title}</h1>" if title else ""
+    return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
+    <title>{title or "Astrotype Career"}</title><style>
+    @page {{ size: A4; margin: 20mm 21mm 23mm;
+      @bottom-right {{ content: 'Астротип · ' counter(page); font: 9pt 'DejaVu Sans'; color: #53617b; }}
+    }}
+    body {{ margin: 0; font: 11pt/1.6 'DejaVu Sans', sans-serif; color: #172033; overflow-wrap: anywhere; }}
+    h1, h2 {{ font-family: 'DejaVu Serif', serif; line-height: 1.24; break-after: avoid; break-inside: avoid; }}
+    h1 {{ font-size: 24pt; margin: 0 0 8mm; padding-bottom: 4mm; border-bottom: 1pt solid #ad8444; }}
+    h2 {{ font-size: 16pt; margin: 8mm 0 3mm; color: #293d5c; }}
+    p {{ margin: 0 0 3mm; orphans: 3; widows: 3; white-space: pre-line; }}
+    h3 {{ break-inside: avoid; break-after: avoid; margin: 6mm 0 2mm; color: #293d5c; }}
+    </style></head><body>{heading}{_expert_chapters(publication)}</body></html>"""
+
+
 def render_career_report_html(*, report_payload: dict[str, Any], profile_name: str = "") -> str:
     """Render A4 HTML from the same semantic manifest consumed by the web reader."""
+
+    publication = report_payload.get("assembled_payload")
+    if isinstance(publication, dict) and publication.get("contract_version") == "career_expert_document_v1":
+        return _expert_html(publication)
 
     manifest = build_career_report_presentation(report_payload)
     greeting = f"Для {profile_name}" if profile_name else "Ваш профессиональный профиль"

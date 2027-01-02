@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
 from app.config import _BACKEND_ROOT, _ENV_FILES, _REPOSITORY_ROOT, Settings
+
+
+def test_career_cohort_is_explicit_and_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = "CAREER_EXPERT_USER_IDS"
+    monkeypatch.delenv(key, raising=False)
+    assert not Settings(_env_file=None).CAREER_EXPERT_USER_IDS
+    monkeypatch.setenv(key, '["00000000-0000-0000-0000-000000000001"]')
+    cohort = Settings(_env_file=None).CAREER_EXPERT_USER_IDS
+    assert cohort == {UUID(int=1)}
+    monkeypatch.setenv(key, '["*"]')
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_settings_env_files_are_absolute_and_root_env_wins() -> None:

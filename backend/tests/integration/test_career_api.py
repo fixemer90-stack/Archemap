@@ -154,7 +154,7 @@ async def test_career_api_persists_lifecycle_idempotency_and_locked_payload(
 
     app.dependency_overrides[get_current_user] = lambda: user_id
 
-    async def allow_access(*, db: AsyncSession, user_id: uuid.UUID) -> None:
+    async def allow_access(*, db: AsyncSession, user_id: uuid.UUID, reconcile_payments: bool = True) -> None:
         del db, user_id
 
     monkeypatch.setattr("app.modules.career.router._require_career_access", allow_access)
@@ -281,7 +281,7 @@ async def test_career_api_persists_lifecycle_idempotency_and_locked_payload(
     assert first.json()["generation_id"] == second.json()["generation_id"] == str(generation_id)
     enqueue.assert_not_awaited()
 
-    async def deny_access(*, db: AsyncSession, user_id: uuid.UUID) -> None:
+    async def deny_access(*, db: AsyncSession, user_id: uuid.UUID, reconcile_payments: bool = True) -> None:
         del db, user_id
         raise HTTPException(
             status_code=402,

@@ -5,12 +5,20 @@ import {
 import { V2GlossaryText } from "./V2GlossaryText";
 
 // Treat the manuscript as text, including any embedded links or HTML.
-export function ExpertBlocks({ blocks }: { blocks: ExpertBlock[] }) {
+export function ExpertBlocks({
+  blocks,
+  career = false,
+}: {
+  blocks: ExpertBlock[];
+  career?: boolean;
+}) {
   return blocks.map(({ id, text, subheading, kind }) =>
     subheading ? (
       <h3
         key={id}
-        id={`self-subsection-${id}`}
+        id={career ? `career-block-${id}` : `self-subsection-${id}`}
+        tabIndex={career ? -1 : undefined}
+        style={career ? { scrollMarginTop: "4rem" } : undefined}
         data-expert-block={id}
         className="pt-4 text-xl font-semibold leading-snug text-text-primary"
       >

@@ -45,7 +45,13 @@ def messages(doc: Draft, state: State) -> list[dict[str, str]]:
     return [system, user]
 
 
-def _round(doc: Draft, previous: State, raw: str, verify: Callable[[str], object] | None) -> State:
+def _round(
+    doc: Draft,
+    previous: State,
+    raw: str,
+    verify: Callable[[str], object] | None,
+    check_change: Callable[[pf.Correction], None] | None,
+) -> State:
     scope = previous.scope
     try:
         payload = json.loads(raw, object_pairs_hook=pf._unique)
@@ -77,6 +83,8 @@ def _round(doc: Draft, previous: State, raw: str, verify: Callable[[str], object
         if change.original == change.replacement or change in accepted:
             continue
         try:
+            if check_change is not None:
+                check_change(change)
             combined = pf.LanguagePacket(version="proof_v2", corrections=(*accepted, change), title_hint=hint)
             result = pf.review_local(
                 doc.source_markdown, combined.model_dump_json(), expected=doc.digest, finish="stop", russian=True
@@ -102,12 +110,18 @@ def _round(doc: Draft, previous: State, raw: str, verify: Callable[[str], object
     return State(body, accepted, tuple(issues), bool(issues), hint)
 
 
-def replay(doc: Draft, answers: tuple[str, ...], verify: Callable[[str], object] | None = None) -> State:
+def replay(
+    doc: Draft,
+    answers: tuple[str, ...],
+    verify: Callable[[str], object] | None = None,
+    *,
+    check_change: Callable[[pf.Correction], None] | None = None,
+) -> State:
     state = State(doc.source_markdown)
     for index, raw in enumerate(answers):
         if index >= len(KEYS) or (index and not state.pending):
             raise ValueError("unexpected_proof_round")
-        new = _round(doc, state, raw, verify)
+        new = _round(doc, state, raw, verify, check_change)
         progress = len(new.accepted) > len(state.accepted) or (bool(state.scope) and new.scope < state.scope)
         if index == len(KEYS) - 1 or (index and not progress):
             new = State(new.body, new.accepted, new.issues, False, new.hint)

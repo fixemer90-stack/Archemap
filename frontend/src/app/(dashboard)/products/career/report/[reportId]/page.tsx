@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  CareerExpertReader,
+  isCareerExpert,
+} from "@/components/career/CareerExpertReader";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -106,7 +110,10 @@ function CareerReport() {
   }, [load, payload]);
 
   const report = useMemo(
-    () => (payload ? buildCareerReportViewModel(payload) : null),
+    () =>
+      payload && !isCareerExpert(payload)
+        ? buildCareerReportViewModel(payload)
+        : null,
     [payload],
   );
 
@@ -124,6 +131,13 @@ function CareerReport() {
           Загружаем профессиональный профиль…
         </p>
       </main>
+    );
+
+  if (!error && payload && isCareerExpert(payload))
+    return (
+      <CareerExpertReader key={reportId} reportId={reportId} payload={payload}>
+        <CareerReturn />
+      </CareerExpertReader>
     );
 
   if (error || !payload || !report)

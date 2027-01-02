@@ -19,7 +19,7 @@ from app.core.models import BaseModel
 from app.infrastructure.celery_async import run_async_in_worker
 from app.infrastructure.database import async_session_factory
 from app.modules.astrotype_v2.models import NatalFact
-from app.modules.career import models
+from app.modules.career import expert_job, models
 from app.modules.career.archetype_engine import build_archetype_rows, match_archetypes
 from app.modules.career.business_events import emit_career_terminal
 from app.modules.career.career_paths import build_career_path_rows, build_career_paths
@@ -174,6 +174,27 @@ async def _publish_career_checkpoint(
     ).scalar_one_or_none()
     if generation is None:
         return generation, False
+    if generation.diagnostics.get("expert"):
+        if generation.status not in ("queued", "generating_sections"):
+            return generation, False
+        report = None
+        try:
+            needs_delivery = interrupted_before is not None and not expert_job.terminal(generation)
+            if not needs_delivery:
+                report = await expert_job.publish(db, generation)
+        except (ValueError, TypeError):
+            expert_job.reject_checkpoint(generation)
+        else:
+            if needs_delivery and interrupted_before is not None:
+                if generation.updated_at >= interrupted_before:
+                    return generation, False
+                # The row and advisory lock serialize this wake with workers and other sweepers.
+                task = generate_career_report.delay(generation_id=str(generation_id), section_keys=[])
+                generation.celery_task_id = str(task.id)
+                generation.updated_at = datetime.now(UTC)
+                return generation, True
+        await emit_career_terminal(db, generation, report=report)
+        return generation, True
     candidate = generation.pending_publication
     if candidate is None:
         if (
@@ -234,7 +255,12 @@ async def _reconcile_career_publications() -> int:
             await db.scalars(
                 select(generation.generation_id)
                 .where(
-                    generation.pending_publication.is_not(None)
+                    (generation.pending_publication.is_not(None) & (generation.status != "queued"))
+                    | (
+                        (generation.status == "queued")
+                        & generation.pending_publication.is_not(None)
+                        & (generation.updated_at < before)
+                    )
                     | (generation.status.in_(_WORKER_CLAIMED_STATUSES) & (generation.updated_at < before))
                 )
                 .order_by(generation.updated_at, generation.generation_id)
@@ -353,6 +379,27 @@ async def _generate_career_report_async(
 ) -> dict[str, Any]:
     async with _owned_generation_session(generation_id) as db:
         repository = CareerRepository(db)
+        pinned = await db.scalar(select(models.CareerGeneration).filter_by(generation_id=generation_id))
+        if (
+            pinned is not None
+            and pinned.diagnostics.get("expert")
+            and pinned.status in ("queued", "generating_sections")
+        ):
+            await db.refresh(pinned, with_for_update=True)
+            if pinned.status in ("queued", "generating_sections"):
+                try:
+                    await expert_job.advance(db, pinned)
+                except (ValueError, TypeError):
+                    expert_job.reject_checkpoint(pinned)
+                    await emit_career_terminal(db, pinned)
+                else:
+                    await _publish_career_checkpoint(db, generation_id)
+                await db.commit()
+                return {
+                    "generation_id": str(generation_id),
+                    "report_id": str(pinned.report_id) if pinned.report_id else None,
+                    "status": pinned.status,
+                }
         generation = await repository.claim_generation(generation_id)
         if generation is None:
             existing, _ = await _publish_career_checkpoint(db, generation_id)

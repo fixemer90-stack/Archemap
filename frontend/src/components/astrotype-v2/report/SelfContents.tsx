@@ -16,7 +16,7 @@ const topics: Record<string, string> = {
   blindspots: "Взгляд на себя",
   potential: "Взгляд на себя",
 };
-type Chapter = { id: string; title: string };
+type Chapter = { id: string; title: string; subheading?: boolean };
 function navigate(e: React.MouseEvent<HTMLElement>) {
   const link = (e.target as Element).closest("a");
   if (
@@ -172,14 +172,18 @@ export function SelfContents({
   chapters,
   onLeave,
   reportId,
+  product = "self",
 }: {
   chapters: Chapter[];
-  onLeave: (place: Place) => void;
+  product?: "career" | "self";
+  onLeave?: (place: Place) => void;
   reportId?: string;
 }) {
+  const career = product === "career";
+  const prefix = career ? "career-block-" : "self-section-";
   const observation =
-    reportId && chapters.length
-      ? { product: "self" as const, reportId }
+    reportId && (chapters.length || product === "career")
+      ? { product, reportId }
       : undefined;
   useReportOpened(observation);
   const [active, setActive] = useState(0);
@@ -215,7 +219,9 @@ export function SelfContents({
   useEffect(() => {
     if (!chapters.length) return;
     const headings = chapters.map(({ id }) =>
-      document.getElementById(`self-section-${id}`)?.querySelector("h2"),
+      career
+        ? document.getElementById(`career-block-${id}`)
+        : document.getElementById(`self-section-${id}`)?.querySelector("h2"),
     );
     let frame = 0;
     function measure() {
@@ -246,7 +252,7 @@ export function SelfContents({
       window.removeEventListener("resize", schedule);
       cancelAnimationFrame(frame);
     };
-  }, [chapters]);
+  }, [chapters, career]);
   useEffect(() => {
     const link = rail.current?.querySelector<HTMLElement>(
       '[aria-current="location"]',
@@ -271,7 +277,9 @@ export function SelfContents({
     function target() {
       return [
         ...document.querySelectorAll<HTMLElement>(
-          "[data-v2-section-id],#self-calculation",
+          career
+            ? "[id^=career-block-]"
+            : "[data-v2-section-id],#self-calculation",
         ),
       ].find((el) => `#${encodeURIComponent(el.id)}` === location.hash);
     }
@@ -296,12 +304,12 @@ export function SelfContents({
     }
     window.addEventListener("hashchange", restore);
     return () => window.removeEventListener("hashchange", restore);
-  }, [ready]);
+  }, [ready, career]);
   if (!chapters.length) return null;
   function remember(e: React.MouseEvent) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     const place = visiblePlace();
-    if (place) onLeave(place);
+    if (place) onLeave?.(place);
   }
   const list = (
     <nav className={styles.list} aria-label="Разделы отчёта" onClick={navigate}>
@@ -312,8 +320,13 @@ export function SelfContents({
           )}
           <a
             aria-current={active === i ? "location" : undefined}
-            data-number={i + 1}
-            href={`#self-section-${encodeURIComponent(id)}`}
+            className={
+              chapters[i].subheading
+                ? "ml-5 text-sm text-text-secondary"
+                : undefined
+            }
+            data-number={career ? undefined : i + 1}
+            href={`#${prefix}${encodeURIComponent(id)}`}
             onClick={(e) => {
               if (observation && e.nativeEvent.isTrusted)
                 recordReportTocClick(observation);
@@ -323,9 +336,11 @@ export function SelfContents({
           </a>
         </div>
       ))}
-      <a href="#self-calculation" onClick={remember}>
-        Карта и расчёты
-      </a>
+      {!career && (
+        <a href="#self-calculation" onClick={remember}>
+          Карта и расчёты
+        </a>
+      )}
     </nav>
   );
   return (
@@ -340,17 +355,25 @@ export function SelfContents({
           aria-haspopup="dialog"
           onClick={show}
         >
-          Главы · {active + 1}/{chapters.length}
+          {career ? (
+            "Содержание отчёта"
+          ) : (
+            <>
+              Главы · {active + 1}/{chapters.length}
+            </>
+          )}
         </button>
-        <a
-          href="#self-calculation"
-          onClick={(e) => {
-            remember(e);
-            navigate(e);
-          }}
-        >
-          Карта и расчёты
-        </a>
+        {!career && (
+          <a
+            href="#self-calculation"
+            onClick={(e) => {
+              remember(e);
+              navigate(e);
+            }}
+          >
+            Карта и расчёты
+          </a>
+        )}
         <dialog
           className={styles.sheet}
           aria-label="Содержание отчёта"

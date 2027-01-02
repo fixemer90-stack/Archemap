@@ -254,7 +254,7 @@ class CareerRepository:
                     "Questionnaire changed; explicitly regenerate the saved report"
                 )
             return CareerGenerationCreateResult(generation=current, created=False)
-        return await self.create_generation_idempotently(
+        result = await self.create_generation_idempotently(
             generation_id=uuid.uuid4(),
             user_id=user_id,
             career_profile_id=profile.id,
@@ -264,6 +264,16 @@ class CareerRepository:
             source_report_id=None,
             diagnostics={},
         )
+
+        if result.created and settings.CAREER_EXPERT_ENABLED and user_id in settings.CAREER_EXPERT_USER_IDS:
+            from app.modules.career.expert_job import freeze
+
+            try:
+                result.generation.pending_publication = await freeze(self, result.generation, questionnaire)
+            except ValueError as exc:
+                raise CareerGenerationRequiresRegenerationError("Career source unavailable") from exc
+            result.generation.diagnostics = {"stage": "queued", "expert": True}
+        return result
 
     async def create_generation_idempotently(
         self,

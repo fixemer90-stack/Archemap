@@ -26,6 +26,9 @@ def build_generation_status_payload(
     segments: list[CareerSegmentGeneration],
 ) -> dict[str, Any]:
     section_states = _section_states(segments)
+    if generation.diagnostics.get("expert"):
+        status = {"ready": "ready", "failed": "failed", "queued": "queued"}.get(generation.status, "generating")
+        section_states = [{"section_key": "expert", "status": status, "error": generation.diagnostics.get("error")}]
     progress = _progress(section_states)
     return {
         "contract_version": "career_generation_status_v1",
@@ -33,7 +36,11 @@ def build_generation_status_payload(
         "report_id": str(report.id) if report is not None else None,
         "status": generation.status,
         "deterministic_status": _deterministic_status(generation=generation, report=report),
-        "narrative_status": _narrative_status(report=report, progress=progress),
+        "narrative_status": (
+            "failed"
+            if generation.status == "failed" and generation.diagnostics.get("expert")
+            else _narrative_status(report=report, progress=progress)
+        ),
         "progress": progress,
         "sections": section_states,
         "diagnostics": dict(generation.diagnostics),

@@ -119,6 +119,9 @@ class Settings(BaseSettings):
 
     # ── Career report rollout ──────────────────────────────────────────
     CAREER_REPORT_ENABLED: bool = False
+    CAREER_EXPERT_ENABLED: bool = False
+    CAREER_EXPERT_USER_IDS: frozenset[UUID] = Field(default_factory=frozenset, repr=False)
+    CAREER_EXPERT_CALLS: int = Field(default=4, ge=2, le=4)
     CAREER_STUCK_AFTER_MINUTES: int = 20
     CAREER_VALIDATOR_ALERT_THRESHOLD: int = 5
     CAREER_MONITOR_WINDOW_MINUTES: int = 15

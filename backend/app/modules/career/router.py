@@ -322,7 +322,7 @@ async def get_career_report(
         repository,
         report_id=report_id,
         user_id=current_user,
-        require_access=lambda: _require_career_access(db=db, user_id=current_user),
+        require_access=lambda: _require_career_access(db=db, user_id=current_user, reconcile_payments=False),
     )
     segments = await repository.list_segments_for_generation(report.generation_id)
     return build_progressive_report_payload(report=report, segments=segments)
@@ -340,7 +340,7 @@ async def get_career_report_sections(
         repository,
         report_id=report_id,
         user_id=current_user,
-        require_access=lambda: _require_career_access(db=db, user_id=current_user),
+        require_access=lambda: _require_career_access(db=db, user_id=current_user, reconcile_payments=False),
     )
     segments = await repository.list_segments_for_generation(report.generation_id)
     return build_sections_payload(segments=segments)
@@ -362,7 +362,7 @@ async def get_career_report_versions(
         repository,
         report_id=report_id,
         user_id=current_user,
-        require_access=lambda: _require_career_access(db=db, user_id=current_user),
+        require_access=lambda: _require_career_access(db=db, user_id=current_user, reconcile_payments=False),
     )
     reports = await repository.list_report_history_for_user(report.career_profile_id, current_user)
     return build_report_history_payload(requested_report=report, reports=reports)
@@ -390,6 +390,8 @@ async def regenerate_career_report(
         user_id=current_user,
         require_access=lambda: _require_career_access(db=db, user_id=current_user),
     )
+    if report.assembled_payload.get("contract_version") == "career_expert_document_v1":
+        raise HTTPException(status_code=409, detail="Expert editions do not support segment regeneration")
     try:
         result = await repository.create_generation_idempotently(
             generation_id=uuid4(),
@@ -421,7 +423,7 @@ async def get_career_report_pdf(
         repository,
         report_id=report_id,
         user_id=current_user,
-        require_access=lambda: _require_career_access(db=db, user_id=current_user),
+        require_access=lambda: _require_career_access(db=db, user_id=current_user, reconcile_payments=False),
     )
     segments = await repository.list_segments_for_generation(report.generation_id)
     payload = build_progressive_report_payload(report=report, segments=segments)
@@ -594,6 +596,7 @@ async def _enqueue_generation(
             await db.commit()
             return
         generation.status = "failed"
+        generation.pending_publication = None
         generation.diagnostics = {"error": "career_queue_unavailable"}
         await emit_career_terminal(db, generation)
         await db.commit()

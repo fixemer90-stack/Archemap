@@ -4,7 +4,7 @@
 
 ## Статус
 
-🟡 В работе — stage publication полностью подтверждена; legacy readability, canary и production evidence остаются в S12
+🟡 В работе — stage publication полностью подтверждена; чтение архива после миграций проверено локально, в S12 остаются canary и production evidence. S15: локально 8 из 9. Публикация, [кабинет](tasks/task-15-06-reader.md) и [PDF](tasks/task-15-07-pdf.md) проверены на синтетике, режим выключен. [Архив и доступ](tasks/task-15-08-archive.md) проверены. Замечания [слепого сравнения](tasks/task-15-09-review.md) отложены по решению владельца.
 
 ## Цель
 
@@ -157,6 +157,7 @@ Career — специализированный отчёт. Целевой до�
 | S12 | [Закрыть QA, observability, migration и rollout](./S12-qa-observability-rollout.md)              | 🟡 Частично  |
 | S13 | [Подготовить Career rollout / rollback runbook](./S13-rollout-runbook.md)                        | ✅ Завершено |
 | S14 | [Опубликовать Career на stage и собрать live evidence](./S14-stage-publication-live-evidence.md) | ✅ Завершено |
+| S15 | [Реворк: единый экспертный анализ](S15-career-expert-rework.md) · [Очередь](tasks/index.md)      | 🟡 В работе  |
 
 ## Порядок реализации
 
